@@ -1,0 +1,174 @@
+// Motores dos agentes do time: agy (Antigravity CLI, Gemini) e OpenCode. Cada papel escolhe motor e modelo.
+//
+// team.json:
+//   "motores": { "padrao": "agy", "reviewer": "opencode" }
+//   "modelos": {
+//     "agy":      { "padrao": "gemini-4-hydrogen-medium", "reservas": ["gemini-4-hydrogen-high"] },
+//     "opencode": { "padrao": "opencode-go/glm-5.3-flash", "reviewer": null }
+//   }
+// O formato antigo ("modelos": { "padrao": "...", "dev": "..." }) continua valendo: é lido como modelos do agy.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import { agyBin } from './acp.mjs';
+import { semComentarios } from './detectar.mjs';
+
+export const MOTORES = ['agy', 'opencode'];
+export const PAPEIS = ['dev', 'reviewer', 'tester', 'document'];
+export const MODELOS_PADRAO = {
+  agy: { padrao: 'gemini-4-hydrogen-medium', reservas: ['gemini-4-hydrogen-high', 'gemini-3.8-flash-high'] },
+  opencode: { padrao: 'opencode-go/glm-5.3-flash', reservas: [] },
+};
+
+/** Modelos por motor, aceitando o formato antigo (plano = agy). */
+export function normalizarModelos(m) {
+  const antigoPlano = m && !MOTORES.some((x) => m[x] && typeof m[x] === 'object');
+  const porMotor = antigoPlano ? { agy: m } : (m || {});
+  return Object.fromEntries(MOTORES.map((x) => [x, { ...MODELOS_PADRAO[x], ...(porMotor[x] || {}) }]));
+}
+
+export const motorDe = (team, papel) => {
+  const m = team.motores?.[papel] || team.motores?.padrao || 'agy';
+  return MOTORES.includes(m) ? m : 'agy';
+};
+
+/** Arquivo que marca um motor como fora do ar (cota esgotada ou API caindo) por um tempo. */
+const arqForaDoAr = (repo) => join(repo, '.agy-sdlc', 'motor-fora-do-ar.json');
+export const PAUSA_MOTOR_MIN = 30;
+
+/** Motor fora do ar agora? (cota esgotada há menos de PAUSA_MOTOR_MIN). */
+export function motorForaDoAr(repo, motor) {
+  try { const m = JSON.parse(readFileSync(arqForaDoAr(repo), 'utf8'))[motor]; return !!m && Date.parse(m.ate) > Date.now() ? m : null; } catch { return null; }
+}
+
+// Cota esgotada: o agy mostra "Individual quota reached ... Resets in 1h17m43s" e para; o OpenCode/Gemini usam
+// RESOURCE_EXHAUSTED / "exceeded your current quota". Repetir não adianta até o reset: é trocar de motor ou esperar.
+export const COTA = /quota reached|RESOURCE_EXHAUSTED|exceeded your (?:current )?quota|usage limit reached|resets? in \d+\s*h\s*\d+\s*m/i;
+
+/** "Resets in 1h17m43s" → milissegundos até o reset (null se o texto não diz). */
+export function resetDaCota(texto) {
+  const m = String(texto || '').match(/resets? in\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?!s))?\s*(?:(\d+)\s*s)?/i);
+  if (!m || !(m[1] || m[2] || m[3])) return null;
+  return ((+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0)) * 1000;
+}
+
+/** Linha do aviso de cota na tela (para o alerta), ou null. */
+export function avisoDeCota(texto) {
+  const linha = String(texto || '').split('\n').reverse().find((l) => COTA.test(l));
+  return linha ? linha.replace(/\s+/g, ' ').trim().slice(0, 240) : null;
+}
+
+/**
+ * Marca o motor como fora do ar: as próximas sessões vão direto ao reserva até passar a pausa.
+ * `ms`: quanto tempo (o reset da cota, quando o motor diz); sem ele, PAUSA_MOTOR_MIN. Teto de 24 h.
+ */
+export function marcarForaDoAr(repo, motor, motivo, ms = null) {
+  let atual = {};
+  try { atual = JSON.parse(readFileSync(arqForaDoAr(repo), 'utf8')); } catch { /* novo */ }
+  const dur = Math.min(Number(ms) > 0 ? Number(ms) + 60000 : PAUSA_MOTOR_MIN * 60000, 24 * 3600000);
+  atual[motor] = { desde: new Date().toISOString(), ate: new Date(Date.now() + dur).toISOString(), motivo: String(motivo).slice(0, 300) };
+  mkdirSync(dirname(arqForaDoAr(repo)), { recursive: true });
+  writeFileSync(arqForaDoAr(repo), JSON.stringify(atual, null, 2));
+}
+
+/** Motor reserva do time (team.json → motores.reserva), ou null. */
+export const motorReserva = (team) => (MOTORES.includes(team.motores?.reserva) ? team.motores.reserva : null);
+
+/** Níveis de esforço de raciocínio, do menor para o maior. */
+export const NIVEIS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+/** Níveis do orquestrador (claude --effort). */
+export const NIVEIS_ORQ = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * Nível que o modelo aceita mais próximo do pedido; no empate, o menor (não gasta cota a mais sem pedir).
+ * Sem pedido ou sem lista de níveis: null.
+ */
+export function ajustarEsforco(pedido, suportados) {
+  const ok = (suportados || []).filter((n) => NIVEIS.includes(n));
+  if (!pedido || !NIVEIS.includes(pedido) || !ok.length) return null;
+  if (ok.includes(pedido)) return pedido;
+  const i = NIVEIS.indexOf(pedido);
+  return [...ok].sort((a, b) => Math.abs(NIVEIS.indexOf(a) - i) - Math.abs(NIVEIS.indexOf(b) - i) || NIVEIS.indexOf(a) - NIVEIS.indexOf(b))[0];
+}
+
+/** Id de modelo do agy com o esforço no fim ("gemini-4-hydrogen-medium") → { base, esforco }. */
+export function separarSufixoAgy(id) {
+  const m = String(id || '').match(new RegExp(`^(.+)-(${NIVEIS.join('|')})$`));
+  return m ? { base: m[1], esforco: m[2] } : { base: String(id || ''), esforco: null };
+}
+
+/** Níveis de um modelo base do agy, pelos ids disponíveis ("gemini-4-hydrogen-low", ...-high → ["low","high"]). */
+export function niveisAgy(base, ids) {
+  return NIVEIS.filter((n) => (ids || []).includes(`${base}-${n}`));
+}
+
+/** Motor, modelo, reservas e esforço pedido do papel (team.json → esforco.<papel> ou esforco.padrao). */
+export function modeloDe(team, papel) {
+  const motor = motorDe(team, papel);
+  const cfg = normalizarModelos(team.modelos)[motor];
+  const modelo = cfg[papel] || cfg.padrao;
+  const pedido = team.esforco?.[papel] || team.esforco?.padrao || null;
+  // Sem esforço explícito, cada id vale como está: no agy o formato antigo já traz o nível no fim ("...-medium").
+  return { motor, modelo, reservas: cfg.reservas || [], esforco: NIVEIS.includes(pedido) ? pedido : null };
+}
+
+/** Binário do OpenCode: AGY_SDLC_OPENCODE_BIN (testes), o .exe do npm global no Windows, ou "opencode" no PATH. */
+export function opencodeBin() {
+  if (process.env.AGY_SDLC_OPENCODE_BIN) return process.env.AGY_SDLC_OPENCODE_BIN.split('|');
+  if (process.platform === 'win32') {
+    const exe = join(process.env.APPDATA || '', 'npm', 'node_modules', 'opencode-ai', 'bin', 'opencode.exe');
+    if (existsSync(exe)) return [exe];
+  }
+  return ['opencode'];
+}
+
+/**
+ * Como abrir o motor em modo ACP: comando, argumentos e ambiente.
+ * OpenCode: sem --agent no ACP (a persona vai no prompt) e com permissões em "perguntar", para a política do hub decidir.
+ */
+export function acpDe(motor, persona, servidor = null) {
+  if (motor === 'opencode') {
+    // A SPEC e o resultado.json ficam no repo principal, fora do worktree: a política do hub libera só o que é do papel.
+    const env = envOpencodeTime();
+    const args = [];
+    // Com servidor: a mesma sessão fica exposta em 127.0.0.1, com senha (sem ela o servidor responde 401).
+    if (servidor) { args.push('--port', String(servidor.porta), '--hostname', '127.0.0.1'); env.OPENCODE_SERVER_PASSWORD = servidor.senha; }
+    return { cmd: [...opencodeBin(), 'acp'], args, env };
+  }
+  return { cmd: [...agyBin(), 'acp'], args: ['--agent', persona], env: {} };
+}
+
+/**
+ * Ambiente do OpenCode como agente do time (ACP do hub e a conversa reaberta no Estúdio):
+ * - comando, edição, rede e pasta externa em "perguntar" (no ACP quem responde é a política do hub);
+ * - MCPs da config global do usuário desligados (o papel recebe só os dele, pela sessão);
+ * - sem as instruções e skills pessoais do usuário (~/.claude/CLAUDE.md, skills externas); o AGENTS.md do projeto vale;
+ * - sem compartilhar sessão nem se atualizar sozinho.
+ */
+export function envOpencodeTime() {
+  const config = {
+    permission: { bash: 'ask', edit: 'ask', webfetch: 'ask', websearch: 'ask', external_directory: 'ask' },
+    mcp: Object.fromEntries(mcpsGlobaisOpencode().map((n) => [n, { enabled: false }])),
+  };
+  return { OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OPENCODE_DISABLE_CLAUDE_CODE: '1', OPENCODE_DISABLE_EXTERNAL_SKILLS: '1', OPENCODE_DISABLE_SHARE: '1', OPENCODE_DISABLE_AUTOUPDATE: '1' };
+}
+
+/** Arquivo (na pasta do run, fora do que o navegador recebe) com o endereço e a senha do servidor do OpenCode. */
+export const ARQ_SERVIDOR_OC = 'opencode-servidor.json';
+
+/** Nomes dos MCPs na config global do OpenCode do usuário (~/.config/opencode/opencode.json[c]). */
+export function mcpsGlobaisOpencode() {
+  const dir = process.env.AGY_SDLC_OPENCODE_CONFIG_DIR || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode');
+  const nomes = new Set();
+  for (const arq of ['opencode.json', 'opencode.jsonc', 'config.json']) {
+    try { for (const n of Object.keys(JSON.parse(semComentarios(readFileSync(join(dir, arq), 'utf8'))).mcp || {})) nomes.add(n); } catch { /* sem arquivo */ }
+  }
+  return [...nomes];
+}
+
+/** Texto da persona (sem o cabeçalho YAML), para o motor que não carrega personas por nome. */
+export function textoPersona(persona) {
+  const arq = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'agy-plugin', 'agents', `${persona}.md`);
+  try { return readFileSync(arq, 'utf8').replace(/^---[\s\S]*?---\s*/, '').trim(); } catch { return ''; }
+}

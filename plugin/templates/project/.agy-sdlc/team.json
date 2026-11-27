@@ -1,0 +1,46 @@
+{
+  "versao": 1,
+  "pr_base": "main",
+  "verify": {
+    "cmd": "",
+    "timeout_s": 600
+  },
+  "run": {
+    "cmd": "",
+    "health": "http://127.0.0.1:{port}/",
+    "port": 8765,
+    "timeout_s": 60
+  },
+  "max_paralelo": 3,
+  "max_tentativas_build": 3,
+  "max_repeticoes_infra": 2,
+  "watchdog": {
+    "sem_evento_min": 8,
+    "cutucadas": 2,
+    "relancamentos": 2,
+    "max_min": 90
+  },
+  "mcp": {
+    "tester": [
+      "playwright"
+    ],
+    "dev": [],
+    "reviewer": [],
+    "document": []
+  },
+  "rede_permitida": [
+    "127.0.0.1",
+    "localhost"
+  ],
+  "modelos": {
+    "padrao": "gemini-4-hydrogen-medium",
+    "dev": null,
+    "reviewer": null,
+    "tester": null,
+    "document": null,
+    "reservas": [
+      "gemini-4-hydrogen-high",
+      "gemini-3.8-flash-high"
+    ]
+  }
+}

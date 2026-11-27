@@ -1,0 +1,626 @@
+#!/usr/bin/env node
+// CLI do hub do agy-sdlc. Toda saída é uma linha JSON (ver docs/CONTRATO.md).
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { doctor } from './lib/doctor.mjs';
+import { branchAtual, existeBranch, garantirWorktree, git, raizRepo, commitar } from './lib/git.mjs';
+import { ADW, arqPipeline, criarPipeline, evento, lerPipeline, lerTeam, transicionar } from './lib/pipeline.mjs';
+import { ESTAGIOS, caminhos, lerTarefas, rodarVerify } from './lib/stages.mjs';
+import { gerarCronograma } from './lib/cronograma.mjs';
+import { agora, lerJson, lerJsonl, saida, slugValido } from './lib/util.mjs';
+import { apagarAusente, assinatura, gravarAusente, horaDeRetomar, gravarAutonomia, lerAusente, lerAutonomia, lerTrava, modoAutonomia, pendencias, specAprovada } from './lib/ausente.mjs';
+import { atualizarComBase, gates, mergear } from './lib/entrega.mjs';
+import { limparWorktrees, prepararWorktree } from './lib/worktrees.mjs';
+import { listarAlertas } from './lib/alertas.mjs';
+import { detectarProjeto } from './lib/detectar.mjs';
+import { confiar as confiarProjeto } from './lib/confiados.mjs';
+
+const [cmd, ...resto] = process.argv.slice(2);
+const flags = {};
+const pos = [];
+for (let i = 0; i < resto.length; i++) {
+  if (resto[i].startsWith('--')) {
+    const k = resto[i].slice(2);
+    flags[k] = resto[i + 1] && !resto[i + 1].startsWith('--') ? resto[++i] : true;
+  } else pos.push(resto[i]);
+}
+
+function repoAdotado() {
+  const repo = raizRepo(flags.repo || process.cwd());
+  if (!existsSync(join(repo, '.agy-sdlc', 'team.json'))) throw new Error(`projeto não adotado: falta ${join(repo, '.agy-sdlc', 'team.json')} (rode /agy-sdlc:adopt)`);
+  return repo;
+}
+
+function exigirSlug(s) {
+  if (!slugValido(s)) throw new Error(`slug inválido: "${s}" (use a-z, 0-9 e -)`);
+  return s;
+}
+
+function trava(repo, slug) {
+  const arq = join(repo, 'specs', slug, '.lock');
+  // Trava viva = processo existe e é de depois do último boot (depois de desligar, o pid pode ter sido reusado).
+  const t = lerTrava(arq);
+  if (t?.vivo) throw new Error(`já existe um estágio rodando para "${slug}" (pid ${t.pid})`);
+  writeFileSync(arq, JSON.stringify({ pid: process.pid, inicio: Date.now() }));
+  return () => { try { unlinkSync(arq); } catch { /* ok */ } };
+}
+
+const comandos = {
+  async doctor() {
+    const r = doctor({ fix: !!flags.fix });
+    saida(r, r.ok ? 0 : 1);
+  },
+
+  async adopt() {
+    const repo = raizRepo(flags.repo || process.cwd());
+    const { cpSync, readdirSync, statSync, appendFileSync } = await import('node:fs');
+    const { dirname: dn, relative: rel } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const origem = join(dn(fileURLToPath(import.meta.url)), '..', 'templates', 'project');
+    const criados = [];
+    const pular = [];
+    const andar = (dir) => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? andar(join(dir, f)) : [join(dir, f)]));
+    // Detecta como o projeto funciona (verify, run, base, worktrees fora do repo, preparo). Funciona em projeto novo e em andamento.
+    const det = detectarProjeto(repo);
+    if (flags.base) det.sugestao.pr_base = flags.base;
+    if (flags.simular) {
+      // Só mostra o que faria: nada é gravado.
+      const criaria = andar(origem).map((a) => rel(origem, a)).filter((r) => !existsSync(join(repo, r)) && !(flags['ignorar-local'] && /^docs[\\/]/.test(r)));
+      return saida({ ok: true, simulacao: true, repo, andamento: det.andamento, team_sugerido: det.sugestao, evidencias: det.evidencias, avisos: det.avisos, criaria });
+    }
+    // --ignorar-local (projeto em andamento): docs/*.md não são criados no worktree principal. O info/exclude vale para
+    // todos os worktrees do repo; ignorá-los faria a documentação do agente document sumir do commit da demanda.
+    // Quem cria e commita os docs é o document, na branch da demanda.
+    const local = !!flags['ignorar-local'];
+    const doTemplate = (r) => !(local && /^docs[\\/]/.test(r));
+    for (const arq of andar(origem)) {
+      const r = rel(origem, arq);
+      if (!doTemplate(r)) continue;
+      const dest = join(repo, r);
+      if (existsSync(dest)) { pular.push(r); continue; }
+      cpSync(arq, dest, { recursive: true });
+      criados.push(r);
+    }
+    // team.json novo recebe a detecção; um que já existia não é tocado (só aparece a sugestão na saída).
+    const team = lerJson(join(repo, '.agy-sdlc', 'team.json'));
+    if (criados.includes(join('.agy-sdlc', 'team.json'))) {
+      Object.assign(team, det.sugestao);
+      writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify(team, null, 2) + '\n');
+    }
+    // --ignorar-local: ignora pelo .git/info/exclude (sem mudar nenhum arquivo versionado do projeto).
+    const { git: gitCmd } = await import('./lib/git.mjs');
+    const gi = flags['ignorar-local'] ? join(gitCmd(repo, ['rev-parse', '--git-common-dir']).replace(/^(?![A-Za-z]:|\/)/, `${repo}/`), 'info', 'exclude') : join(repo, '.gitignore');
+    const { mkdirSync: mk } = await import('node:fs');
+    mk(dn(gi), { recursive: true });
+    const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
+    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
+    if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
+    confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
+    saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, evidencias: det.evidencias, avisos: det.avisos, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
+  },
+
+  async init() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const adw = flags.adw || 'feature';
+    if (!ADW[adw]) throw new Error(`adw inválido: ${adw} (${Object.keys(ADW).join(', ')})`);
+    if (existsSync(arqPipeline(repo, slug))) return saida({ ok: false, erro: `demanda "${slug}" já iniciada`, pipeline: lerPipeline(repo, slug) }, 1);
+    const c = caminhos(repo, slug);
+    if (!existsSync(c.spec)) throw new Error(`falta a SPEC: ${c.spec}`);
+    const tarefas = lerTarefas(repo, slug);
+    if (!tarefas.length) throw new Error(`falta ao menos uma tarefa em ${c.tarefasDir}\\dev-1.md`);
+    const team = lerTeam(repo);
+    const base = flags.base || team.pr_base;
+    if (!existeBranch(repo, base)) throw new Error(`branch base "${base}" não existe (pr_base do team.json)`);
+    const branch = `feat/${slug}`;
+    garantirWorktree(repo, c.integracao, branch, base);
+    const prep = prepararWorktree(repo, c.integracao, team);
+    if (!prep.ok) throw new Error(prep.erro);
+    // A SPEC e as tarefas entram na branch da demanda: o histórico do plano fica no repo.
+    const { cpSync, mkdirSync } = await import('node:fs');
+    const destSpec = join(c.integracao, 'specs', slug);
+    mkdirSync(destSpec, { recursive: true });
+    cpSync(c.spec, join(destSpec, 'SPEC.md'));
+    cpSync(c.tarefasDir, join(destSpec, 'tarefas'), { recursive: true });
+    const intentArq = join(repo, 'intent', `${slug}.md`);
+    if (existsSync(intentArq)) { mkdirSync(join(c.integracao, 'intent'), { recursive: true }); cpSync(intentArq, join(c.integracao, 'intent', `${slug}.md`)); }
+    commitar(c.integracao, `docs(${slug}): intent, SPEC e tarefas aprovadas`);
+    const p = criarPipeline(repo, slug, adw, base, { commit_inicial: git(c.integracao, ['rev-parse', 'HEAD'], { permitirFalha: true })?.trim() || null });
+    saida({ ok: true, slug, adw, base, branch, integracao: c.integracao, devs: tarefas.map((t) => `dev-${t.n}`), estagio: p.estagio });
+  },
+
+  async stage() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const p = lerPipeline(repo, slug);
+    if (p.estado !== 'rodando') return saida({ ok: true, slug, estado: p.estado, estagio: p.estagio, motivo: p.motivo || null, aviso: 'nada a rodar neste estado' });
+    const exec = ESTAGIOS[p.estagio];
+    if (!exec) return saida({ ok: true, slug, estado: p.estado, estagio: p.estagio, aviso: 'estágio é do orquestrador' });
+    const team = lerTeam(repo);
+    const solta = trava(repo, slug);
+    let r;
+    try {
+      evento(repo, { slug, tipo: 'estagio_inicio', estagio: p.estagio, tentativa: p.tentativa_build });
+      r = await exec(repo, p, team);
+    } catch (e) {
+      r = { resultado: 'erro', motivo: e.message, inicio: agora() };
+    } finally {
+      solta();
+    }
+    const estagio = p.estagio;
+    const p2 = transicionar(repo, p, team, r);
+    saida({ ok: true, slug, estagio, resultado: r.resultado, motivo: r.motivo, gaps: r.gaps || [], run: r.run || null, detalhes: r.detalhes || null, proximo: p2.estagio, estado: p2.estado, tentativa_build: p2.tentativa_build, motivo_estado: p2.motivo || null });
+  },
+
+  async approve() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const p = lerPipeline(repo, slug);
+    if (p.estagio !== 'aprovar') throw new Error(`"${slug}" não está em aprovar (está em ${p.estagio}/${p.estado})`);
+    if (!flags.rubrica || !existsSync(flags.rubrica)) throw new Error('passe --rubrica <arquivo> com a rubrica da aprovação');
+    const team = lerTeam(repo);
+    const p2 = transicionar(repo, p, team, { resultado: 'pass', motivo: `aprovado pelo orquestrador (${flags.rubrica})`, inicio: p.atualizado });
+    const c = caminhos(repo, slug);
+    gerarCronograma(repo, join(c.integracao, 'docs', 'cronograma.md'));
+    const cm = commitar(c.integracao, `docs(${slug}): cronograma final`);
+    saida({ ok: true, slug, estado: p2.estado, branch: p.branch, base: p.base, commit_cronograma: cm.hash, integracao: c.integracao });
+  },
+
+  async reject() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const p = lerPipeline(repo, slug);
+    if (p.estagio !== 'aprovar') throw new Error(`"${slug}" não está em aprovar`);
+    const gaps = lerJson(flags.gaps);
+    if (!Array.isArray(gaps) || !gaps.length) throw new Error('--gaps deve apontar para um JSON com lista de { dono, descricao }');
+    const p2 = transicionar(repo, p, lerTeam(repo), { resultado: 'fail', motivo: 'reprovado pelo orquestrador', gaps, inicio: p.atualizado });
+    saida({ ok: true, slug, estado: p2.estado, estagio: p2.estagio, tentativa_build: p2.tentativa_build });
+  },
+
+  async retomar() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const p = lerPipeline(repo, slug);
+    if (!['bloqueado', 'esgotado'].includes(p.estado)) throw new Error(`"${slug}" está ${p.estado}, não precisa retomar`);
+    if (p.estado === 'esgotado' && !flags['mais-tentativas']) throw new Error('demanda esgotada: passe --mais-tentativas N para liberar mais tentativas');
+    const anterior = p.estado;
+    if (anterior === 'esgotado') { p.estagio = 'build'; p.tentativa_build++; }
+    p.estado = p.estagio === 'aprovar' ? 'aguardando_aprovacao' : 'rodando';
+    if (flags['mais-tentativas']) p.tentativa_extra = (p.tentativa_extra || 0) + Number(flags['mais-tentativas']);
+    p.ultimos_gaps = null;
+    delete p.motivo;
+    p.atualizado = agora();
+    writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+    evento(repo, { slug, tipo: 'retomado', de: anterior, estagio: p.estagio, motivo: flags.motivo || '' });
+    saida({ ok: true, slug, estado: p.estado, estagio: p.estagio });
+  },
+
+  async status() {
+    const repo = repoAdotado();
+    if (pos[0]) return saida({ ok: true, pipeline: lerPipeline(repo, exigirSlug(pos[0])) });
+    const { readdirSync } = await import('node:fs');
+    const dir = join(repo, 'specs');
+    const lista = existsSync(dir) ? readdirSync(dir).filter((s) => existsSync(arqPipeline(repo, s))).map((s) => {
+      const p = lerPipeline(repo, s);
+      return { slug: s, estado: p.estado, estagio: p.estagio, tentativa_build: p.tentativa_build, atualizado: p.atualizado, motivo: p.motivo || null };
+    }) : [];
+    saida({ ok: true, repo, branch: branchAtual(repo), demandas: lista });
+  },
+
+  async cronograma() {
+    const repo = repoAdotado();
+    saida({ ok: true, arquivo: gerarCronograma(repo, flags.destino || join(repo, 'docs', 'cronograma.md')) });
+  },
+
+  async estudio() {
+    const repo = repoAdotado();
+    const { existsSync: ex, openSync, writeFileSync: wf } = await import('node:fs');
+    const { dirname: dn } = await import('node:path');
+    const { fileURLToPath: f2p } = await import('node:url');
+    const { spawn } = await import('node:child_process');
+    const { homedir } = await import('node:os');
+    const hubArq = f2p(import.meta.url);
+    const pasta = join(dn(hubArq), '..', 'estudio');
+    const registro = join(repo, '.agy-sdlc', 'estudio-servidor.json');
+    // Abrir o Estúdio à mão é confirmar o projeto nesta máquina (o hook de sessão só sobe projeto confirmado).
+    if (!flags.parar) confiarProjeto(repo, 'estudio');
+    const abrir = (url) => {
+      const [c, a] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+      try { spawn(c, a, { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* sem navegador */ }
+    };
+
+    if (flags.atalho) {
+      // Atalho na Área de Trabalho: duplo clique sobe o Estúdio deste projeto e abre o navegador (sem terminal).
+      const nome = `Estudio agy - ${repo.split(/[\\/]/).pop()}`;
+      const desk = join(homedir(), 'Desktop');
+      if (process.platform !== 'win32') throw new Error('--atalho por enquanto só no Windows');
+      const arq = join(desk, `${nome}.cmd`);
+      wf(arq, `@echo off\r\ntitle ${nome}\r\ncd /d "${repo}"\r\nnode "${hubArq}" estudio --abrir\r\n`, 'utf8');
+      return saida({ ok: true, atalho: arq, aviso: 'o atalho aponta para esta versão do plugin; depois de atualizar o plugin, rode --atalho de novo' });
+    }
+    if (flags.parar) {
+      const { pararEstudio } = await import('./lib/unidade.mjs');
+      return saida(pararEstudio(repo));
+    }
+
+    // Instalação limpa pelo marketplace não traz node_modules: instala na primeira vez (uma vez por versão do plugin).
+    const temDeps = () => ['@lydell/node-pty', 'ws', '@dicebear/core'].every((d) => ex(join(pasta, 'node_modules', ...d.split('/'))));
+    if (!temDeps()) {
+      const { spawnSync } = await import('node:child_process');
+      process.stderr.write('Estúdio: instalando dependências na primeira vez (node-pty, ws, xterm)…\n');
+      const r = spawnSync('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: pasta, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', shell: process.platform === 'win32', timeout: 300000 });
+      if (!temDeps()) throw new Error(`não consegui instalar as dependências do Estúdio em ${pasta}: ${(r.stderr || r.error?.message || '').slice(-400)}`);
+    }
+    const { iniciarEstudio, portaLivre, estudioAtivo } = await import('../estudio/server.mjs');
+    const ativo = await estudioAtivo(repo);
+    if (ativo) {
+      if (flags.abrir) abrir(ativo.url);
+      return saida({ ok: true, url: ativo.url, reaproveitado: true, pid: ativo.pid });
+    }
+
+    // Linux com systemd: o Estúdio sobe numa unidade própria (agy-projeto-<nome>) com teto de memória, CPU e processos.
+    // Um build pesado não derruba os outros projetos, e parar encerra a árvore inteira (orquestrador, agentes, apps).
+    if (flags.detach) {
+      const { subirEmUnidade, usaUnidade } = await import('./lib/unidade.mjs');
+      if (usaUnidade()) {
+        const anteriorU = Number(lerJson(registro, null)?.porta) || 0;
+        const portaU = flags.port ? Number(flags.port) : (anteriorU && await portaLivre(anteriorU, 1).catch(() => 0)) || await portaLivre(4710);
+        const unit = subirEmUnidade(repo, hubArq, portaU, { novoToken: !!flags['novo-token'] });
+        const fimU = Date.now() + 30000;
+        while (Date.now() < fimU) {
+          const r = await estudioAtivo(repo);
+          if (r) { if (flags.abrir) abrir(r.url); return saida({ ok: true, url: r.url, pid: r.pid, detach: true, unit }); }
+          await new Promise((ok) => setTimeout(ok, 300));
+        }
+        throw new Error(`o Estúdio não subiu em 30 s na unidade ${unit} (journalctl --user -u ${unit})`);
+      }
+    }
+    if (flags.detach) {
+      // Sobe um processo separado que fica vivo depois desta chamada e espera o registro aparecer.
+      const log = openSync(join(repo, '.agy-sdlc', 'estudio.log'), 'a');
+      const filho = spawn(process.execPath, [hubArq, 'estudio', '--repo', repo, ...(flags.port ? ['--port', String(flags.port)] : []), ...(flags['novo-token'] ? ['--novo-token'] : [])], { cwd: repo, detached: true, stdio: ['ignore', log, log], windowsHide: true });
+      filho.unref();
+      const fim = Date.now() + 20000;
+      while (Date.now() < fim) {
+        const r = await estudioAtivo(repo);
+        if (r) { if (flags.abrir) abrir(r.url); return saida({ ok: true, url: r.url, pid: r.pid, detach: true }); }
+        await new Promise((ok) => setTimeout(ok, 300));
+      }
+      throw new Error(`o Estúdio não subiu em 20 s (veja ${join(repo, '.agy-sdlc', 'estudio.log')})`);
+    }
+
+    // Mesmo link: volta à porta da última vez, se estiver livre. Sem isso, dois projetos reiniciados juntos trocam de porta.
+    const anterior = Number(lerJson(join(repo, '.agy-sdlc', 'estudio-servidor.json'), null)?.porta) || 0;
+    const porta = flags.port ? Number(flags.port) : (anterior && await portaLivre(anterior, 1).catch(() => 0)) || await portaLivre(4710);
+    const e = await iniciarEstudio(repo, porta, { novoToken: !!flags['novo-token'] });
+    if (flags.abrir) abrir(e.url);
+    saida({ ok: true, url: e.url, porta, aviso: 'o link leva um token de acesso: não compartilhe' });
+  },
+
+  async novo() {
+    // Cria um projeto na pasta de projetos (AGY_SDLC_PROJETOS ou ~/projetos), adota e commita a adoção.
+    //   novo --nome x --vazio            repo novo (main + dev)
+    //   novo --nome x --continuar        clona o GitHub pendente (chave do projeto já colada em Deploy keys)
+    const { clonarGithub, criarVazio, pendentes } = await import('./lib/novo-projeto.mjs');
+    const nome = String(flags.nome || '');
+    if (flags.vazio) return saida({ ok: true, ...criarVazio(nome) });
+    if (flags.continuar) {
+      const gh = pendentes()[nome]?.github;
+      if (!gh) throw new Error(`nenhum projeto pendente "${nome}" (gere a chave pelo portal primeiro)`);
+      return saida({ ok: true, ...clonarGithub(nome, gh) });
+    }
+    throw new Error('use: novo --nome <nome> --vazio | --continuar');
+  },
+
+  async portal() {
+    // Um endereço para todos os projetos: "/" lista; "/<nome>/" abre o Estúdio do projeto (ver estudio/portal.mjs).
+    const { openSync } = await import('node:fs');
+    const { fileURLToPath: f2p } = await import('node:url');
+    const { spawn } = await import('node:child_process');
+    const { iniciarPortal, portalAtivo, arqPortal } = await import('../estudio/portal.mjs');
+    const { homeAgy } = await import('./lib/projetos.mjs');
+    const hubArq = f2p(import.meta.url);
+    if (flags.parar) {
+      const r = lerJson(arqPortal(), null);
+      if (!r?.pid) return saida({ ok: true, aviso: 'nenhum portal registrado' });
+      try { process.kill(r.pid); } catch { /* já parado */ }
+      return saida({ ok: true, parado: r.pid });
+    }
+    const ativo = await portalAtivo();
+    if (ativo && !flags['novo-token']) return saida({ ok: true, url: ativo.url, reaproveitado: true, pid: ativo.pid });
+    if (ativo) { try { process.kill(ativo.pid); } catch { /* já parado */ } await new Promise((ok) => setTimeout(ok, 500)); }
+    const porta = Number(flags.port) || Number(process.env.AGY_SDLC_PORTAL_PORTA) || 4700;
+    if (flags.detach) {
+      const { mkdirSync } = await import('node:fs');
+      mkdirSync(homeAgy(), { recursive: true });
+      const log = openSync(join(homeAgy(), 'portal.log'), 'a');
+      const filho = spawn(process.execPath, [hubArq, 'portal', '--port', String(porta), ...(flags['novo-token'] ? ['--novo-token'] : [])], { detached: true, stdio: ['ignore', log, log], windowsHide: true });
+      filho.unref();
+      const fim = Date.now() + 20000;
+      while (Date.now() < fim) {
+        const r = await portalAtivo();
+        if (r && r.pid === filho.pid) return saida({ ok: true, url: r.url, pid: r.pid, detach: true });
+        await new Promise((ok) => setTimeout(ok, 300));
+      }
+      throw new Error(`o portal não subiu em 20 s (veja ${join(homeAgy(), 'portal.log')})`);
+    }
+    const e = await iniciarPortal(porta, { novoToken: !!flags['novo-token'] });
+    saida({ ok: true, url: e.url, porta, aviso: 'o link leva o token do portal: não compartilhe' });
+  },
+
+  async orquestrar() {
+    // Entrega a condução ao Claude do card Orquestrador do Estúdio (abre o claude se preciso).
+    const repo = repoAdotado();
+    const texto = flags.texto || (pos[0] ? `/agy-sdlc:run ${exigirSlug(pos[0])}` : null);
+    if (!texto) throw new Error('use: orquestrar <slug>  ou  orquestrar --texto "..."');
+    const r = lerJson(join(repo, '.agy-sdlc', 'estudio-servidor.json'), null);
+    if (!r?.url) throw new Error('Estúdio não está no ar (agy-hub estudio --detach)');
+    const u = new URL(r.url);
+    const resp = await fetch(`${u.protocol}//${u.host}/api/orq/enviar`, { method: 'POST', headers: { 'x-estudio-token': u.searchParams.get('t'), 'content-type': 'application/json' }, body: JSON.stringify({ texto }), signal: AbortSignal.timeout(90000) });
+    const j = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(j.erro || `Estúdio HTTP ${resp.status}`);
+    saida({ ok: true, enviado: texto, iniciado: j.iniciado, estudio: `${u.protocol}//${u.host}/` });
+  },
+
+  // Modo ausente: o dono saiu da tela. Liga com merge automático na base (nunca main/master, salvo --permitir-main).
+  //   ausente [--sem-merge] [--permitir-main] [--limite N]   liga
+  //   ausente --parar --motivo "..." [--retomar-em +90m|17:15|ISO]   o orquestrador para; o Estúdio o acorda na hora,
+  //                                                          quando o projeto andar ou, com pendência, a cada 30 min
+  //   ausente --status                                       mostra o estado
+  async ausente() {
+    const repo = repoAdotado();
+    const atual = lerAusente(repo);
+    if (flags.status) return saida({ ok: true, ausente: atual, pendencias: atual ? pendencias(repo, atual) : [] });
+    if (flags.parar) {
+      if (!atual) throw new Error('o modo ausente não está ligado');
+      let retomar = null;
+      if (flags['retomar-em'] !== undefined) { retomar = horaDeRetomar(flags['retomar-em']); if (!retomar) throw new Error('--retomar-em: use +90m, +2h, 17:15 ou uma data ISO'); }
+      atual.parado = { quando: agora(), motivo: String(flags.motivo || 'sem motivo'), assinatura: assinatura(repo), ...(retomar ? { retomar_em: retomar } : {}) };
+      gravarAusente(repo, atual);
+      evento(repo, { tipo: 'ausente_parado', motivo: atual.parado.motivo });
+      return saida({ ok: true, parado: atual.parado });
+    }
+    const a = {
+      desde: atual?.desde || agora(), merge: !flags['sem-merge'], permitir_main: !!flags['permitir-main'],
+      limite_voltas: Number(flags.limite || atual?.limite_voltas || 8), voltas: 0, assinatura: assinatura(repo), parado: null,
+    };
+    gravarAusente(repo, a);
+    evento(repo, { tipo: 'ausente', merge: a.merge, permitir_main: a.permitir_main });
+    saida({ ok: true, ausente: a, pendencias: pendencias(repo, a) });
+  },
+
+  // Autonomia do plano (dono presente): SPEC aprovada autoriza o plano inteiro. Padrão "plano"; "manual" desliga.
+  //   autonomia --status                     modo e pendências
+  //   autonomia --parar --motivo "..."       o orquestrador escalou: o hook deixa parar até o progresso mudar
+  //   autonomia --modo plano|manual          grava no team.json
+  async autonomia() {
+    const repo = repoAdotado();
+    const arqTeam = join(repo, '.agy-sdlc', 'team.json');
+    const team = lerJson(arqTeam);
+    if (flags.modo) {
+      if (!['plano', 'manual'].includes(flags.modo)) throw new Error('use: autonomia --modo plano|manual');
+      team.autonomia = flags.modo;
+      writeFileSync(arqTeam, JSON.stringify(team, null, 2) + '\n');
+      return saida({ ok: true, autonomia: flags.modo });
+    }
+    const a = lerAutonomia(repo);
+    if (flags.parar) {
+      a.parado = { quando: agora(), motivo: String(flags.motivo || 'sem motivo') };
+      a.assinatura = assinatura(repo);
+      gravarAutonomia(repo, a);
+      evento(repo, { tipo: 'autonomia_parada', motivo: a.parado.motivo });
+      return saida({ ok: true, parado: a.parado });
+    }
+    saida({ ok: true, autonomia: modoAutonomia(team), estado: a, pendencias: pendencias(repo, null, { plano: true }) });
+  },
+
+  // Volta do dono: desliga o modo ausente e devolve o resumo do que aconteceu desde então.
+  async presente() {
+    const repo = repoAdotado();
+    const a = lerAusente(repo);
+    if (!a) return saida({ ok: true, aviso: 'o modo ausente não estava ligado', eventos: [] });
+    apagarAusente(repo);
+    const eventos = lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl')).filter((e) => (e.t || '') >= a.desde && !['permissao', 'texto', 'passo'].includes(e.tipo));
+    evento(repo, { tipo: 'presente', desde: a.desde });
+    saida({ ok: true, desde: a.desde, parado: a.parado, eventos: eventos.slice(-200) });
+  },
+
+  // Merge da demanda concluída na base, depois dos gates (estágios aprovados, revisão depois do último build,
+  // autorização). Com GitHub: PR + merge da PR; sem remote: merge local --no-ff.
+  async entregar() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const team = lerTeam(repo);
+    const p = lerPipeline(repo, slug);
+    const ausente = lerAusente(repo);
+    const base = p.base || team.pr_base;
+    const plano = modoAutonomia(team) === 'plano' && specAprovada(repo, slug);
+    const falhas = gates(p, { base, ausente, confirmado: !!flags.confirmado, plano });
+    if (falhas.length) return saida({ ok: false, slug, base, erro: 'gates não passaram', falhas }, 1);
+    const solta = trava(repo, slug);
+    try {
+      // A base pode ter andado desde o build (outra demanda entrou): junta e verifica de novo antes do merge.
+      const c = caminhos(repo, slug);
+      if (team.reverificar_na_entrega !== false && existsSync(c.integracao)) {
+        const s = atualizarComBase(c.integracao, base, (wt) => rodarVerify(wt, team.verify, join(c.runs, 'verify-entrega.log')));
+        evento(repo, { slug, tipo: 'entrega_base', status: s.status, conflitos: s.conflitos || undefined });
+        if (s.status === 'conflito' || s.status === 'timeout') {
+          p.estado = 'bloqueado';
+          p.motivo = s.status === 'conflito' ? `entrega: conflito ao juntar ${base} atualizada em ${s.conflitos.join(', ')}` : `entrega: o verify estourou o tempo depois de juntar ${base}`;
+          p.atualizado = agora();
+          writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+          return saida({ ok: false, slug, base, erro: p.motivo }, 1);
+        }
+        if (s.status === 'falhou') {
+          // Juntas, as mudanças quebram: volta ao build com o erro, sem perder a demanda.
+          p.estado = 'rodando'; p.estagio = 'build'; p.tentativa_build++;
+          p.gaps_pendentes = [{ dono: '*', origem: 'entrega', descricao: `depois de juntar ${base} atualizada (outra demanda entrou), o verify falhou. Corrija a integração com o que entrou na base:\n${s.saida}` }];
+          p.atualizado = agora();
+          writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+          evento(repo, { slug, tipo: 'estado', estado: 'rodando', motivo: 'entrega: verify falhou com a base atualizada; de volta ao build' });
+          return saida({ ok: false, slug, base, erro: `verify falhou depois de juntar ${base} atualizada; a demanda voltou ao build (tentativa ${p.tentativa_build})`, proximo: `stage ${slug}` }, 1);
+        }
+      }
+      const r = mergear(repo, p, base);
+      p.entrega = { quando: agora(), via: r.via, pr: r.pr, commit: r.commit, base, por: flags.confirmado ? 'dono' : ausente?.merge ? 'modo ausente' : 'plano aprovado' };
+      p.atualizado = agora();
+      writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+      evento(repo, { slug, tipo: 'entregue', ...p.entrega });
+      saida({ ok: true, slug, entrega: p.entrega });
+    } finally { solta(); }
+  },
+
+  // Gatilhos externos: viram intent em RASCUNHO (nada roda até o dono aprovar).
+  //   gatilho github [--rotulo agy-sdlc]                  issues abertas com o rótulo
+  //   gatilho texto --titulo "..." --texto "..." [--origem cron]
+  //   gatilho github --todos                              todos os projetos registrados (o agendamento usa isto)
+  //   gatilho agendar [--minutos 15]                      um agendamento só, para a máquina inteira
+  async gatilho() {
+    const { agendar, criarIntentRascunho, issuesDoGithub, varrerGithub } = await import('./lib/gatilhos.mjs');
+    const tipo = pos[0];
+    if (tipo === 'agendar') {
+      const { homedir } = await import('node:os');
+      return saida({ ok: true, ...agendar({ minutos: Math.max(5, Number(flags.minutos) || 15), home: homedir() }) });
+    }
+    if (tipo === 'github' && flags.todos) {
+      const { listarProjetos } = await import('./lib/projetos.mjs');
+      const r = varrerGithub(listarProjetos(), String(flags.rotulo || 'agy-sdlc'), (repo) => lerTeam(repo));
+      for (const p of r.filter((x) => x.criados?.length)) for (const slug of p.criados) evento(listarProjetos()[p.nome], { tipo: 'gatilho', slug, origem: 'github' });
+      return saida({ ok: true, projetos: r });
+    }
+    const repo = repoAdotado();
+    let itens;
+    if (tipo === 'github') itens = issuesDoGithub(repo, String(flags.rotulo || 'agy-sdlc')).map((i) => ({ titulo: i.title, texto: i.body, origem: 'github', ref: i.url }));
+    else if (tipo === 'texto') {
+      if (!flags.titulo) throw new Error('gatilho texto: falta --titulo');
+      itens = [{ titulo: String(flags.titulo), texto: String(flags.texto || ''), origem: String(flags.origem || 'manual'), ref: flags.ref ? String(flags.ref) : `${flags.origem || 'manual'}:${agora()}` }];
+    } else throw new Error('use: gatilho github [--todos] [--rotulo X] | gatilho texto --titulo "..." [--texto "..."] [--origem cron] | gatilho agendar [--minutos 15]');
+    const feitos = itens.map((i) => criarIntentRascunho(repo, i));
+    for (const f of feitos.filter((x) => x.criado)) evento(repo, { tipo: 'gatilho', slug: f.slug, origem: tipo });
+    saida({ ok: true, criados: feitos.filter((x) => x.criado).map((x) => x.slug), ja_existiam: feitos.filter((x) => !x.criado).map((x) => x.slug) });
+  },
+
+  // Métricas de confiança: aprovadas de primeira, tentativas, tempo do pedido à entrega, reversões na base.
+  async metricas() {
+    const repo = repoAdotado();
+    const { metricas } = await import('./lib/metricas.mjs');
+    saida({ ok: true, ...metricas(repo, lerTeam(repo)) });
+  },
+
+  // Apaga os worktrees da demanda (desfazendo antes os links do preparo). Só depois de entregue, ou com --forcar.
+  async limpar() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const p = lerPipeline(repo, slug);
+    if (!p.entrega && !flags.forcar) throw new Error(`"${slug}" ainda não foi entregue (estado: ${p.estado}); use --forcar para limpar mesmo assim`);
+    const r = limparWorktrees(repo, slug, lerTeam(repo));
+    evento(repo, { slug, tipo: 'limpo', removidos: r.removidos });
+    saida({ ok: true, slug, ...r });
+  },
+
+  // Agir num agente no meio do estágio (o orquestrador usa ao receber um alerta).
+  //   controle <slug> <agente> tela | mensagem --texto "..." | cutucar | relancar | trocar --motor agy|opencode [--modelo X]
+  async controle() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const agente = pos[1];
+    const acao = pos[2];
+    if (!/^[\w.-]+$/.test(agente || '') || !['tela', 'mensagem', 'cutucar', 'relancar', 'trocar'].includes(acao)) throw new Error('use: controle <slug> <agente> tela|mensagem|cutucar|relancar|trocar [--texto "..."] [--motor agy|opencode --modelo X]');
+    if (acao === 'trocar' && !['agy', 'opencode'].includes(flags.motor)) throw new Error('trocar: --motor agy|opencode');
+    const { readdirSync, statSync } = await import('node:fs');
+    const runs = join(repo, 'specs', slug, 'runs');
+    const candidatos = (existsSync(runs) ? readdirSync(runs) : []).map((r) => join(runs, r, agente)).filter((d) => existsSync(join(d, 'sessao.json'))).sort((a, b) => statSync(join(b, 'sessao.json')).mtimeMs - statSync(join(a, 'sessao.json')).mtimeMs);
+    if (!candidatos.length) throw new Error(`nenhuma sessão de ${agente} em ${slug}`);
+    const dir = candidatos[0];
+    const run = dir.split(/[\\/]/).slice(-2)[0];
+    const sessao = lerJson(join(dir, 'sessao.json'), {});
+    const est = lerJson(join(repo, '.agy-sdlc', 'estudio-servidor.json'), null);
+    const chamar = async (caminho, corpo) => {
+      if (!est?.url) return null;
+      const u = new URL(est.url);
+      const r = await fetch(`${u.protocol}//${u.host}${caminho}`, { method: corpo ? 'POST' : 'GET', headers: { 'x-estudio-token': u.searchParams.get('t'), 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined, signal: AbortSignal.timeout(15000) }).catch(() => null);
+      return r ? r.json().catch(() => ({})) : null;
+    };
+    if (acao === 'tela') {
+      const tela = sessao.modo === 'tui' ? await chamar(`/api/pty/tela?id=${encodeURIComponent(`${slug}.${run}.${agente}`)}&n=4000`) : null;
+      const texto = tela?.tela ? String(tela.tela).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean).slice(-40).join('\n') : null;
+      const ev = lerJsonl(join(dir, 'eventos.jsonl')).slice(-15).map((e) => `${(e.t || '').slice(11, 19)} ${e.tipo} ${e.titulo || e.motivo || e.erro || e.trecho || e.codigo || ''}`.slice(0, 200));
+      return saida({ ok: true, slug, run, agente, modo: sessao.modo || 'acp', ativo: !sessao.fim, tela: texto, eventos: ev });
+    }
+    if (sessao.fim) throw new Error(`a sessão de ${agente} em ${run} já terminou (${sessao.erro || 'ok'}); para refazer, pare o estágio (parar) e retome (retomar)`);
+    const troca = acao === 'trocar' ? { motor: flags.motor, modelo: flags.modelo ? String(flags.modelo) : null } : {};
+    const r = await chamar('/api/controle', { slug, run, agente, acao, texto: String(flags.texto || ''), ...troca });
+    if (!r) {
+      if (acao === 'relancar') throw new Error('relançar precisa do Estúdio no ar (agy-hub estudio --detach)');
+      const { appendFileSync } = await import('node:fs');
+      appendFileSync(join(dir, 'controle.jsonl'), JSON.stringify({ acao, texto: String(flags.texto || ''), ...troca }) + '\n');
+    }
+    evento(repo, { slug, tipo: 'controle', agente, run, acao });
+    saida({ ok: true, slug, run, agente, acao, via: r ? 'estudio' : 'arquivo' });
+  },
+
+  // Encerra o estágio em andamento (agentes e processo do hub) e deixa a demanda bloqueada para retomar depois.
+  async parar() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const motivo = String(flags.motivo || 'parado pelo orquestrador');
+    const { lerTrava } = await import('./lib/ausente.mjs');
+    const trava = lerTrava(join(repo, 'specs', slug, '.lock'));
+    if (trava?.vivo) {
+      const { spawnSync } = await import('node:child_process');
+      if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(trava.pid)], { windowsHide: true });
+      else try { process.kill(trava.pid, 'SIGTERM'); } catch { /* já saiu */ }
+    }
+    // Fecha as TUIs do estágio no Estúdio.
+    const est = lerJson(join(repo, '.agy-sdlc', 'estudio-servidor.json'), null);
+    if (est?.url) {
+      const u = new URL(est.url);
+      const base = `${u.protocol}//${u.host}`;
+      const h = { 'x-estudio-token': u.searchParams.get('t'), 'content-type': 'application/json' };
+      const lista = await fetch(`${base}/api/pty`, { headers: h, signal: AbortSignal.timeout(8000) }).then((r) => r.json()).catch(() => ({ terminais: [] }));
+      for (const tm of lista.terminais || []) if (tm.vivo && tm.id.startsWith(`${slug}.`)) await fetch(`${base}/api/pty/encerrar`, { method: 'POST', headers: h, body: JSON.stringify({ id: tm.id }), signal: AbortSignal.timeout(8000) }).catch(() => {});
+    }
+    try { unlinkSync(join(repo, 'specs', slug, '.lock')); } catch { /* ok */ }
+    const { encerrarProcessosEm } = await import('./lib/processos.mjs');
+    const { raizWorktrees } = await import('./lib/worktrees.mjs');
+    const sobras = encerrarProcessosEm(join(raizWorktrees(repo), slug));
+    const p = lerPipeline(repo, slug);
+    if (p.estado === 'rodando') {
+      p.estado = 'bloqueado'; p.motivo = `parado: ${motivo}`; p.atualizado = agora();
+      writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+    }
+    evento(repo, { slug, tipo: 'parado', motivo, estagio: p.estagio });
+    saida({ ok: true, slug, estado: p.estado, estagio: p.estagio, encerrou_hub: !!trava?.vivo, processos_encerrados: sobras.length, proximo: `corrija o que precisa e rode: retomar ${slug} --motivo "..."` });
+  },
+
+  // Alertas do time (mais novos por último). --desde <ISO> filtra.
+  async alertas() {
+    const repo = repoAdotado();
+    const slug = pos[0] ? exigirSlug(pos[0]) : null;
+    const lista = listarAlertas(repo, { slug, desde: flags.desde });
+    saida({ ok: true, total: lista.length, alertas: lista.slice(-Number(flags.n || 20)) });
+  },
+
+  /** Confirma o projeto nesta máquina sem abrir o Estúdio (o hook de sessão passa a subir o Estúdio sozinho). */
+  async confiar() {
+    const repo = repoAdotado();
+    confiarProjeto(repo, 'confiar');
+    saida({ ok: true, repo, confiado: true });
+  },
+
+  async painel() {
+    const repo = repoAdotado();
+    const { iniciarPainel } = await import('./painel/server.mjs');
+    const porta = Number(flags.port || 4700);
+    const srv = await iniciarPainel(repo, porta);
+    // O estado só abre com o token: o link impresso já traz ?t=.
+    saida({ ok: true, url: `http://127.0.0.1:${porta}/?t=${srv.token}` });
+  },
+};
+
+const fn = comandos[cmd];
+if (!fn) {
+  saida({ ok: false, erro: `comando desconhecido: ${cmd || '(vazio)'}`, comandos: Object.keys(comandos) }, 1);
+} else {
+  fn().catch((e) => saida({ ok: false, erro: e.message }, 1));
+}

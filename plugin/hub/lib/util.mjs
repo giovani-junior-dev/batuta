@@ -1,0 +1,66 @@
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+
+export const agora = () => new Date().toISOString();
+
+export function lerJson(arq, padrao = undefined) {
+  if (!existsSync(arq)) {
+    if (padrao !== undefined) return padrao;
+    throw new Error(`arquivo nao existe: ${arq}`);
+  }
+  const txt = readFileSync(arq, 'utf8').replace(/^﻿/, '');
+  return JSON.parse(txt);
+}
+
+/**
+ * Escrita atômica: grava num .tmp e renomeia.
+ * @param {{ privado?: boolean }} [op] privado: só o dono lê (0600), para arquivos com token ou senha.
+ */
+export function gravarJson(arq, obj, { privado = false } = {}) {
+  mkdirSync(dirname(arq), { recursive: true });
+  const tmp = `${arq}.tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', { encoding: 'utf8', ...(privado ? { mode: 0o600 } : {}) });
+  renameSync(tmp, arq);
+}
+
+/** URL do pedido HTTP, ou null quando o alvo é inválido ("//", "\\"): new URL lançaria e derrubaria o servidor. */
+export function urlDoPedido(req, porta) {
+  try { return new URL(req.url, `http://127.0.0.1:${porta}`); } catch { return null; }
+}
+
+export function gravarTexto(arq, txt) {
+  mkdirSync(dirname(arq), { recursive: true });
+  writeFileSync(arq, txt, 'utf8');
+}
+
+export function anexarJsonl(arq, obj) {
+  mkdirSync(dirname(arq), { recursive: true });
+  appendFileSync(arq, JSON.stringify({ t: agora(), ...obj }) + '\n', 'utf8');
+}
+
+export function lerJsonl(arq) {
+  if (!existsSync(arq)) return [];
+  return readFileSync(arq, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+}
+
+/** Normaliza caminho para comparação (Windows: case-insensitive, barras unificadas). */
+export function norm(p) {
+  let r = resolve(String(p).replace(/^\/([a-zA-Z])\//, '$1:/'));
+  if (process.platform === 'win32') r = r.toLowerCase();
+  return r;
+}
+
+/** `filho` está dentro de `pai` (ou é o próprio)? */
+export function dentro(filho, pai) {
+  const rel = relative(norm(pai), norm(filho));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel) && !rel.startsWith(`..${sep}`));
+}
+
+export function slugValido(s) {
+  return /^[a-z0-9][a-z0-9-]{0,40}$/.test(s || '');
+}
+
+export function saida(obj, code = 0) {
+  process.stdout.write(JSON.stringify(obj) + '\n');
+  process.exitCode = code;
+}

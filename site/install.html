@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" data-lang="en" data-title-en="Install | Batuta" data-title-pt="Instalar | Batuta">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install | Batuta</title>
+<meta name="description" content="Install Batuta (the agy-sdlc plugin for Claude Code): requirements, marketplace commands, setup and project adoption.">
+<meta property="og:title" content="Install | Batuta">
+<meta property="og:description" content="Claude conducts. The agents play. Nothing ships without review.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://batuta.vibecodado.com/img/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1c070b">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script>try{var l=localStorage.getItem('batuta-idioma');if(l==='pt'){document.documentElement.dataset.lang='pt';document.documentElement.lang='pt-BR'}}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,300..600&family=Hanken+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="pular" href="#conteudo"><span lang="en">Skip to content</span><span lang="pt">Pular para o conteúdo</span></a>
+<header class="nav" id="nav">
+  <a class="marca" href="index.html" aria-label="Batuta"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><line x1="4" y1="20" x2="19" y2="5" stroke="#f3ece0" stroke-width="1.6" stroke-linecap="round"/><line x1="4" y1="20" x2="7.5" y2="16.5" stroke="#d4a24c" stroke-width="3.4" stroke-linecap="round"/></svg>batuta</a>
+  <nav class="links" id="links" aria-label="Main"><a href="how-it-works.html"><span lang="en">How it works</span><span lang="pt">Como funciona</span></a><a href="features.html"><span lang="en">Features</span><span lang="pt">Recursos</span></a><a href="install.html" aria-current="page"><span lang="en">Install</span><span lang="pt">Instalar</span></a><a href="roadmap.html"><span lang="en">Roadmap</span><span lang="pt">Roadmap</span></a><a href="changelog.html"><span lang="en">Changelog</span><span lang="pt">Changelog</span></a><a class="so-estreito" href="https://github.com/giovani-junior-dev/batuta">GitHub</a></nav>
+  <div class="fim">
+    
+    <div class="idioma" role="group" aria-label="Language / Idioma"><button type="button" data-set-lang="en" aria-pressed="true">EN</button><button type="button" data-set-lang="pt" aria-pressed="false">PT</button></div>
+    <a class="pilula so-largo" href="https://github.com/giovani-junior-dev/batuta">GitHub</a>
+    <button type="button" class="pilula abre-menu" id="abre-menu" aria-expanded="false" aria-controls="links">Menu</button>
+  </div>
+</header>
+<main id="conteudo">
+<header class="abertura">
+  <h1 style="--a:60ms;--dist:16px"><span lang="en">Take your seat</span><span lang="pt">Tome o seu lugar</span></h1>
+  <p style="--a:170ms"><span lang="en">Four steps, from an empty terminal to the Studio open in your browser.</span><span lang="pt">Quatro passos, do terminal vazio ao Estúdio aberto no navegador.</span></p>
+</header>
+<div class="corpo">
+<section aria-label="Steps">
+  <ol class="passos">
+    <li><div><h3><span lang="en">Get the instruments ready</span><span lang="pt">Prepare os instrumentos</span></h3>
+      <p class="prosa"><span lang="en">You need <a href="https://docs.claude.com/claude-code">Claude Code</a>, the <a href="https://antigravity.google">Antigravity CLI</a> (<code>agy</code>) signed in with your Google account, Node 20 or newer, and git. OpenCode is optional.</span><span lang="pt">Você precisa do <a href="https://docs.claude.com/claude-code">Claude Code</a>, do <a href="https://antigravity.google">Antigravity CLI</a> (<code>agy</code>) com login na sua conta Google, do Node 20 ou mais novo e do git. O OpenCode é opcional.</span></p></div></li>
+    <li><div><h3><span lang="en">Add the plugin to Claude Code</span><span lang="pt">Adicione o plugin ao Claude Code</span></h3>
+      <p><span lang="en">Run these two commands in your terminal.</span><span lang="pt">Rode estes dois comandos no terminal.</span></p>
+      <div class="codigo"><pre><code>claude plugin marketplace add giovani-junior-dev/batuta
+claude plugin install agy-sdlc@agy-sdlc</code></pre><button type="button" class="copiar" data-copiar><span lang="en">Copy</span><span lang="pt">Copiar</span></button></div></div></li>
+    <li><div><h3><span lang="en">Run the setup</span><span lang="pt">Rode o setup</span></h3>
+      <p><span lang="en">In a Claude Code session. It checks and installs the agent personas, the Playwright MCP and the rest.</span><span lang="pt">Numa sessão do Claude Code. Ele confere e instala as personas dos agentes, o MCP do Playwright e o resto.</span></p>
+      <div class="codigo"><pre><code>/agy-sdlc:setup</code></pre><button type="button" class="copiar" data-copiar><span lang="en">Copy</span><span lang="pt">Copiar</span></button></div></div></li>
+    <li><div><h3><span lang="en">Adopt your project and open the Studio</span><span lang="pt">Adote o seu projeto e abra o Estúdio</span></h3>
+      <p><span lang="en">Inside your project, which must be a git repository. Adopting only creates <code>.agy-sdlc/</code> and never touches your code.</span><span lang="pt">Dentro do seu projeto, que precisa ser um repositório git. A adoção só cria <code>.agy-sdlc/</code> e não mexe no seu código.</span></p>
+      <div class="codigo"><pre><code>/agy-sdlc:adopt
+/agy-sdlc:estudio</code></pre><button type="button" class="copiar" data-copiar><span lang="en">Copy</span><span lang="pt">Copiar</span></button></div></div></li>
+  </ol>
+  <p class="nota prosa"><span lang="en">Running on a Linux server? The guide is in <a href="https://github.com/giovani-junior-dev/batuta/blob/main/docs/instalacao-vps.md">docs/instalacao-vps.md</a>, written in Portuguese.</span><span lang="pt">Vai rodar num servidor Linux? O guia está em <a href="https://github.com/giovani-junior-dev/batuta/blob/main/docs/instalacao-vps.md">docs/instalacao-vps.md</a>.</span></p>
+</section>
+
+<section class="fecho">
+  <h2><span lang="en">Installed? Hand Claude the first request.</span><span lang="pt">Instalou? Entregue ao Claude o primeiro pedido.</span></h2>
+  <div class="ctas"><a class="btn" href="how-it-works.html"><span lang="en">See what happens next</span><span lang="pt">Ver o que acontece depois</span></a></div>
+</section>
+</div>
+</main>
+<footer class="rodape-site">
+  <p><span lang="en">MIT license. Issues and pull requests are open to authorized collaborators, and the maintainer reviews every change. Forks are welcome.</span><span lang="pt">Licença MIT. Issues e pull requests ficam abertos a colaboradores autorizados, e o mantenedor revisa toda mudança. Forks são bem-vindos.</span></p>
+  <nav aria-label="Project"><a href="https://github.com/giovani-junior-dev/batuta">GitHub</a><a href="contributing.html"><span lang="en">Contributing</span><span lang="pt">Como contribuir</span></a><a href="security.html"><span lang="en">Security</span><span lang="pt">Segurança</span></a><a href="license.html"><span lang="en">License</span><span lang="pt">Licença</span></a></nav>
+  <p class="aviso"><span lang="en">Not affiliated with Anthropic or Google. Claude, Claude Code, Antigravity and Gemini are trademarks of their owners.</span><span lang="pt">Sem vínculo com a Anthropic ou o Google. Claude, Claude Code, Antigravity e Gemini são marcas dos seus donos.</span></p>
+</footer>
+<script src="app.js" defer></script>
+</body>
+</html>

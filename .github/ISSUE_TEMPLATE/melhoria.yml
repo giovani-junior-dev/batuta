@@ -1,0 +1,11 @@
+name: Melhoria
+description: Proposta de melhoria (colaboradores). Entra no roadmap só depois da revisão do mantenedor.
+labels: [melhoria]
+body:
+  - type: textarea
+    id: problema
+    attributes: { label: Problema, description: O que hoje é difícil ou impossível. }
+    validations: { required: true }
+  - type: textarea
+    id: proposta
+    attributes: { label: Proposta }

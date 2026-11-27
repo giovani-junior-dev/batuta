@@ -1,0 +1,365 @@
+// Execução de cada estágio. Devolve { resultado: 'pass'|'fail'|'erro', motivo, gaps?, run, detalhes }.
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { rodarAgente } from './worker.mjs';
+import { estudioDoProjeto, rodarAgenteTui } from './worker-tui.mjs';
+import { adiamentos, commitar, garantirWorktree, integrar, sincronizar, voltarPara } from './git.mjs';
+import { promptDev, promptDocument, promptReviewer, promptTester } from './prompts.mjs';
+import { agora, anexarJsonl } from './util.mjs';
+import { gerarCronograma } from './cronograma.mjs';
+import { prepararWorktree, raizWorktrees } from './worktrees.mjs';
+import { encerrarProcessosEm } from './processos.mjs';
+import { origensPermitidas } from './acp.mjs';
+import { marcarForaDoAr, modeloDe, motorForaDoAr, motorReserva } from './motores.mjs';
+import { alertar } from './alertas.mjs';
+import { evento } from './pipeline.mjs';
+import { empacotarEvidencias } from './evidencias.mjs';
+
+export const caminhos = (repo, slug) => {
+  const wtBase = join(raizWorktrees(repo), slug);
+  return {
+    spec: join(repo, 'specs', slug, 'SPEC.md'),
+    tarefasDir: join(repo, 'specs', slug, 'tarefas'),
+    orientacao: join(repo, 'specs', slug, 'orientacao.md'),
+    runs: join(repo, 'specs', slug, 'runs'),
+    wtBase,
+    integracao: join(wtBase, 'integracao'),
+    dev: (n) => join(wtBase, `dev-${n}`),
+    branchDev: (n) => `feat/${slug}--dev-${n}`,
+  };
+};
+
+export function lerTarefas(repo, slug) {
+  const dir = caminhos(repo, slug).tarefasDir;
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => /^dev-\d+\.md$/.test(f)).map((f) => {
+    const n = Number(f.match(/\d+/)[0]);
+    const texto = readFileSync(join(dir, f), 'utf8');
+    const resumo = (texto.split('\n').find((l) => l.trim()) || f).replace(/^#+\s*/, '').slice(0, 160);
+    return { n, texto, resumo };
+  }).sort((a, b) => a.n - b.n);
+}
+
+async function emLotes(itens, limite, fn) {
+  const out = [];
+  for (let i = 0; i < itens.length; i += limite) out.push(...await Promise.all(itens.slice(i, i + limite).map(fn)));
+  return out;
+}
+
+// Linhas que dizem o que falhou (nome do teste, erro do compilador, assert), em qualquer ponto da saída.
+const LINHA_DE_FALHA = /(^|\s)(error|erro|FAILED|FAIL|failed|panicked|assert\w*|Diff in)\b|^---- .* ----$|^failures:/i;
+
+/** Saída do verify para o gap: as linhas de falha (até 40) + as últimas 30. A saída inteira vai para `log`. */
+export function resumirSaida(texto, log) {
+  const linhas = texto.trim().split('\n');
+  if (log) { try { mkdirSync(dirname(log), { recursive: true }); writeFileSync(log, texto); } catch { /* sem log, segue */ } }
+  const fim = linhas.slice(-30);
+  const falhas = linhas.slice(0, linhas.length - fim.length).filter((l) => LINHA_DE_FALHA.test(l)).slice(0, 40);
+  const partes = falhas.length ? ['[linhas de falha]', ...falhas, '[fim da saída]', ...fim] : fim;
+  if (log) partes.push(`[saída completa: ${log}]`);
+  return partes.join('\n');
+}
+
+export function rodarVerify(cwd, verify, log) {
+  if (!verify?.cmd) return { status: 'sem_verify' };
+  const r = spawnSync(verify.cmd, { cwd, shell: true, encoding: 'utf8', timeout: (verify.timeout_s || 600) * 1000, windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+  const saida = resumirSaida(`${r.stdout || ''}\n${r.stderr || ''}`, log);
+  if (r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM') return { status: 'timeout', saida };
+  return { status: r.status === 0 ? 'pass' : 'fail', codigo: r.status, saida };
+}
+
+const ERROS_INFRA = /nao abriu sessao|caiu|nao retomou|tempo_maximo|api do modelo|^infra:/;
+// Cada execução de estágio tem pasta própria: build-2, build-2b, build-2c... (retomar não reaproveita resultado velho).
+export function novoRun(c, estagio, tentativa) {
+  const base = `${estagio}-${tentativa}`;
+  if (!existsSync(join(c.runs, base))) return base;
+  for (const s of 'bcdefghijklmnopqrstuvwxyz') if (!existsSync(join(c.runs, base + s))) return base + s;
+  return `${base}-${Date.now()}`;
+}
+const runDirDe = (c, run, nome) => join(c.runs, run, nome);
+// Motor, modelo, reservas e esforço do papel (team.json → motores, modelos). Ver motores.mjs.
+// Executor: TUI real no Estúdio (visível) quando ele está no ar, senão ACP. team.json → execucao: auto | tui | acp.
+// Motor reserva (team.json → motores.reserva): se a API do motor do papel falhar (cota esgotada, 429, 5xx) mesmo
+// depois das tentativas, a mesma tarefa roda de novo no reserva, numa sessão nova, e o motor fica 30 min "fora do ar"
+// (as próximas sessões já abrem direto no reserva). O orquestrador recebe um alerta.
+const FALHA_DE_API = /api do modelo falhou/;
+function noReserva(team, o, reserva) {
+  const m = modeloDe({ ...team, motores: { ...(team.motores || {}), [o.papel]: reserva } }, o.papel);
+  return { ...o, motor: reserva, modelo: m.modelo, reservas: m.reservas, esforco: m.esforco };
+}
+async function executar(repo, team, o) {
+  const reserva = motorReserva(team);
+  const motor = o.motor || 'agy';
+  let r;
+  if (reserva && reserva !== motor && motorForaDoAr(repo, motor)) {
+    anexarJsonl(join(o.runDir, 'eventos.jsonl'), { tipo: 'reserva', de: motor, para: reserva, motivo: `${motor} fora do ar (cota/API); indo direto ao reserva` });
+    r = await executarNoMotor(repo, team, noReserva(team, o, reserva));
+  } else {
+    r = await executarNoMotor(repo, team, o);
+    if (!r.ok && !r.trocar && FALHA_DE_API.test(r.erro || '')) {
+      marcarForaDoAr(repo, motor, r.erro, r.cota?.reset_ms);
+      if (reserva && reserva !== motor) {
+        anexarJsonl(join(o.runDir, 'eventos.jsonl'), { tipo: 'reserva', de: motor, para: reserva, motivo: r.erro });
+        await alertar(o.runDir, 'reserva', `${o.nome}: ${motor} falhou (${r.erro}); refazendo no ${reserva}`);
+        r = await executarNoMotor(repo, team, noReserva(team, o, reserva));
+      } else if (r.cota) {
+        const volta = r.cota.reset_ms ? new Date(Date.now() + r.cota.reset_ms).toISOString() : null;
+        await alertar(o.runDir, 'cota', `${o.nome}: cota do ${motor} esgotada${volta ? ` (volta às ${volta})` : ''} e o time não tem motor reserva. Configure em Time → Motor reserva, ou troque o motor deste agente no painel.`);
+      }
+    }
+  }
+  // Troca pedida pelo dono no Estúdio (painel do agente → Trocar): a mesma tarefa, numa sessão nova, no motor/modelo escolhido.
+  for (let n = 0; r.trocar && n < 5; n++) {
+    const { motor: m, modelo } = r.trocar;
+    const base = noReserva(team, o, m);
+    r = await executarNoMotor(repo, team, modelo ? { ...base, modelo, reservas: [] } : base);
+  }
+  return r;
+}
+async function executarNoMotor(repo, team, o) {
+  const modo = team.execucao || 'auto';
+  // OpenCode roda por ACP; a TUI dele aparece no card pelo attach (Estúdio).
+  if (modo !== 'acp' && o.motor !== 'opencode') {
+    const est = await estudioDoProjeto(repo);
+    if (est) return rodarAgenteTui(o, est);
+    if (modo === 'tui') return { ok: false, erro: 'nao abriu sessao: execucao=tui mas o Estúdio não está no ar (agy-hub estudio --detach)' };
+  }
+  return rodarAgente(o);
+}
+const permBase = (repo, team) => ({ leitura: [repo], rede: team.rede_permitida });
+
+// Falhas de infraestrutura que valem repetir o mesmo agente numa sessão nova: ele terminou sem resultado.json
+// válido, caiu além do teto, travou, não retomou ou nem abriu. Fora daqui: api do modelo (já tem reserva e
+// tentativas), tempo_maximo (tarefa grande demais: o orquestrador decide) e execucao=tui sem Estúdio (configuração).
+const INFRA_REPETIVEL = /terminou sem resultado|caiu|nao retomou|travado|nao abriu sessao(?!: execucao=tui)/;
+
+/**
+ * Executa o agente e, se ele falhar por infra repetível, roda de novo numa pasta de run nova (estagio-tb, -tc...),
+ * até team.max_repeticoes_infra vezes. `montar(run)` devolve as opções do executar() para aquele run.
+ * Esgotou → { ok:false, erro:'infra: ...' } (o estágio vira bloqueado de infraestrutura, sem gastar tentativa de build).
+ */
+async function executarComRepeticao(repo, team, p, c, estagio, nome, runInicial, montar) {
+  const max = Number.isInteger(team.max_repeticoes_infra) ? team.max_repeticoes_infra : 2;
+  let run = runInicial;
+  for (let k = 0; ; k++) {
+    const o = montar(run);
+    const r = await executar(repo, team, o);
+    if (o.aoTerminar) o.aoTerminar(o.runDir);
+    if (r.ok || !INFRA_REPETIVEL.test(r.erro || '')) return { ...r, run, runDir: o.runDir };
+    const info = { slug: p.slug, tipo: 'infra', estagio, agente: nome, tentativa: p.tentativa_build, repeticao: k + 1, run, motivo: r.erro };
+    evento(repo, info);
+    if (k >= max) {
+      await alertar(o.runDir, 'infra_esgotado', `${nome} falhou por infra ${k + 1}x (${r.erro}); estágio parado sem gastar tentativa de build`);
+      return { ...r, ok: false, erro: `infra: ${nome} sem resultado depois de ${k + 1} execuções (${r.erro})`, run, runDir: o.runDir };
+    }
+    run = novoRun(c, estagio, p.tentativa_build);
+    anexarJsonl(join(o.runDir, 'eventos.jsonl'), { tipo: 'repeticao_infra', motivo: r.erro, proximo: run });
+    await alertar(o.runDir, 'infra_repeticao', `${nome}: ${r.erro}; repetindo em ${run} (${k + 1}/${max})`);
+  }
+}
+
+// ---------------------------------------------------------------- build
+/** Reprovações (review, e2e, aprovação) seguidas desde o último recomeço do zero. Build que passa não zera. */
+export function reprovacoesSeguidas(p) {
+  let n = 0;
+  for (const h of [...(p.historico || [])].reverse()) {
+    if (p.refeito_em && h.estagio === 'build' && h.tentativa === p.refeito_em) break;
+    if (h.estagio === 'build') continue;
+    if (h.resultado === 'fail') n++; else if (h.resultado === 'pass') continue; else break;
+  }
+  return n;
+}
+
+export async function build(repo, p, team) {
+  const c = caminhos(repo, p.slug);
+  const inicio = agora();
+  const t = p.tentativa_build;
+  const tarefas = lerTarefas(repo, p.slug);
+  if (!tarefas.length) return { resultado: 'erro', motivo: 'sem tarefas em specs/<slug>/tarefas/dev-N.md', inicio };
+  const run = novoRun(c, 'build', t);
+  const orientacao = existsSync(c.orientacao) ? readFileSync(c.orientacao, 'utf8') : '';
+  const gaps = p.gaps_pendentes || [];
+  const comGap = new Set(gaps.map((g) => g.dono));
+  // Na 1a tentativa (ou gap sem dono certo) todos rodam; depois, só os devs com correção pedida.
+  // Jogar fora: reprovações seguidas desde o último recomeço → todos recomeçam do commit inicial da demanda.
+  const refazer = !!p.commit_inicial && team.refazer_apos > 0 && reprovacoesSeguidas(p) >= team.refazer_apos;
+  if (refazer) {
+    voltarPara(c.integracao, p.commit_inicial);
+    p.refeito_em = t;
+    anexarJsonl(join(c.runs, 'eventos-hub.jsonl'), { t: agora(), tipo: 'refazer', tentativa: t, reprovacoes: team.refazer_apos });
+  }
+  const rodar = refazer || t === 1 || comGap.has('*') || !tarefas.some((x) => comGap.has(`dev-${x.n}`))
+    ? tarefas : tarefas.filter((x) => comGap.has(`dev-${x.n}`));
+
+  const res = await emLotes(rodar, team.max_paralelo, async (tar) => {
+    const wt = c.dev(tar.n);
+    const { criado } = garantirWorktree(repo, wt, c.branchDev(tar.n), p.branch);
+    if (refazer && !criado) voltarPara(wt, p.commit_inicial);
+    if (!criado && !sincronizar(wt, p.branch)) return { n: tar.n, falha: `conflito ao atualizar dev-${tar.n} com ${p.branch}` };
+    const prep = prepararWorktree(repo, wt, team);
+    if (!prep.ok) return { n: tar.n, ok: false, erro: `infra: ${prep.erro}` };
+    encerrarProcessosEm(wt); // sobra de tentativa anterior segurando arquivos
+    const r = await executarComRepeticao(repo, team, p, c, 'build', `dev-${tar.n}`, run, (rr) => {
+      const runDir = runDirDe(c, rr, `dev-${tar.n}`);
+      return {
+        papel: 'dev', nome: `dev-${tar.n}`, cwd: wt, runDir, ptyId: `${p.slug}.${rr}.dev-${tar.n}`,
+        prompt: promptDev({ slug: p.slug, n: tar.n, tentativa: t, wt, spec: c.spec, tarefa: tar.texto, gaps, orientacao, refazer, resultado: join(runDir, 'resultado.json') }),
+        permissoes: { ...permBase(repo, team), escrita: [wt, runDir], mcp: team.mcp.dev || [] },
+        watchdog: team.watchdog, ...modeloDe(team, 'dev'),
+      };
+    });
+    return { n: tar.n, ...r };
+  });
+
+  const gapsNovos = [];
+  for (const r of res) {
+    if (r.falha) { gapsNovos.push({ dono: `dev-${r.n}`, descricao: r.falha }); continue; }
+    if (!r.ok) {
+      if (ERROS_INFRA.test(r.erro)) return { resultado: 'erro', motivo: `dev-${r.n}: ${r.erro}`, inicio, run };
+      gapsNovos.push({ dono: `dev-${r.n}`, descricao: `entrega incompleta: ${r.erro}` });
+      continue;
+    }
+    if (r.resultado.status === 'bloqueado') return { resultado: 'erro', motivo: `dev-${r.n} bloqueado: ${r.resultado.bloqueio || r.resultado.resumo}`, inicio, run };
+  }
+
+  // Commit + verify por dev, depois merge na integração.
+  const detalhes = [];
+  const suspeitos = [];
+  for (const r of res.filter((x) => x.ok && x.resultado?.status === 'ok')) {
+    const wt = c.dev(r.n);
+    const cm = commitar(wt, `feat(${p.slug}): dev-${r.n} tentativa ${t}`);
+    const v = rodarVerify(wt, team.verify, join(r.runDir || runDirDe(c, run, `dev-${r.n}`), 'verify.log'));
+    detalhes.push({ dev: `dev-${r.n}`, commit: cm.hash, arquivos: cm.arquivos, barrados: cm.barrados, verify: v.status });
+    const adiados = team.barrar_adiamentos === false ? [] : adiamentos(wt, p.branch);
+    if (adiados.length) gapsNovos.push({ dono: `dev-${r.n}`, descricao: `comentário de adiamento no código novo (faça agora o que ele adia, ou remova se não for preciso; não deixe para depois):\n${adiados.slice(0, 10).map((a) => `- ${a.arquivo}:${a.linha}  ${a.texto}`).join('\n')}` });
+    if (cm.barrados.length) gapsNovos.push({ dono: `dev-${r.n}`, descricao: `arquivos proibidos no commit (segredo/dependência): ${cm.barrados.join(', ')} — remova-os da pasta` });
+    if (v.status === 'timeout') return { resultado: 'erro', motivo: `verify estourou ${team.verify.timeout_s}s no dev-${r.n}`, inicio, run, detalhes };
+    // Verify isolado é só indício: os testes de um dev podem depender dos arquivos de outro. Quem decide é o verify da integração.
+    if (v.status === 'fail') suspeitos.push(`dev-${r.n}`);
+  }
+  if (gapsNovos.length) return { resultado: 'fail', motivo: `${gapsNovos.length} problema(s) no build`, gaps: gapsNovos, inicio, run, detalhes };
+
+  for (const tar of tarefas) {
+    const m = integrar(c.integracao, c.branchDev(tar.n), `merge dev-${tar.n} (${p.slug}, tentativa ${t})`);
+    if (!m.ok) gapsNovos.push({ dono: `dev-${tar.n}`, descricao: `conflito de merge em: ${m.conflitos.join(', ')} — toque só nos seus arquivos` });
+  }
+  if (gapsNovos.length) return { resultado: 'fail', motivo: 'conflito ao integrar', gaps: gapsNovos, inicio, run, detalhes };
+
+  const vi = rodarVerify(c.integracao, team.verify, join(runDirDe(c, run, 'integracao'), 'verify.log'));
+  if (vi.status === 'timeout') return { resultado: 'erro', motivo: 'verify da integração estourou o tempo', inicio, run, detalhes };
+  if (vi.status === 'fail') {
+    const donos = suspeitos.length ? suspeitos : ['*'];
+    return { resultado: 'fail', motivo: 'verify da integração falhou', gaps: donos.map((dono) => ({ dono, descricao: `verify falhou depois do merge (${team.verify.cmd}):\n${vi.saida}` })), inicio, run, detalhes };
+  }
+  return { resultado: 'pass', motivo: `${tarefas.length} dev(s) integrados; verify: ${vi.status}`, inicio, run, detalhes };
+}
+
+// ---------------------------------------------------------------- review / e2e / document
+async function agenteUnico(repo, p, team, papel, montarPrompt, extra = {}) {
+  const c = caminhos(repo, p.slug);
+  const inicio = agora();
+  const t = p.tentativa_build;
+  const r = await executarComRepeticao(repo, team, p, c, p.estagio, papel, novoRun(c, p.estagio, t), (rr) => {
+    const runDir = runDirDe(c, rr, papel);
+    return {
+      papel, nome: papel, cwd: c.integracao, runDir, ptyId: `${p.slug}.${rr}.${papel}`,
+      prompt: montarPrompt({ c, runDir, resultado: join(runDir, 'resultado.json') }),
+      permissoes: { ...permBase(repo, team), escrita: [runDir, ...(extra.escrita || [])], mcp: team.mcp[papel] || [], ...(extra.rede ? { rede: extra.rede } : {}), ...(extra.origens ? { origens: extra.origens } : {}) },
+      watchdog: team.watchdog, ...modeloDe(team, papel), aoTerminar: extra.aoTerminar,
+    };
+  });
+  const run = r.run;
+  if (!r.ok) return { resultado: ERROS_INFRA.test(r.erro) ? 'erro' : 'fail', motivo: `${papel}: ${r.erro}`, inicio, run, gaps: [] };
+  if (r.resultado.status === 'bloqueado') return { resultado: 'erro', motivo: `${papel} bloqueado: ${r.resultado.bloqueio || r.resultado.resumo}`, inicio, run };
+  return { r: r.resultado, inicio, run };
+}
+
+export async function review(repo, p, team) {
+  encerrarProcessosEm(caminhos(repo, p.slug).integracao); // sobras de estágio anterior seguram arquivos (EPERM)
+  const tarefas = lerTarefas(repo, p.slug);
+  const a = await agenteUnico(repo, p, team, 'reviewer', ({ c, resultado }) =>
+    promptReviewer({ slug: p.slug, wt: c.integracao, spec: c.spec, base: p.base, tarefas, resultado }));
+  if (!a.r) return a;
+  const falhas = (a.r.itens || []).filter((i) => i.status === 'falha').length;
+  if (a.r.veredito === 'aprovado' && !falhas) return { resultado: 'pass', motivo: `revisão aprovada (${(a.r.itens || []).length} itens)`, inicio: a.inicio, run: a.run };
+  const gaps = (a.r.gaps || []).length ? a.r.gaps : [{ dono: '*', descricao: `revisão reprovou ${falhas} item(ns) sem gap detalhado: ${a.r.resumo}` }];
+  return { resultado: 'fail', motivo: `revisão reprovada: ${gaps.length} gap(s)`, gaps, inicio: a.inicio, run: a.run };
+}
+
+function matarArvore(proc) {
+  if (!proc?.pid) return;
+  if (process.platform === 'win32') { try { execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* já saiu */ } }
+  else { try { process.kill(-proc.pid, 'SIGTERM'); } catch { proc.kill(); } }
+}
+
+async function esperarHealth(url, timeoutS) {
+  const fim = Date.now() + timeoutS * 1000;
+  while (Date.now() < fim) {
+    try { const r = await fetch(url, { signal: AbortSignal.timeout(3000) }); if (r.status < 500) return true; } catch { /* ainda subindo */ }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return false;
+}
+
+export async function e2e(repo, p, team) {
+  const inicio = agora();
+  if (!team.run?.cmd) return { resultado: 'erro', motivo: 'team.json sem "run" (como subir o app para o e2e)', inicio };
+  const c = caminhos(repo, p.slug);
+  const prep = prepararWorktree(repo, c.integracao, team);
+  if (!prep.ok) return { resultado: 'erro', motivo: prep.erro, inicio };
+  encerrarProcessosEm(c.integracao); // app de e2e anterior ou servidor esquecido ainda de pé
+  const port = team.run.port || 8765;
+  const cmd = team.run.cmd.replaceAll('{port}', String(port));
+  const url = (team.run.health || `http://127.0.0.1:${port}/`).replaceAll('{port}', String(port));
+  const app = spawn(cmd, { cwd: c.integracao, shell: true, stdio: 'ignore', windowsHide: true, detached: process.platform !== 'win32' });
+  try {
+    if (!(await esperarHealth(url, team.run.timeout_s || 60))) return { resultado: 'erro', motivo: `app não respondeu em ${url} (cmd: ${cmd})`, inicio };
+    const tarefas = lerTarefas(repo, p.slug);
+    const a = await agenteUnico(repo, p, team, 'tester', ({ c: cc, resultado }) =>
+      promptTester({ slug: p.slug, wt: cc.integracao, spec: cc.spec, url, criterios: 'seção "Critérios de aceite"', tarefas, resultado }),
+      { origens: origensPermitidas([url]), aoTerminar: (runDir) => guardarPlaywright(c.integracao, runDir) });
+    if (!a.r) return a;
+    const falhas = (a.r.criterios || []).filter((x) => x.status === 'falha');
+    if (a.r.veredito === 'aprovado' && !falhas.length) return { resultado: 'pass', motivo: `e2e ${a.r.placar || 'aprovado'}`, inicio: a.inicio, run: a.run };
+    const gaps = (a.r.gaps || []).length ? a.r.gaps : falhas.map((f) => ({ dono: '*', descricao: `critério ${f.id} falhou: ${f.observado}` }));
+    return { resultado: 'fail', motivo: `e2e reprovado ${a.r.placar || ''}`.trim(), gaps, inicio: a.inicio, run: a.run };
+  } finally {
+    matarArvore(app);
+    encerrarProcessosEm(c.integracao); // filhos do app (next dev) que sobrevivem ao shell
+    // Sobra (agente que nem rodou até o fim): vai para o último run do e2e.
+    if (existsSync(join(c.integracao, '.playwright-mcp'))) {
+      const ultimo = readdirSync(c.runs).filter((d) => d.startsWith(`e2e-${p.tentativa_build}`)).sort().pop();
+      guardarPlaywright(c.integracao, join(c.runs, ultimo || `e2e-${p.tentativa_build}`, 'tester'));
+    }
+  }
+}
+
+/**
+ * O Playwright MCP grava snapshots, vídeo (.webm) e trace em <cwd>/.playwright-mcp mesmo com --output-dir:
+ * move para o run do tester (evidência), empacota o trace em trace.zip e deixa a integração limpa.
+ */
+function guardarPlaywright(cwd, runDir) {
+  const pw = join(cwd, '.playwright-mcp');
+  if (!existsSync(pw)) return;
+  const destino = join(runDir, 'playwright-mcp');
+  try {
+    mkdirSync(runDir, { recursive: true });
+    if (existsSync(destino)) rmSync(destino, { recursive: true, force: true });
+    renameSync(pw, destino);
+    empacotarEvidencias(destino);
+  } catch { rmSync(pw, { recursive: true, force: true }); }
+}
+
+export async function documentar(repo, p, team) {
+  const c = caminhos(repo, p.slug);
+  encerrarProcessosEm(c.integracao); // sobras de estágio anterior seguram arquivos (EPERM)
+  const a = await agenteUnico(repo, p, team, 'document', ({ c: cc, resultado }) =>
+    promptDocument({ slug: p.slug, wt: cc.integracao, spec: cc.spec, base: p.base, runsDir: cc.runs, resultado }), { escrita: [join(c.integracao, 'docs')] });
+  if (!a.r) return a;
+  gerarCronograma(repo, join(c.integracao, 'docs', 'cronograma.md'));
+  const cm = commitar(c.integracao, `docs(${p.slug}): progresso, decisões e cronograma`);
+  return { resultado: 'pass', motivo: `documentação: ${cm.arquivos.join(', ') || 'sem mudanças'}`, inicio: a.inicio, run: a.run };
+}
+
+export const ESTAGIOS = { build, review, e2e, document: documentar };

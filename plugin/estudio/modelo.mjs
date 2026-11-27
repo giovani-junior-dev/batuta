@@ -1,0 +1,192 @@
+// Monta o grafo do Estúdio a partir dos arquivos do projeto (só leitura): nós, fios, estados e linhas de terminal.
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { lerJson, lerJsonl } from '../hub/lib/util.mjs';
+import { lerTeam } from '../hub/lib/pipeline.mjs';
+import { motorDe } from '../hub/lib/motores.mjs';
+import { listarEvidencias } from '../hub/lib/evidencias.mjs';
+
+const NOME_MOTOR = { agy: 'agy', opencode: 'OpenCode' };
+
+const subdirs = (d) => (existsSync(d) ? readdirSync(d).filter((f) => statSync(join(d, f)).isDirectory()) : []);
+const PAPEL_ESTAGIO = { reviewer: 'review', tester: 'e2e', document: 'document' };
+
+// Layout padrão (o usuário arrasta e o Estúdio salva em .agy-sdlc/estudio.json).
+// Modelo do card com o esforço: no agy o nível já vem no id ("gemini-4-hydrogen-high"); no OpenCode vai depois ("glm-5.3-flash · max").
+const comEsforco = (modelo, esforco) => (!modelo ? null : esforco && !String(modelo).endsWith(`-${esforco}`) ? `${modelo} · ${esforco}` : modelo);
+
+export function layoutPadrao(devs, comE2e, comDoc) {
+  // Colunas: orquestrador (520) | devs + hub (460) | reviewer, tester, document (460), com corredor de 80 px para os fios.
+  const colDev = 620, colRev = 1160, passo = 320;
+  const pos = { orq: { x: 20, y: 20 }, hub: { x: colDev, y: 20 + devs.length * passo } };
+  devs.forEach((d, i) => { pos[d] = { x: colDev, y: 20 + i * passo }; });
+  pos.reviewer = { x: colRev, y: 20 };
+  if (comE2e) pos.tester = { x: colRev, y: 20 + passo };
+  if (comDoc) pos.document = { x: colRev, y: 20 + (comE2e ? 2 : 1) * passo };
+  return pos;
+}
+
+function ultimoRun(runsDir, estagio, agente) {
+  const runs = subdirs(runsDir).filter((r) => r === estagio || r.startsWith(`${estagio}-`)).filter((r) => existsSync(join(runsDir, r, agente)));
+  runs.sort((a, b) => statSync(join(runsDir, a, agente)).mtimeMs - statSync(join(runsDir, b, agente)).mtimeMs);
+  return runs.pop() || null;
+}
+
+/** Formata eventos do hub como linhas de terminal ({ t, tipo }). */
+export function linhasDeEventos(ev) {
+  const out = [];
+  for (const e of ev) {
+    const hora = String(e.t || '').slice(11, 19);
+    if (e.tipo === 'inicio') out.push({ t: `${hora}  sessão aberta · ${e.persona || ''}`, tipo: 'meta' });
+    else if (e.tipo === 'modelo') out.push({ t: `${hora}  modelo ${e.modelo}`, tipo: 'meta' });
+    else if (e.tipo === 'esforco' && e.aplicado) out.push({ t: `${hora}  esforço ${e.aplicado}${e.pedido && e.pedido !== e.aplicado ? ` (pedido ${e.pedido}, o modelo não tem)` : ''}`, tipo: 'meta' });
+    else if (e.tipo === 'passo' && e.status !== 'pending') out.push({ t: `${hora}  ${e.status === 'failed' ? '✗' : '▸'} ${e.titulo || e.ferramenta}`, tipo: e.status === 'failed' ? 'erro' : 'passo' });
+    else if (e.tipo === 'passo') out.push({ t: `${hora}  ▸ ${e.titulo || e.ferramenta}`, tipo: 'passo' });
+    else if (e.tipo === 'permissao') out.push({ t: `${hora}  ${e.decisao === 'negar' ? 'negado' : 'permitido'}  ${e.regra} · ${String(e.alvo || '').slice(0, 90)}`, tipo: e.decisao === 'negar' ? 'negado' : 'permitido' });
+    else if (e.tipo === 'texto') { for (const l of String(e.trecho || '').trim().split('\n').slice(-4)) if (l.trim()) out.push({ t: `${hora}  ${l.slice(0, 160)}`, tipo: 'fala' }); }
+    else if (e.tipo === 'cutucada') out.push({ t: `${hora}  ⟳ ${e.motivo}`, tipo: 'aviso' });
+    else if (e.tipo === 'relancado') out.push({ t: `${hora}  ⟳ relançado (${e.motivo})`, tipo: 'aviso' });
+    else if (e.tipo === 'controle') out.push({ t: `${hora}  ✉ orquestrador: ${String(e.texto || e.acao).slice(0, 140)}`, tipo: 'aviso' });
+    else if (e.tipo === 'fim') out.push({ t: `${hora}  ✓ resultado: ${e.status}`, tipo: e.status === 'ok' ? 'ok' : 'aviso' });
+    else if (e.tipo === 'erro') out.push({ t: `${hora}  ✗ ${e.fase}: ${e.erro}`, tipo: 'erro' });
+  }
+  return out;
+}
+
+export function estadoAgente(base, estagioAtual, estagioDoNo, rodando) {
+  const ev = lerJsonl(join(base, 'eventos.jsonl'));
+  let resultado = null;
+  try { resultado = lerJson(join(base, 'resultado.json'), null); } catch { resultado = null; }
+  let sessao = {};
+  try { sessao = lerJson(join(base, 'sessao.json'), {}); } catch { sessao = {}; }
+  // Só a sessão atual: depois de cota/troca, o mesmo run abre uma sessão nova no outro motor, e o erro da anterior
+  // não pode deixar o card em "erro" enquanto a nova trabalha.
+  const desde = ev.map((e) => e.tipo).lastIndexOf('inicio');
+  const fim = [...ev.slice(Math.max(desde, 0))].reverse().find((e) => e.tipo === 'fim' || e.tipo === 'erro');
+  let estado;
+  if (!fim && !sessao.fim && rodando && estagioAtual === estagioDoNo) estado = 'ativo';
+  else if (fim?.tipo === 'erro') estado = 'erro';
+  else if (resultado?.status === 'bloqueado') estado = 'bloqueado';
+  else if (resultado?.veredito === 'reprovado') estado = 'reprovado';
+  else if (resultado?.status === 'ok') estado = 'ok';
+  else estado = 'fila';
+  return { ev, resultado, sessao, estado };
+}
+
+const STATUS = { ativo: 'trabalhando', ok: 'entregou', erro: 'erro', bloqueado: 'bloqueado', reprovado: 'reprovou', fila: 'na fila', aprovando: 'aprovando', atencao: 'precisa de você', monitorando: 'monitorando', integrando: 'integrando' };
+
+/** Estado completo de uma demanda para o Estúdio. */
+export function grafoDemanda(repo, slug) {
+  const p = lerJson(join(repo, 'specs', slug, 'pipeline.json'));
+  const runsDir = join(repo, 'specs', slug, 'runs');
+  const tarefasDir = join(repo, 'specs', slug, 'tarefas');
+  const devs = existsSync(tarefasDir) ? readdirSync(tarefasDir).filter((f) => /^dev-\d+\.md$/.test(f)).map((f) => f.replace('.md', '')).sort((a, b) => Number(a.slice(4)) - Number(b.slice(4))) : [];
+  const comE2e = p.estagios.includes('e2e');
+  const comDoc = p.estagios.includes('document');
+  const rodando = existsSync(join(repo, 'specs', slug, '.lock'));
+  const nos = [];
+
+  // Orquestrador (terminal real do Claude Code).
+  const precisa = ['bloqueado', 'esgotado'].includes(p.estado);
+  const orqEstado = p.estado === 'aguardando_aprovacao' ? 'aprovando' : precisa ? 'atencao' : p.estado === 'concluido' ? 'ok' : 'monitorando';
+  nos.push({ id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: orqEstado, status: STATUS[orqEstado], statusChave: orqEstado, w: 560, h: 420, linhas: [] });
+
+  const team = lerTeam(repo);
+  const agente = (id, papel, estagio, sub) => {
+    const run = ultimoRun(runsDir, estagio, id);
+    const base = run ? join(runsDir, run, id) : null;
+    const st = base ? estadoAgente(base, p.estagio, estagio, rodando) : { ev: [], resultado: null, sessao: {}, estado: 'fila' };
+    const linhas = linhasDeEventos(st.ev);
+    nos.push({
+      id, tipo: 'agente', papel, titulo: id, sub, motor: NOME_MOTOR[st.sessao.motor || motorDe(team, papel)] || 'agy', persona: `sdlc-${papel}`, estado: st.estado, status: STATUS[st.estado], statusChave: st.estado === 'ativo' && st.sessao.assumido ? 'assumido' : st.estado, assumido: st.estado === 'ativo' && !!st.sessao.assumido,
+      run, w: 460, h: 290, modelo: comEsforco(st.sessao.modelo, st.sessao.esforco), pids: st.sessao.pids || [], pty: st.sessao.pty || null, sessionId: st.sessao.sessionId || null, modo: st.sessao.modo || (run ? 'acp' : null),
+      linhas: linhas.slice(-6), passos: st.ev.filter((e) => e.tipo === 'passo').length,
+      negadas: st.ev.filter((e) => e.tipo === 'permissao' && e.decisao === 'negar').length,
+      resumo: st.resultado ? { status: st.resultado.status, veredito: st.resultado.veredito || null, placar: st.resultado.placar || null, gaps: (st.resultado.gaps || []).length, texto: String(st.resultado.resumo || '').slice(0, 300) } : null,
+    });
+  };
+  for (const d of devs) {
+    const tarefa = readFileSync(join(tarefasDir, `${d}.md`), 'utf8');
+    const m = tarefa.match(/Arquivos seus[^:]*:\s*([^\n]+)/i);
+    agente(d, 'dev', 'build', (m ? m[1] : '').trim().slice(0, 40));
+  }
+  const devsAtivos = nos.filter((n) => n.papel === 'dev' && n.estado === 'ativo').length;
+  const hubEstado = rodando && p.estagio === 'build' && !devsAtivos ? 'integrando' : rodando && p.estagio === 'e2e' ? 'ativo' : p.historico.some((h) => h.estagio === 'build' && h.resultado === 'pass') ? 'ok' : 'fila';
+  nos.push({ id: 'hub', tipo: 'hub', titulo: 'Hub', sub: `integração · ${p.branch}`, motor: 'node', persona: 'hub do agy-sdlc', estado: hubEstado === 'integrando' ? 'ativo' : hubEstado, status: STATUS[hubEstado], statusChave: hubEstado, w: 460, h: 150,
+    linhas: p.historico.slice(-3).map((h) => ({ t: `${h.estagio} ${h.tentativa} · ${h.resultado} · ${String(h.motivo).slice(0, 60)}`, tipo: h.resultado === 'pass' ? 'ok' : h.resultado === 'fail' ? 'aviso' : 'erro' })) });
+  agente('reviewer', 'reviewer', 'review', 'conformidade');
+  if (comE2e) agente('tester', 'tester', 'e2e', 'playwright');
+  if (comDoc) agente('document', 'document', 'document', 'histórico');
+
+  // Fios: caminho do pipeline; "ativo" = mensagem em trânsito agora.
+  const ativo = (id) => nos.find((n) => n.id === id)?.estado === 'ativo';
+  const t = p.tentativa_build;
+  const fios = [];
+  for (const d of devs) {
+    fios.push({ de: 'orq', para: d, ativo: ativo(d), rotulo: ativo(d) ? (t > 1 ? `gaps → ${d}` : 'tarefa') : '' });
+    fios.push({ de: d, para: 'hub', ativo: rodando && p.estagio === 'build' && nos.find((n) => n.id === d)?.estado === 'ok' && hubEstado === 'integrando', rotulo: '' });
+  }
+  fios.push({ de: 'hub', para: 'reviewer', ativo: ativo('reviewer'), rotulo: ativo('reviewer') ? 'diff' : '' });
+  if (comE2e) fios.push({ de: 'reviewer', para: 'tester', ativo: ativo('tester'), rotulo: ativo('tester') ? 'app no ar' : '' });
+  const ultimo = comDoc ? 'document' : comE2e ? 'tester' : 'reviewer';
+  if (comDoc) fios.push({ de: comE2e ? 'tester' : 'reviewer', para: 'document', ativo: ativo('document'), rotulo: ativo('document') ? 'relatórios' : '' });
+  fios.push({ de: ultimo, para: 'orq', ativo: p.estado === 'aguardando_aprovacao', rotulo: p.estado === 'aguardando_aprovacao' ? 'aprovação' : '' });
+  // Reprovação volta ao dev dono (gaps pendentes).
+  for (const g of p.gaps_pendentes || []) if (devs.includes(g.dono) && !fios.some((f) => f.de === 'hub' && f.para === g.dono)) fios.push({ de: 'hub', para: g.dono, ativo: p.estagio === 'build', rotulo: p.estagio === 'build' ? 'correção' : '', retorno: true });
+
+  let layout = {};
+  let geral = {};
+  try { const todos = lerJson(join(repo, '.agy-sdlc', 'estudio.json'), {}); layout = todos[slug] || {}; geral = todos['*'] || {}; } catch { layout = {}; }
+  const padrao = layoutPadrao(devs, comE2e, comDoc);
+  // Ordem: padrão → arranjo do projeto ('*') → o que foi salvo nesta demanda.
+  for (const n of nos) Object.assign(n, padrao[n.id] || { x: 20, y: 20 }, geral[n.id] || {}, layout[n.id] || {});
+
+  // Cards nascem com as sessões: o orquestrador sempre; cada agente só quando a sessão dele foi criada;
+  // o hub quando o build começou (alguma sessão de dev existe ou já há estágio no histórico).
+  const temSessao = (n) => n.tipo !== 'agente' || !!n.run;
+  const hubVisivel = p.historico.length > 0 || nos.some((n) => n.papel === 'dev' && n.run);
+  const visiveis = nos.filter((n) => n.id === 'orq' || (n.id === 'hub' ? hubVisivel : temSessao(n)));
+  const ids = new Set(visiveis.map((n) => n.id));
+
+  return {
+    slug, estado: p.estado, estagio: p.estagio, estagios: p.estagios, tentativa: p.tentativa_build, motivo: p.motivo || null,
+    branch: p.branch, base: p.base, rodando, historico: p.historico, atualizado: p.atualizado, entrega: p.entrega || null,
+    nos: visiveis, fios: fios.filter((f) => ids.has(f.de) && ids.has(f.para)),
+  };
+}
+
+/** Grafo sem demanda: só o orquestrador, pronto para planejar a primeira. */
+export function grafoVazio(repo) {
+  let layout = {};
+  try { layout = lerJson(join(repo, '.agy-sdlc', 'estudio.json'), {})['*'] || {}; } catch { layout = {}; }
+  return {
+    slug: null, estado: 'sem_demanda', estagio: null, estagios: [], tentativa: 0, motivo: null, branch: '—', base: null, rodando: false, historico: [], atualizado: null,
+    nos: [{ id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: 'monitorando', status: 'pronto para planejar', statusChave: 'pronto', w: 760, h: 520, x: 20, y: 20, linhas: [], ...(layout.orq || {}) }],
+    fios: [],
+  };
+}
+
+/** Lista de demandas do projeto (resumo). */
+export function demandas(repo) {
+  const dir = join(repo, 'specs');
+  return subdirs(dir).filter((s) => existsSync(join(dir, s, 'pipeline.json'))).map((s) => {
+    const p = lerJson(join(dir, s, 'pipeline.json'));
+    return { slug: s, estado: p.estado, estagio: p.estagio, tentativa: p.tentativa_build, atualizado: p.atualizado, entregue: !!p.entrega };
+  }).sort((a, b) => String(b.atualizado).localeCompare(String(a.atualizado)));
+}
+
+/** Detalhe de uma sessão agy para o inspetor. */
+export function detalheAgente(repo, slug, run, agente) {
+  const base = join(repo, 'specs', slug, 'runs', run, agente);
+  if (!/^[\w.-]+$/.test(run) || !/^[\w.-]+$/.test(agente) || !existsSync(base)) return null;
+  const ev = lerJsonl(join(base, 'eventos.jsonl'));
+  const ler = (f) => (existsSync(join(base, f)) ? readFileSync(join(base, f), 'utf8') : null);
+  return {
+    linhas: linhasDeEventos(ev),
+    permissoes: ev.filter((e) => e.tipo === 'permissao').map((e) => ({ t: String(e.t).slice(11, 19), decisao: e.decisao, regra: e.regra, alvo: String(e.alvo || '').slice(0, 200) })),
+    resultado: ler('resultado.json'),
+    prompt: ler('prompt.md'),
+    evidencias: listarEvidencias(base),
+    sessao: (() => { try { return JSON.parse(ler('sessao.json') || '{}'); } catch { return {}; } })(),
+  };
+}

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en" data-lang="en" data-title-en="Batuta" data-title-pt="Batuta">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batuta</title>
+<meta name="description" content="Batuta is a Claude Code plugin: Claude plans and approves, a team of AI agents (Antigravity CLI and OpenCode) codes, reviews, tests in a browser and documents. Nothing ships without review.">
+<meta property="og:title" content="Batuta">
+<meta property="og:description" content="Claude conducts. The agents play. Nothing ships without review.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://batuta.vibecodado.com/img/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1c070b">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script>try{var l=localStorage.getItem('batuta-idioma');if(l==='pt'){document.documentElement.dataset.lang='pt';document.documentElement.lang='pt-BR'}}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,300..600&family=Hanken+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="preload" as="image" href="img/cortina.webp" media="(min-width:901px)">
+<link rel="preload" as="image" href="img/palco.webp" media="(min-width:901px)">
+<noscript><style>.pano,.porta{display:none}.texto>*{opacity:1!important;transform:none!important;pointer-events:auto}.base{filter:brightness(.8)!important}</style></noscript>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="pular" href="#conteudo"><span lang="en">Skip to content</span><span lang="pt">Pular para o conteúdo</span></a>
+<header class="nav" id="nav">
+  <a class="marca" href="index.html" aria-label="Batuta"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><line x1="4" y1="20" x2="19" y2="5" stroke="#f3ece0" stroke-width="1.6" stroke-linecap="round"/><line x1="4" y1="20" x2="7.5" y2="16.5" stroke="#d4a24c" stroke-width="3.4" stroke-linecap="round"/></svg>batuta</a>
+  <nav class="links" id="links" aria-label="Main"><a href="how-it-works.html"><span lang="en">How it works</span><span lang="pt">Como funciona</span></a><a href="features.html"><span lang="en">Features</span><span lang="pt">Recursos</span></a><a href="install.html"><span lang="en">Install</span><span lang="pt">Instalar</span></a><a href="roadmap.html"><span lang="en">Roadmap</span><span lang="pt">Roadmap</span></a><a href="changelog.html"><span lang="en">Changelog</span><span lang="pt">Changelog</span></a><a class="so-estreito" href="https://github.com/giovani-junior-dev/batuta">GitHub</a></nav>
+  <div class="fim">
+    <button type="button" class="pilula som" aria-pressed="false" aria-label="Sound / Som"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6v4h2.5l3.5 3V3L5 6z"/><path class="onda" d="M11 5.5c.8.7 1.2 1.6 1.2 2.5s-.4 1.8-1.2 2.5"/><path class="mudo" d="M11 6l3 4m0-4l-3 4"/></svg><span class="ligado"><span lang="en">Sound on</span><span lang="pt">Som ligado</span></span><span class="desligado"><span lang="en">Sound off</span><span lang="pt">Som desligado</span></span></button>
+    <div class="idioma" role="group" aria-label="Language / Idioma"><button type="button" data-set-lang="en" aria-pressed="true">EN</button><button type="button" data-set-lang="pt" aria-pressed="false">PT</button></div>
+    <a class="pilula so-largo" href="https://github.com/giovani-junior-dev/batuta">GitHub</a>
+    <button type="button" class="pilula abre-menu" id="abre-menu" aria-expanded="false" aria-controls="links">Menu</button>
+  </div>
+</header>
+<main id="conteudo">
+<section class="hero" id="hero">
+  <div class="cena" aria-hidden="true">
+    <div class="foto base"></div>
+    <div class="foto luz" data-k="podio" style="--x:50.3%;--y:68%;--rx:7%;--ry:11%"></div>
+    <div class="foto luz" data-k="dev1" style="--x:29.5%;--y:60%;--rx:17%;--ry:14%"></div>
+    <div class="foto luz" data-k="dev2" style="--x:72.5%;--y:60%;--rx:17%;--ry:14%"></div>
+    <div class="foto luz" data-k="revisor" style="--x:27%;--y:44.5%;--rx:11%;--ry:11%"></div>
+    <div class="foto luz" data-k="tester" style="--x:50%;--y:40%;--rx:13%;--ry:12%"></div>
+    <div class="foto luz" data-k="doc" style="--x:72%;--y:44%;--rx:11%;--ry:11%"></div>
+    <div class="erro" style="--x:72.5%;--y:60%;--rx:17%;--ry:14%"></div>
+    <div><svg class="batuta-svg" viewBox="0 0 2000 1116" preserveAspectRatio="none"><defs><filter id="brilho" filterUnits="userSpaceOnUse" x="0" y="0" width="2000" height="1116"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+      <g class="batuta" style="transform:rotate(-90deg)" filter="url(#brilho)"><line x1="1005" y1="742" x2="1150" y2="742" stroke="#fff6df" stroke-width="3.2" stroke-linecap="round"/><line x1="1005" y1="742" x2="1030" y2="742" stroke="#d4a24c" stroke-width="8" stroke-linecap="round"/></g></svg></div>
+    <div class="placa" data-k="revisor" style="--x:27%;--y:34.5%"><b>reviewer</b><i>OpenCode</i></div>
+    <div class="placa" data-k="tester" style="--x:50%;--y:27.5%"><b>tester</b><i>agy + Playwright</i></div>
+    <div class="placa" data-k="doc" style="--x:72.5%;--y:33.5%"><b>document</b><i>agy</i></div>
+    <div class="placa" data-k="dev1" style="--x:25%;--y:72%"><b>dev-1</b><i>agy</i></div>
+    <div class="placa" data-k="dev2" style="--x:75.5%;--y:72%"><b>dev-2</b><i>agy</i></div>
+    <div class="pano chao"></div>
+    <div class="pano esq"></div>
+    <div class="pano dir"></div>
+    <div class="veu"></div>
+  </div>
+
+  <div class="porta" id="porta">
+    <p class="nome" style="--a:0ms;--dist:18px">batuta</p>
+    <p class="frase" style="--a:110ms"><span lang="en">Claude conducts. A team of AI agents plays.</span><span lang="pt">O Claude rege. Um time de agentes de IA toca.</span></p>
+    <button type="button" class="btn" id="entrar" style="--a:190ms;--dist:8px"><span lang="en">Enter the concert</span><span lang="pt">Entrar no concerto</span></button>
+    <button type="button" class="sem-som" id="entrar-mudo" style="--a:240ms;--dist:6px"><span lang="en">enter without sound</span><span lang="pt">entrar sem som</span></button>
+  </div>
+
+  <div class="texto" id="texto" inert>
+    <h1 style="--a:1500ms"><span lang="en">Claude conducts. The agents play.</span><span lang="pt">O Claude rege. Os agentes tocam.</span></h1>
+    <div class="rodape" style="--a:1700ms;--dist:8px">
+      <p class="lead"><span lang="en"><b>Nothing ships without review.</b> Batuta puts a team of agents to work: they code, review, test in a browser and document. Claude plans, cues each one in and approves.</span><span lang="pt"><b>Nada sai sem revisão.</b> O Batuta põe um time de agentes para programar, revisar, testar no navegador e documentar. O Claude planeja, dá a entrada de cada um e aprova.</span></p>
+      <div class="legenda" aria-live="polite"><span class="quem"></span><span class="oque"></span></div>
+      <div class="ctas"><a class="link" href="how-it-works.html"><span lang="en">See how it works</span><span lang="pt">Ver como funciona</span></a><a class="btn" href="install.html"><span lang="en">Install the plugin</span><span lang="pt">Instalar o plugin</span></a></div>
+    </div>
+  </div>
+</section>
+
+<div class="corpo">
+  <section class="verbete" aria-labelledby="nome-t">
+    <p><span class="palavra" id="nome-t">ba<i>·</i>tu<i>·</i>ta</span><span class="classe"><span lang="en">noun, Portuguese</span><span lang="pt">substantivo feminino</span></span></p>
+    <div class="def">
+      <p><span lang="en">The conductor's baton. It makes no sound of its own: it sets the tempo, brings each section in and stops the orchestra when a note is wrong.</span><span lang="pt">A varinha do maestro. Não faz som nenhum: dá o andamento, chama cada naipe na hora certa e para a orquestra quando uma nota sai errada.</span></p>
+      <p><span lang="en">That is the job Claude does in this plugin for Claude Code. It never writes the product code. It sets the plan, cues each agent, and stops the music when the review hears a wrong bar.</span><span lang="pt">É o papel do Claude neste plugin do Claude Code. Ele nunca escreve o código do produto. Define o plano, chama cada agente e para a música quando a revisão ouve um compasso errado.</span></p>
+    </div>
+  </section>
+
+  <section aria-labelledby="prog-t">
+    <h2 id="prog-t"><span lang="en">Tonight's programme</span><span lang="pt">O programa de hoje</span></h2>
+    <ul class="indice">
+    <li><a href="how-it-works.html"><h3><span lang="en">How it works</span><span lang="pt">Como funciona</span></h3><p><span lang="en">Seven movements, from the interview to the approved merge, and the three layers behind them.</span><span lang="pt">Sete movimentos, da entrevista ao merge aprovado, e as três camadas por trás deles.</span></p></a></li>
+    <li><a href="features.html"><h3><span lang="en">Features</span><span lang="pt">Recursos</span></h3><p><span lang="en">The Studio, away mode, quota fallback and the checks that keep agent work honest.</span><span lang="pt">O Estúdio, o modo ausente, a reserva de cota e as checagens que mantêm o trabalho dos agentes honesto.</span></p></a></li>
+    <li><a href="install.html"><h3><span lang="en">Install</span><span lang="pt">Instalar</span></h3><p><span lang="en">Two commands in Claude Code, one setup, and your project is adopted.</span><span lang="pt">Dois comandos no Claude Code, um setup, e o seu projeto está adotado.</span></p></a></li>
+    <li><a href="roadmap.html"><h3><span lang="en">Roadmap</span><span lang="pt">Roadmap</span></h3><p><span lang="en">What already shipped and what comes next: the Studio on your phone.</span><span lang="pt">O que já saiu e o que vem a seguir: o Estúdio no celular.</span></p></a></li>
+    <li><a href="changelog.html"><h3><span lang="en">Changelog</span><span lang="pt">Changelog</span></h3><p><span lang="en">Every tagged version and what changed in it.</span><span lang="pt">Cada versão com tag e o que mudou nela.</span></p></a></li>
+    </ul>
+  </section>
+
+  <section class="fecho">
+    <h2><span lang="en">Open source, MIT license, and yours to run.</span><span lang="pt">Open source, licença MIT, e seu para rodar.</span></h2>
+    <p class="intro" style="margin:14px auto 0"><span lang="en">Use it with your own Google AI and model accounts.</span><span lang="pt">Use com as suas próprias contas do Google AI e dos modelos.</span></p>
+    <div class="ctas"><a class="btn" href="install.html"><span lang="en">Install the plugin</span><span lang="pt">Instalar o plugin</span></a><a class="link" href="https://github.com/giovani-junior-dev/batuta"><span lang="en">Read the code on GitHub</span><span lang="pt">Ler o código no GitHub</span></a></div>
+  </section>
+</div>
+</main>
+<footer class="rodape-site">
+  <p><span lang="en">MIT license. Issues and pull requests are open to authorized collaborators, and the maintainer reviews every change. Forks are welcome.</span><span lang="pt">Licença MIT. Issues e pull requests ficam abertos a colaboradores autorizados, e o mantenedor revisa toda mudança. Forks são bem-vindos.</span></p>
+  <nav aria-label="Project"><a href="https://github.com/giovani-junior-dev/batuta">GitHub</a><a href="contributing.html"><span lang="en">Contributing</span><span lang="pt">Como contribuir</span></a><a href="security.html"><span lang="en">Security</span><span lang="pt">Segurança</span></a><a href="license.html"><span lang="en">License</span><span lang="pt">Licença</span></a></nav>
+  <p class="aviso"><span lang="en">Not affiliated with Anthropic or Google. Claude, Claude Code, Antigravity and Gemini are trademarks of their owners.</span><span lang="pt">Sem vínculo com a Anthropic ou o Google. Claude, Claude Code, Antigravity e Gemini são marcas dos seus donos.</span></p>
+</footer>
+<script src="app.js" defer></script>
+<script src="palco.js" defer></script>
+</body>
+</html>

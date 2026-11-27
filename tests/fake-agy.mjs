@@ -1,0 +1,137 @@
+// agy falso: fala ACP por stdio como o `agy acp`, para testar o hub sem cota.
+// Cenário em FAKE_AGY_CENARIO (JSON): { "review": ["reprovado","aprovado"], "e2e": ["aprovado"],
+//   "cair_dev": 1 (cai na 1a chamada de dev), "sem_resultado_reviewer": true, "dono_gap": "dev-2" }
+// Estado entre processos em FAKE_AGY_ESTADO (arquivo JSON com contadores).
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { contarFake, lerEstadoFake } from './estado-fake.mjs';
+import { dirname, join } from 'node:path';
+
+const cenario = process.env.FAKE_AGY_CENARIO ? JSON.parse(readFileSync(process.env.FAKE_AGY_CENARIO, 'utf8')) : {};
+const estadoArq = process.env.FAKE_AGY_ESTADO;
+const lerEstado = () => lerEstadoFake(estadoArq);
+const contar = (k) => contarFake(estadoArq, k);
+// Aberto como OpenCode (o hub passa a configuração de permissões pelo ambiente): conta, para o teste conferir o motor.
+if (process.env.OPENCODE_CONFIG_CONTENT && estadoArq) contar(`opencode:${JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).permission?.bash || '?'}`);
+
+const ehOpencode = !!process.env.OPENCODE_CONFIG_CONTENT;
+const IDS_AGY = ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-3.8-flash-low', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-high', 'gpt-oss-120b-medium'];
+const sessoes = new Map();
+let nextReq = 1000;
+const esperando = new Map();
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+const update = (sid, u) => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: u } });
+
+function pedirPermissao(sid, toolCall) {
+  const id = nextReq++;
+  out({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: sid, toolCall, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } });
+  return new Promise((res) => esperando.set(id, res));
+}
+
+const extrair = (txt, re) => (txt.match(re) || [])[1]?.trim();
+
+async function prompt(sid, texto) {
+  const s = sessoes.get(sid);
+  const resultado = extrair(texto, /grave o arquivo abaixo[^\n]*\n([^\n]+)/i) || extrair(texto, /grave (?:AGORA )?o (?:arquivo|resultado) (?:em )?([^\s]+resultado\.json)/i) || s.resultado;
+  if (resultado) s.resultado = resultado;
+  // Cota do agy esgotada (só o agy: o OpenCode reserva responde normal).
+  if (cenario.cota_agy && !ehOpencode) {
+    update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h0m0s.' } });
+    contar('cota');
+    return { stopReason: 'end_turn' };
+  }
+  if (cenario.api_erro && contar('api') <= cenario.api_erro) {
+    update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ NOT_FOUND (code 404): Requested entity was not found.' } });
+    return { stopReason: 'end_turn' };
+  }
+  update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Trabalhando... ' } });
+
+  let papel = s.papel;
+  if (/^# Tarefa de dev-(\d+)/m.test(texto)) { papel = 'dev'; s.n = extrair(texto, /^# Tarefa de dev-(\d+)/m); s.wt = extrair(texto, /seu worktree git\): ([^\n]+)/); }
+  else if (/^# Revisão/m.test(texto)) papel = 'reviewer';
+  else if (/^# Teste end-to-end/m.test(texto)) { papel = 'tester'; s.mudo = !!cenario.sem_resultado_tester && contar('tester_sessao') <= cenario.sem_resultado_tester; }
+  else if (/^# Documentação/m.test(texto)) { papel = 'document'; s.wt = extrair(texto, /Pasta \(integração\): ([^\n]+)/); }
+  s.papel = papel;
+
+  if (papel === 'dev' && /^# Tarefa de dev/m.test(texto)) {
+    const vez = contar(`dev-${s.n}`);
+    if (cenario.cair_dev && vez === cenario.cair_dev && s.n === '1') { setTimeout(() => process.exit(3), 50); return new Promise(() => {}); }
+    const alvo = join(s.wt, `arquivo-dev-${s.n}.txt`);
+    update(sid, { sessionUpdate: 'tool_call', toolCallId: `t${vez}`, name: 'write_file', kind: 'edit', title: `Write ${alvo}`, status: 'pending' });
+    const r = await pedirPermissao(sid, { name: 'write_file', kind: 'edit', title: `File ${alvo}`, locations: [{ path: alvo }], rawInput: { Path: alvo } });
+    if (r?.outcome?.optionId === 'allow') writeFileSync(alvo, `dev-${s.n} vez ${vez}\n`);
+    // Dev que deixa "para depois" na 1a vez (o hub tem que reprovar o build).
+    if (cenario.todo_dev) writeFileSync(join(s.wt, `codigo-dev-${s.n}.js`), vez === 1 ? 'export const x = 1; // TODO terminar depois\n' : 'export const x = 1;\n');
+    // Tenta um comando proibido: o hub tem que negar.
+    await pedirPermissao(sid, { name: 'run_command', kind: 'execute', title: 'git push', rawInput: { CommandLine: 'git push origin main' } });
+  }
+
+  if (cenario.demora_dev_ms && papel === 'dev' && /^# Tarefa de dev/m.test(texto)) await new Promise((r) => setTimeout(r, cenario.demora_dev_ms));
+  const pular = (papel === 'reviewer' && cenario.sem_resultado_reviewer && !/Falta o resultado/.test(texto)) || (papel === 'tester' && s.mudo) || (papel === 'dev' && cenario.mudo_dev);
+  if (resultado && !pular) {
+    let r = { papel, status: 'ok', resumo: `fake ${papel}` };
+    if (papel === 'dev') r = { ...r, arquivos: [`arquivo-dev-${s.n}.txt`], testes: { comando: 'fake', passou: true, saida: 'ok' } };
+    if (papel === 'dev' && cenario.bloquear_dev2_vezes && s.n === '2' && lerEstado()['dev-2'] <= cenario.bloquear_dev2_vezes) r = { papel, status: 'bloqueado', resumo: 'contradição', bloqueio: 'tarefa contradiz a SPEC' };
+    if (papel === 'reviewer') {
+      const v = (cenario.review || ['aprovado'])[contar('review') - 1] || 'aprovado';
+      r = { ...r, veredito: v, itens: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', evidencia: 'x:1' }], gaps: v === 'aprovado' ? [] : [{ dono: cenario.dono_gap || 'dev-2', descricao: 'contador no plural errado', evidencia: 'app.js:10' }] };
+    }
+    if (papel === 'tester') {
+      // Imita o Playwright MCP, que grava snapshots em <cwd>/.playwright-mcp.
+      // Com --caps devtools, também vídeo e a pasta do trace.
+      if (s.cwd) {
+        const pw = join(s.cwd, '.playwright-mcp');
+        mkdirSync(join(pw, 'traces', 'resources'), { recursive: true });
+        writeFileSync(join(pw, 'page.yml'), 'snapshot');
+        writeFileSync(join(pw, 'video-1.webm'), 'webm-falso');
+        writeFileSync(join(pw, 'traces', 'trace-1.trace'), '{"type":"context-options"}');
+        writeFileSync(join(pw, 'traces', 'resources', 'a.png'), 'png');
+      }
+      const v = (cenario.e2e || ['aprovado'])[contar('e2e') - 1] || 'aprovado';
+      r = { ...r, veredito: v, placar: v === 'aprovado' ? '3/3' : '2/3', criterios: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', observado: 'fake' }], gaps: v === 'aprovado' ? [] : [{ dono: 'dev-1', descricao: 'A1 falhou', passos: 'abrir' }], console_erros: [] };
+    }
+    if (papel === 'document') {
+      mkdirSync(join(s.wt, 'docs'), { recursive: true });
+      writeFileSync(join(s.wt, 'docs', 'progress.md'), '# Progresso\n\n- fake\n');
+      r = { ...r, arquivos: ['docs/progress.md'] };
+    }
+    mkdirSync(dirname(resultado), { recursive: true });
+    writeFileSync(resultado, JSON.stringify(r));
+  }
+  update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'feito.' } });
+  return { stopReason: 'end_turn' };
+}
+
+let buf = '';
+process.stdin.on('data', async (d) => {
+  buf += d.toString('utf8');
+  let i;
+  while ((i = buf.indexOf('\n')) >= 0) {
+    const linha = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!linha) continue;
+    const m = JSON.parse(linha);
+    if (m.id !== undefined && !m.method) { const r = esperando.get(m.id); if (r) { esperando.delete(m.id); r(m.result); } continue; }
+    const responder = (result) => out({ jsonrpc: '2.0', id: m.id, result });
+    if (m.method === 'initialize') responder({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
+    else if (m.method === 'session/new') {
+      const sid = `fake-${Math.random().toString(36).slice(2, 10)}`; sessoes.set(sid, { cwd: m.params.cwd });
+      // agy: o esforço vem no fim do id do modelo; OpenCode: a lista de modelos não traz níveis.
+      responder(ehOpencode ? { sessionId: sid } : { sessionId: sid, models: { currentModelId: 'gemini-4-neon-high', availableModels: IDS_AGY.map((modelId) => ({ modelId })) } });
+    }
+    else if (m.method === 'session/set_config_option') {
+      contar(`${m.params.configId}:${m.params.value}`);
+      responder({ configOptions: [{ id: m.params.configId, currentValue: m.params.value }] });
+    }
+    else if (m.method === 'session/load') { sessoes.set(m.params.sessionId, { cwd: m.params.cwd, ...(sessoes.get(m.params.sessionId) || {}) }); responder({}); }
+    else if (m.method === 'session/prompt') { prompt(m.params.sessionId, m.params.prompt.map((p) => p.text).join('\n')).then(responder); }
+    else if (m.method === 'session/cancel') { /* notificação */ }
+    else if (m.method === 'session/set_model') {
+      const s = sessoes.get(m.params.sessionId); if (s) s.modelo = m.params.modelId; contar(`modelo:${m.params.modelId}`);
+      // OpenCode: escolhido o modelo, a opção "effort" aparece com os níveis dele (cenario.niveis_oc).
+      const niveis = cenario.niveis_oc || ['low', 'high', 'max'];
+      if (ehOpencode && niveis.length) update(m.params.sessionId, { sessionUpdate: 'config_option_update', configOptions: [{ id: 'effort', currentValue: 'default', options: [...niveis, 'default'].map((value) => ({ value, name: value })) }] });
+      responder({});
+    }
+    else out({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'nao suportado' } });
+  }
+});

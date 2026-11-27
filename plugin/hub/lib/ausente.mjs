@@ -1,0 +1,164 @@
+// Modo ausente: o dono saiu da tela e autorizou o orquestrador a seguir sozinho.
+// Arquivo: .agy-sdlc/ausente.json (só existe enquanto o modo está ligado).
+//   { desde, merge, permitir_main, limite_voltas, voltas, assinatura, parado }
+// Os hooks do Claude (Stop e PreToolUse) leem este arquivo; o hub grava.
+import { existsSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { uptime } from 'node:os';
+import { join } from 'node:path';
+import { gravarJson, lerJson } from './util.mjs';
+
+export const arqAusente = (repo) => join(repo, '.agy-sdlc', 'ausente.json');
+// Autonomia do plano (dono presente): SPEC aprovada autoriza conduzir o plano inteiro sem pedir licença.
+// team.json → "autonomia": "plano" (padrão) | "manual". Estado do hook Stop em .agy-sdlc/autonomia.json.
+export const arqAutonomia = (repo) => join(repo, '.agy-sdlc', 'autonomia.json');
+export const modoAutonomia = (team) => (team?.autonomia === 'manual' ? 'manual' : 'plano');
+export const lerAutonomia = (repo) => lerJson(arqAutonomia(repo), null) || { voltas: 0, assinatura: '', parado: null };
+export const gravarAutonomia = (repo, a) => gravarJson(arqAutonomia(repo), a);
+/** A SPEC da demanda está aprovada? (com o dono presente, é a autorização do plano) */
+export const specAprovada = (repo, slug) => aprovado(ler(join(repo, 'specs', slug, 'SPEC.md')));
+export const lerAusente = (repo) => lerJson(arqAusente(repo), null);
+export const gravarAusente = (repo, a) => gravarJson(arqAusente(repo), a);
+export function apagarAusente(repo) { try { unlinkSync(arqAusente(repo)); } catch { /* já não existia */ } }
+
+/** Branches que o merge automático nunca toca, salvo liberação explícita (permitir_main). */
+export const PROTEGIDAS = ['main', 'master'];
+
+/** Demandas do projeto com o estado de cada uma (lidas dos pipeline.json). */
+export function demandas(repo) {
+  const dir = join(repo, 'specs');
+  if (!existsSync(dir)) return [];
+  const lista = [];
+  for (const slug of readdirSync(dir)) {
+    const arq = join(dir, slug, 'pipeline.json');
+    if (!existsSync(arq)) continue;
+    try { lista.push({ slug, ...JSON.parse(readFileSync(arq, 'utf8')) }); } catch { /* ignora pipeline corrompido */ }
+  }
+  return lista;
+}
+
+// Vale só a linha de cabeçalho: a primeira que começa com "Status:", separando por LF. Uma regex multilinha sobre o
+// arquivo inteiro aceitaria um "Status: approved" escondido no corpo (o JavaScript também quebra linha em U+2028/U+2029).
+const aprovado = (txt) => {
+  const linha = String(txt || '').split('\n').find((l) => /^Status:/i.test(l));
+  return !!linha && /^Status:\s*approved\b/i.test(linha) && !/[\u2028\u2029\u0085]/.test(linha);
+};
+const ler = (arq) => { try { return readFileSync(arq, 'utf8'); } catch { return ''; } };
+
+/**
+ * Intents que o dono aprovou e ainda não viraram pipeline. Cada um: { slug, spec }, com
+ * spec = 'falta' (sem SPEC.md), 'draft' (SPEC por aprovar) ou 'approved' (pronta para iniciar).
+ */
+export function semPipeline(repo) {
+  const dir = join(repo, 'intent');
+  if (!existsSync(dir)) return [];
+  const lista = [];
+  for (const nome of readdirSync(dir)) {
+    if (!nome.endsWith('.md') || /^template/i.test(nome)) continue;
+    const slug = nome.slice(0, -3);
+    if (existsSync(join(repo, 'specs', slug, 'pipeline.json'))) continue;
+    if (!aprovado(ler(join(dir, nome)))) continue;
+    const arqSpec = join(repo, 'specs', slug, 'SPEC.md');
+    lista.push({ slug, spec: !existsSync(arqSpec) ? 'falta' : aprovado(ler(arqSpec)) ? 'approved' : 'draft' });
+  }
+  return lista;
+}
+
+/** Um estágio está rodando agora? (trava com processo vivo) */
+export function estagioRodando(repo, slug) {
+  const t = lerTrava(join(repo, 'specs', slug, '.lock'));
+  return !!t && t.vivo;
+}
+
+/**
+ * Trava de estágio. Grava {pid, inicio}. Vale como viva só se o processo existe E a trava é
+ * mais nova que o boot da máquina (depois de desligar, o Windows pode reusar o mesmo pid).
+ */
+export function lerTrava(arq) {
+  if (!existsSync(arq)) return null;
+  let t;
+  try { const txt = readFileSync(arq, 'utf8').trim(); t = txt.startsWith('{') ? JSON.parse(txt) : { pid: Number(txt), inicio: 0 }; } catch { return { vivo: false }; }
+  let existe = false;
+  try { process.kill(t.pid, 0); existe = true; } catch { existe = false; }
+  const boot = Date.now() - Math.round(uptime() * 1000);
+  const depoisDoBoot = Number(t.inicio || 0) >= boot - 60000; // trava antiga (ou sem data) = de antes do boot
+  return { ...t, vivo: existe && depoisDoBoot };
+}
+
+/**
+ * O que ainda falta o orquestrador fazer sem perguntar. Lista vazia = pode parar.
+ * Cada item: { slug, situacao, instrucao }.
+ * - Modo ausente (`ausente` = conteúdo do ausente.json): também planeja intents aprovados e entrega se `merge`.
+ * - Autonomia do plano (`{ plano: true }`, dono presente): só o que a SPEC aprovada já autoriza —
+ *   estágios, aprovação, retomada, entrega na base (nunca main/master) e iniciar a próxima SPEC aprovada.
+ */
+export function pendencias(repo, ausente, { plano = false } = {}) {
+  const itens = [];
+  const pararCmd = plano ? 'HUB autonomia --parar --motivo "<por quê>" e mande ao dono uma mensagem só' : 'HUB ausente --parar --motivo "<por quê>" [--retomar-em <hora do reset da cota, ex.: +80m ou 17:15>] (o Estúdio te acorda na hora, quando o projeto andar ou, com pendência, a cada 30 min)';
+  const podeEntregar = (d) => !d.entrega && (plano ? !PROTEGIDAS.includes(d.base) : !!ausente?.merge);
+  let ativa = false; // alguma demanda em andamento: não inicia outra (uma por vez; planejar pode)
+  for (const d of demandas(repo)) {
+    const rodando = estagioRodando(repo, d.slug);
+    if (rodando || ['rodando', 'aguardando_aprovacao', 'bloqueado', 'esgotado'].includes(d.estado) || (d.estado === 'concluido' && podeEntregar(d))) ativa = true;
+    if (rodando) continue; // um estágio em segundo plano vai acordar o orquestrador ao terminar
+    if (d.estado === 'rodando') itens.push({ slug: d.slug, situacao: `rodando · ${d.estagio} · tentativa ${d.tentativa_build}`, instrucao: `rode o próximo estágio: HUB stage ${d.slug} (em segundo plano) e acompanhe` });
+    else if (d.estado === 'aguardando_aprovacao') itens.push({ slug: d.slug, situacao: 'aguardando a sua aprovação', instrucao: `aplique a skill aprovar e rode HUB approve ${d.slug} --rubrica ... ou HUB reject ${d.slug} --gaps ...` });
+    else if (d.estado === 'bloqueado') itens.push({ slug: d.slug, situacao: `bloqueada: ${d.motivo || 'sem motivo'}`, instrucao: `analise o motivo; se der para resolver (tarefa ambígua, infra passageira), ajuste e rode HUB retomar ${d.slug}; se não der, rode ${pararCmd}` });
+    else if (d.estado === 'esgotado') itens.push({ slug: d.slug, situacao: `esgotada: ${d.motivo || 'tentativas acabaram'}`, instrucao: `diagnostique pela saída do verify e pelos runs/ (falha de ambiente ou teste instável não é culpa do dev). Se há caminho dentro do intent, corrija o que for preciso (SPEC, tarefa, orientacao.md, ambiente) e rode HUB retomar ${d.slug} --mais-tentativas 2 --motivo "<o que mudou>"; se não há, rode ${pararCmd}` });
+    else if (d.estado === 'concluido' && podeEntregar(d)) itens.push({ slug: d.slug, situacao: 'concluída, falta entregar', instrucao: `rode HUB entregar ${d.slug} (o hub confere os gates e faz o merge na base)` });
+  }
+  // Intents aprovados pelo dono: com ele ausente, o gate do plano é do orquestrador.
+  for (const i of semPipeline(repo)) {
+    if (plano && i.spec !== 'approved') continue; // com o dono presente, o gate do plano é dele
+    if (i.spec === 'falta') itens.push({ slug: i.slug, situacao: 'intent aprovado, sem SPEC', instrucao: `escreva specs/${i.slug}/SPEC.md e as tarefas pela skill planejar-spec, revise contra o intent e grave "Status: approved (modo ausente, orquestrador)"; registre em docs/decisions.md` });
+    else if (i.spec === 'draft') itens.push({ slug: i.slug, situacao: 'SPEC em rascunho', instrucao: `revise specs/${i.slug}/SPEC.md contra o intent pela skill planejar-spec, corrija o que faltar e grave "Status: approved (modo ausente, orquestrador)"; registre em docs/decisions.md` });
+    else if (!ativa) itens.push({ slug: i.slug, situacao: 'SPEC aprovada, falta iniciar', instrucao: `se o intent depende de demanda ainda não entregue, comece por ela; senão rode HUB init ${i.slug} e conduza como em /agy-sdlc:run ${i.slug}` });
+  }
+  return itens;
+}
+
+/** Assinatura do progresso: se não muda entre duas paradas, o orquestrador está girando em falso. */
+export const assinatura = (repo) => [
+  ...demandas(repo).map((d) => `${d.slug}:${d.estado}:${d.estagio}:${d.tentativa_build}:${d.entrega ? 1 : 0}`),
+  ...semPipeline(repo).map((i) => `${i.slug}:spec-${i.spec}`),
+].sort().join('|');
+
+// Modo ausente parado: quem acorda o orquestrador é o Estúdio (sempre no ar), não ele mesmo.
+// Acorda quando (1) chegou a hora marcada no --parar (--retomar-em, ex.: reset da cota), (2) o progresso mudou
+// (alguém aprovou um intent, uma demanda andou) ou (3) há pendência e passou REPETIR_MIN desde a parada, no máximo
+// ACORDADAS_MAX vezes seguidas sem progresso (cota que voltou, infra passageira). Sem pendência, nunca acorda.
+export const REPETIR_MIN = 30;
+export const ACORDADAS_MAX = 6;
+
+/** "+90m", "+2h", "17:15" (próxima ocorrência, hora local) ou data ISO → ISO; inválido → null. */
+export function horaDeRetomar(valor, agora = new Date()) {
+  const v = String(valor || '').trim();
+  let m = v.match(/^\+(\d+)\s*(m|min|h)$/i);
+  if (m) return new Date(agora.getTime() + Number(m[1]) * (/^h$/i.test(m[2]) ? 3600000 : 60000)).toISOString();
+  m = v.match(/^(\d{1,2}):(\d{2})$/);
+  if (m && +m[1] < 24 && +m[2] < 60) {
+    const d = new Date(agora); d.setHours(+m[1], +m[2], 0, 0);
+    if (d <= agora) d.setDate(d.getDate() + 1);
+    return d.toISOString();
+  }
+  const t = Date.parse(v);
+  return /\d{4}-\d{2}-\d{2}/.test(v) && Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+/** O ausente parado deve voltar agora? Devolve { motivo, progresso } ou null. */
+export function deveAcordar(repo, a, agora = Date.now()) {
+  const p = a?.parado;
+  if (!p) return null;
+  if (!pendencias(repo, a).length) return null;
+  if (p.assinatura && assinatura(repo) !== p.assinatura) return { motivo: 'o projeto andou desde a parada', progresso: true };
+  if (p.retomar_em && Date.parse(p.retomar_em) <= agora) return { motivo: `chegou a hora marcada (${p.motivo})`, progresso: false };
+  if (!p.retomar_em && (a.acordadas || 0) < ACORDADAS_MAX && agora - Date.parse(p.quando) >= REPETIR_MIN * 60000) return { motivo: `nova tentativa depois de ${REPETIR_MIN} min (${p.motivo})`, progresso: false };
+  return null;
+}
+
+/** Tira a parada (volta a valer o hook) e conta a acordada; progresso zera a contagem. */
+export function retomarAusente(repo, a, { progresso = false } = {}) {
+  a.parado = null; a.voltas = 0; a.assinatura = assinatura(repo);
+  a.acordadas = progresso ? 0 : (a.acordadas || 0) + 1;
+  gravarAusente(repo, a);
+  return a;
+}

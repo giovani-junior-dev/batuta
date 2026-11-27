@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en" data-lang="en" data-title-en="How it works | Batuta" data-title-pt="Como funciona | Batuta">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How it works | Batuta</title>
+<meta name="description" content="How Batuta turns a request into a reviewed delivery: intent, plan, build, review, e2e, document and approve.">
+<meta property="og:title" content="How it works | Batuta">
+<meta property="og:description" content="Claude conducts. The agents play. Nothing ships without review.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://batuta.vibecodado.com/img/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1c070b">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script>try{var l=localStorage.getItem('batuta-idioma');if(l==='pt'){document.documentElement.dataset.lang='pt';document.documentElement.lang='pt-BR'}}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,300..600&family=Hanken+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="pular" href="#conteudo"><span lang="en">Skip to content</span><span lang="pt">Pular para o conteúdo</span></a>
+<header class="nav" id="nav">
+  <a class="marca" href="index.html" aria-label="Batuta"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><line x1="4" y1="20" x2="19" y2="5" stroke="#f3ece0" stroke-width="1.6" stroke-linecap="round"/><line x1="4" y1="20" x2="7.5" y2="16.5" stroke="#d4a24c" stroke-width="3.4" stroke-linecap="round"/></svg>batuta</a>
+  <nav class="links" id="links" aria-label="Main"><a href="how-it-works.html" aria-current="page"><span lang="en">How it works</span><span lang="pt">Como funciona</span></a><a href="features.html"><span lang="en">Features</span><span lang="pt">Recursos</span></a><a href="install.html"><span lang="en">Install</span><span lang="pt">Instalar</span></a><a href="roadmap.html"><span lang="en">Roadmap</span><span lang="pt">Roadmap</span></a><a href="changelog.html"><span lang="en">Changelog</span><span lang="pt">Changelog</span></a><a class="so-estreito" href="https://github.com/giovani-junior-dev/batuta">GitHub</a></nav>
+  <div class="fim">
+    
+    <div class="idioma" role="group" aria-label="Language / Idioma"><button type="button" data-set-lang="en" aria-pressed="true">EN</button><button type="button" data-set-lang="pt" aria-pressed="false">PT</button></div>
+    <a class="pilula so-largo" href="https://github.com/giovani-junior-dev/batuta">GitHub</a>
+    <button type="button" class="pilula abre-menu" id="abre-menu" aria-expanded="false" aria-controls="links">Menu</button>
+  </div>
+</header>
+<main id="conteudo">
+<header class="abertura">
+  <h1 style="--a:60ms;--dist:16px"><span lang="en">From the first bar to the final chord</span><span lang="pt">Do primeiro compasso ao acorde final</span></h1>
+  <p style="--a:170ms"><span lang="en">How a request becomes a delivery: who plays in each movement, and where the music stops for you.</span><span lang="pt">Como um pedido vira uma entrega: quem toca em cada movimento, e onde a música para por você.</span></p>
+</header>
+<div class="corpo">
+<section aria-labelledby="mov-t">
+  <h2 id="mov-t"><span lang="en">Seven movements</span><span lang="pt">Sete movimentos</span></h2>
+  <p class="intro"><span lang="en">You approve twice, the intent and the plan. From there the team plays on its own, and a rejection sends only the owner of the wrong bar back to work.</span><span lang="pt">Você aprova duas vezes, o intent e o plano. Dali em diante o time toca sozinho, e uma reprovação devolve ao trabalho só o dono do compasso errado.</span></p>
+  <ol class="programa">
+    <li><span class="num">I</span><div><h3><span lang="en">Intent</span><span lang="pt">Intent</span></h3><p class="toca"><span lang="en">You and Claude</span><span lang="pt">Você e o Claude</span></p><p class="oque"><span lang="en">Claude interviews you: the problem, the expected result, what is out of scope.</span><span lang="pt">O Claude entrevista você: o problema, o resultado esperado, o que fica fora.</span></p></div><span class="selo"><span lang="en">You approve</span><span lang="pt">Você aprova</span></span></li>
+    <li><span class="num">II</span><div><h3><span lang="en">Plan</span><span lang="pt">Plano</span></h3><p class="toca"><span lang="en">Claude</span><span lang="pt">Claude</span></p><p class="oque"><span lang="en">A SPEC with an exact contract, one owner per file and numbered acceptance criteria, split into one task per dev.</span><span lang="pt">Uma SPEC com contrato exato, um dono por arquivo e critérios de aceite numerados, dividida numa tarefa por dev.</span></p></div><span class="selo"><span lang="en">You approve</span><span lang="pt">Você aprova</span></span></li>
+    <li><span class="num">III</span><div><h3><span lang="en">Build</span><span lang="pt">Build</span></h3><p class="toca"><span lang="en">Several devs, in parallel</span><span lang="pt">Vários devs, em paralelo</span></p><p class="oque"><span lang="en">Each dev codes in its own git worktree, test first. The hub runs your verify command and merges into the feature branch.</span><span lang="pt">Cada dev programa no seu git worktree, com teste primeiro. O hub roda o seu verify e integra na branch da demanda.</span></p></div></li>
+    <li><span class="num">IV</span><div><h3><span lang="en">Review</span><span lang="pt">Review</span></h3><p class="toca"><span lang="en">Reviewer, read-only</span><span lang="pt">Reviewer, só leitura</span></p><p class="oque"><span lang="en">The reviewer checks the diff against the SPEC with file:line evidence. Only the owners of the gaps redo their part.</span><span lang="pt">O reviewer confere o diff contra a SPEC, com evidência arquivo:linha. Só os donos dos gaps refazem a própria parte.</span></p></div></li>
+    <li><span class="num">V</span><div><h3><span lang="en">E2E</span><span lang="pt">E2E</span></h3><p class="toca"><span lang="en">Tester, with Playwright</span><span lang="pt">Tester, com Playwright</span></p><p class="oque"><span lang="en">The hub starts your app and the tester runs every acceptance criterion in a real browser.</span><span lang="pt">O hub sobe o seu app e o tester executa cada critério de aceite num navegador de verdade.</span></p></div></li>
+    <li><span class="num">VI</span><div><h3><span lang="en">Document</span><span lang="pt">Document</span></h3><p class="toca"><span lang="en">Document</span><span lang="pt">Document</span></p><p class="oque"><span lang="en">Progress, decisions and bugs are written from evidence. The timeline is generated from events, not from memory.</span><span lang="pt">Progresso, decisões e bugs saem da evidência. O cronograma é gerado dos eventos, não da memória.</span></p></div></li>
+    <li><span class="num">VII</span><div><h3><span lang="en">Approve</span><span lang="pt">Aprovar</span></h3><p class="toca"><span lang="en">Claude</span><span lang="pt">Claude</span></p><p class="oque"><span lang="en">Claude reads the diff, runs verify, tries one case the tester missed, then approves or sends it back. Push and merge wait for you.</span><span lang="pt">O Claude lê o diff, roda o verify, testa um caso que o tester não cobriu e aprova ou devolve. Push e merge esperam por você.</span></p></div><span class="selo"><span lang="en">Your OK to push</span><span lang="pt">Seu OK para o push</span></span></li>
+  </ol>
+</section>
+
+<section aria-labelledby="planta-t">
+  <h2 id="planta-t"><span lang="en">Who stands where</span><span lang="pt">Quem fica onde</span></h2>
+  <p class="intro"><span lang="en">Three layers. Each one can only do its own part.</span><span lang="pt">Três camadas. Cada uma só consegue fazer a própria parte.</span></p>
+  <div class="planta">
+    <div><p class="onde"><span lang="en">On the podium</span><span lang="pt">No pódio</span></p><h3>Claude Code</h3><p><span lang="en">The orchestrator persona, commands, skills and hooks. It never writes product code: a hook blocks it.</span><span lang="pt">A persona do orquestrador, comandos, skills e hooks. Nunca escreve código do produto: um hook impede.</span></p></div>
+    <div><p class="onde"><span lang="en">In the wings</span><span lang="pt">Na coxia</span></p><h3>Hub</h3><p><span lang="en">Plain Node, no dependencies. It opens one agent per role, answers every permission request by role and path, watches for stalls, relaunches and resumes.</span><span lang="pt">Node puro, sem dependências. Abre um agente por papel, responde cada pedido de permissão por papel e caminho, vigia travamentos, relança e retoma.</span></p></div>
+    <div><p class="onde"><span lang="en">In the sections</span><span lang="pt">Nos naipes</span></p><h3><span lang="en">Agents</span><span lang="pt">Agentes</span></h3><p><span lang="en">Antigravity CLI (Gemini) or OpenCode, chosen per role: dev, reviewer, tester, document. Push, merge, reset and deletes are always denied.</span><span lang="pt">Antigravity CLI (Gemini) ou OpenCode, escolhido por papel: dev, reviewer, tester, document. Push, merge, reset e apagar são sempre negados.</span></p></div>
+  </div>
+</section>
+
+<section class="fecho">
+  <h2><span lang="en">Ready for the first rehearsal?</span><span lang="pt">Pronto para o primeiro ensaio?</span></h2>
+  <div class="ctas"><a class="btn" href="install.html"><span lang="en">Install the plugin</span><span lang="pt">Instalar o plugin</span></a><a class="link" href="features.html"><span lang="en">See the features</span><span lang="pt">Ver os recursos</span></a></div>
+</section>
+</div>
+</main>
+<footer class="rodape-site">
+  <p><span lang="en">MIT license. Issues and pull requests are open to authorized collaborators, and the maintainer reviews every change. Forks are welcome.</span><span lang="pt">Licença MIT. Issues e pull requests ficam abertos a colaboradores autorizados, e o mantenedor revisa toda mudança. Forks são bem-vindos.</span></p>
+  <nav aria-label="Project"><a href="https://github.com/giovani-junior-dev/batuta">GitHub</a><a href="contributing.html"><span lang="en">Contributing</span><span lang="pt">Como contribuir</span></a><a href="security.html"><span lang="en">Security</span><span lang="pt">Segurança</span></a><a href="license.html"><span lang="en">License</span><span lang="pt">Licença</span></a></nav>
+  <p class="aviso"><span lang="en">Not affiliated with Anthropic or Google. Claude, Claude Code, Antigravity and Gemini are trademarks of their owners.</span><span lang="pt">Sem vínculo com a Anthropic ou o Google. Claude, Claude Code, Antigravity e Gemini são marcas dos seus donos.</span></p>
+</footer>
+<script src="app.js" defer></script>
+</body>
+</html>

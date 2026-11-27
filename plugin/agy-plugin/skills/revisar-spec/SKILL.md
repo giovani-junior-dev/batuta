@@ -1,0 +1,42 @@
+---
+name: revisar-spec
+description: Define o método de revisão de conformidade com a SPEC, item a item, com evidência arquivo:linha e gaps com dono. Usada pelo sdlc-reviewer em toda revisão de uma demanda integrada.
+---
+
+# Revisar contra a SPEC
+
+## 1. Quebrar a SPEC em itens
+
+- Leia a SPEC inteira. Liste cada requisito verificável com o id que a SPEC usa (C1 para contrato, B3 para comportamento, A2 para critério de aceite, ou o que ela definir).
+- Requisito sem id: dê um id derivado da seção (por exemplo `B-validacao-1`) e mantenha o mesmo em toda rodada.
+- Anote quais arquivos cada item deve tocar e quem é o dono pela tabela de donos do prompt.
+
+## 2. Ler o que mudou
+
+- `git diff --stat <base>...HEAD`: confira que só arquivos previstos pela SPEC mudaram.
+- `git diff <base>...HEAD`: leia cada arquivo alterado. Abra o arquivo inteiro quando o trecho do diff não basta para julgar.
+
+## 3. Julgar cada item
+
+- `ok`: cite o `arquivo:linha` que prova. "Parece estar implementado" não é evidência.
+- `falha`: diga exatamente o que falta ou está errado e cite o `arquivo:linha` onde deveria estar (ou onde está errado).
+- Tente derrubar cada falha antes de mantê-la: procure em outros arquivos, releia a SPEC. Só fica falha com cenário concreto.
+
+## 4. Reprova automaticamente
+
+- Item da SPEC não atendido.
+- Texto do usuário em `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`.
+- Segredo no código.
+- Teste removido, com `skip`/`only`, ou com asserção enfraquecida (compare o diff dos arquivos de teste).
+- Arquivo alterado fora do previsto.
+
+## 5. Gaps
+
+Para cada falha, um gap:
+- `dono`: `dev-N` dono do arquivo; sem dono claro, `dev-1`.
+- `descricao`: o problema e o que a SPEC pede, em uma ou duas frases. Mesma redação se o problema se repetir.
+- `evidencia`: `arquivo:linha`.
+
+## 6. Não é seu
+
+Estilo, nomes, refactor, performance não pedida, bug de runtime que só aparece no navegador (isso é do tester). Não edite arquivos e não instale pacotes.

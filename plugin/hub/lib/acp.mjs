@@ -1,0 +1,149 @@
+// Cliente ACP (Agent Client Protocol) para `agy acp`: JSON-RPC 2.0, uma mensagem por linha no stdio.
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
+
+export function agyBin() {
+  // AGY_SDLC_AGY_BIN permite trocar o binário (testes usam o agy falso em Node).
+  if (process.env.AGY_SDLC_AGY_BIN) return process.env.AGY_SDLC_AGY_BIN.split('|');
+  const base = process.platform === 'win32'
+    ? join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe')
+    : join(process.env.HOME || '', '.local', 'bin', 'agy');
+  return [base];
+}
+
+export class AcpClient extends EventEmitter {
+  /**
+   * @param {object} o
+   * @param {string[]} [o.args] argumentos extras depois de `acp` (ex.: ['--agent', 'sdlc-dev'])
+   * @param {(req: object) => object} o.onPermission devolve { optionId } ou null para cancelar
+   */
+  constructor({ args = [], onPermission, cwd, comando = null, env = null } = {}) {
+    super();
+    // comando: [binário, ...argumentos até o "acp"] do motor; sem ele, o agy.
+    const [cmd, ...pre] = comando || [...agyBin(), 'acp'];
+    this.proc = spawn(cmd, [...pre, ...args], { stdio: ['pipe', 'pipe', 'pipe'], cwd, windowsHide: true, env: env ? { ...process.env, ...env } : process.env });
+    this.nextId = 1;
+    this.pending = new Map();
+    this.onPermission = onPermission;
+    this.buf = '';
+    this.stderr = '';
+    this.vivo = true;
+    this.proc.stdout.on('data', (d) => this._data(d));
+    this.proc.stderr.on('data', (d) => { this.stderr = (this.stderr + d.toString('utf8')).slice(-4000); });
+    this.proc.on('exit', (code, sinal) => {
+      this.vivo = false;
+      for (const [, r] of this.pending) r.rej(new Error(`acp saiu (code=${code} sinal=${sinal})`));
+      this.pending.clear();
+      this.emit('exit', { code, sinal });
+    });
+    this.proc.on('error', (e) => { this.vivo = false; this.emit('exit', { code: -1, erro: e.message }); });
+  }
+
+  _data(d) {
+    this.buf += d.toString('utf8');
+    let i;
+    while ((i = this.buf.indexOf('\n')) >= 0) {
+      const linha = this.buf.slice(0, i).trim();
+      this.buf = this.buf.slice(i + 1);
+      if (!linha) continue;
+      let m;
+      try { m = JSON.parse(linha); } catch { continue; }
+      if (m.id !== undefined && !m.method) {
+        const r = this.pending.get(m.id);
+        if (r) { this.pending.delete(m.id); m.error ? r.rej(Object.assign(new Error(m.error.message || 'erro acp'), { acp: m.error })) : r.res(m.result); }
+      } else if (m.method && m.id !== undefined) {
+        this._request(m);
+      } else if (m.method === 'session/update') {
+        this.emit('update', m.params?.update || {}, m.params?.sessionId);
+      }
+    }
+  }
+
+  _request(m) {
+    let result;
+    if (m.method === 'session/request_permission') {
+      let escolha = null;
+      try { escolha = this.onPermission ? this.onPermission(m.params) : null; } catch (e) { escolha = null; }
+      result = escolha?.optionId
+        ? { outcome: { outcome: 'selected', optionId: escolha.optionId } }
+        : { outcome: { outcome: 'cancelled' } };
+    } else {
+      // fs/* e terminal/* não são anunciados no initialize; responder erro padrão.
+      this._send({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: `metodo nao suportado: ${m.method}` } });
+      return;
+    }
+    this._send({ jsonrpc: '2.0', id: m.id, result });
+  }
+
+  _send(obj) {
+    if (!this.vivo) return;
+    try { this.proc.stdin.write(JSON.stringify(obj) + '\n'); } catch { /* processo morrendo */ }
+  }
+
+  call(method, params, timeoutMs = 0) {
+    return new Promise((res, rej) => {
+      if (!this.vivo) return rej(new Error('agy acp nao esta rodando'));
+      const id = this.nextId++;
+      let t = null;
+      if (timeoutMs > 0) t = setTimeout(() => { if (this.pending.delete(id)) rej(new Error(`timeout ${method}`)); }, timeoutMs);
+      this.pending.set(id, { res: (v) => { if (t) clearTimeout(t); res(v); }, rej: (e) => { if (t) clearTimeout(t); rej(e); } });
+      this._send({ jsonrpc: '2.0', id, method, params });
+    });
+  }
+
+  initialize() {
+    return this.call('initialize', {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    }, 90000);
+  }
+
+  newSession(cwd, mcpServers = []) { return this.call('session/new', { cwd, mcpServers }, 120000); }
+  loadSession(sessionId, cwd, mcpServers = []) { return this.call('session/load', { sessionId, cwd, mcpServers }, 120000); }
+  prompt(sessionId, texto) { return this.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: texto }] }); }
+  cancel(sessionId) { this._send({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } }); }
+
+  kill() { try { this.proc.kill(); } catch { /* já morto */ } }
+}
+
+/** Converte o nome de um servidor MCP conhecido na entrada `mcpServers` do ACP. */
+/** Origens equivalentes (127.0.0.1 e localhost na mesma porta), no formato do --allowed-origins do Playwright MCP. */
+export function origensPermitidas(urls = []) {
+  const out = new Set();
+  for (const u of urls) {
+    try {
+      const x = new URL(u);
+      out.add(x.origin);
+      if (['127.0.0.1', 'localhost'].includes(x.hostname)) for (const h of ['127.0.0.1', 'localhost']) out.add(`${x.protocol}//${h}${x.port ? `:${x.port}` : ''}`);
+    } catch { /* url inválida: ignora */ }
+  }
+  return [...out];
+}
+
+/** Caminhos do Google Chrome estável, onde o Playwright MCP procura por padrão (`--browser chrome`). */
+export function caminhosChrome(plat = process.platform, env = process.env) {
+  if (plat === 'win32') return [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean).map((b) => join(b, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+  if (plat === 'darwin') return ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
+  return ['/opt/google/chrome/chrome'];
+}
+
+/**
+ * Sem Google Chrome instalado (VPS), o MCP usa o Chromium do próprio Playwright (`npx playwright install chromium`).
+ * Sem isso o MCP só falha na primeira ação do tester ("Chromium distribution 'chrome' is not found").
+ */
+export function argsNavegador({ temChrome = caminhosChrome().some((p) => existsSync(p)) } = {}) {
+  return temChrome ? [] : ['--browser', 'chromium'];
+}
+
+export function mcpServer(nome, { saida, origens } = {}) {
+  // `npx` puro: o agy resolve no Windows (provado no spike F0).
+  // --output-dir: snapshots/logs do Playwright vão para a pasta do run, nunca para o código (achado do E2E A).
+  // --caps devtools: browser_start_video/browser_start_tracing, para o tester gravar vídeo e trace do e2e.
+  // --allowed-origins: o navegador do tester só chega ao app em teste (vale para qualquer motor; no OpenCode o pedido
+  // de permissão do MCP vem sem a URL, então a trava fica no próprio MCP).
+  if (nome === 'playwright') return { name: 'playwright', command: 'npx', args: ['-y', '@playwright/mcp@latest', '--isolated', '--headless', '--caps', 'devtools', ...argsNavegador(), ...(saida ? ['--output-dir', saida] : []), ...(origens?.length ? ['--allowed-origins', origens.join(';')] : [])], env: [] };
+  if (nome === 'agent-desktop') return { name: 'agent-desktop', command: 'agent-desktop', args: ['mcp'], env: [] };
+  throw new Error(`MCP desconhecido: ${nome}`);
+}

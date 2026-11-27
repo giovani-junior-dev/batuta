@@ -1,0 +1,76 @@
+// Stop: o orquestrador do Estúdio não para enquanto houver trabalho que o dono já autorizou.
+// Dois modos:
+//   - ausente (.agy-sdlc/ausente.json): o dono saiu; planeja intents aprovados e entrega se o merge foi liberado;
+//   - autonomia do plano (padrão, team.json → "autonomia": "plano"): o dono está presente, mas a SPEC aprovada
+//     já autoriza o plano inteiro (estágios, aprovação, entrega na base que não é main/master, próxima SPEC aprovada).
+// Quando ele vai encerrar o turno, este hook olha as demandas; se falta algo, bloqueia a parada e
+// devolve a próxima ação (é o "responder para si mesmo"). Para de insistir quando:
+//   - não há pendência, ou um estágio está rodando em segundo plano (a notificação dele acorda o Claude);
+//   - o orquestrador desistiu com `HUB ausente --parar` / `HUB autonomia --parar`;
+//   - a assinatura do progresso não muda há `limite_voltas` paradas seguidas (girando em falso).
+// Só age na sessão do card Orquestrador (AGY_SDLC_DENTRO_ESTUDIO=1).
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { lerEntrada, raizAdotada } from './comum.mjs';
+import { versionado } from '../hub/lib/confiados.mjs';
+import { assinatura, deveAcordar, gravarAusente, gravarAutonomia, lerAusente, lerAutonomia, modoAutonomia, pendencias, retomarAusente } from '../hub/lib/ausente.mjs';
+import { lerJson } from '../hub/lib/util.mjs';
+
+if (process.env.AGY_SDLC_DENTRO_ESTUDIO !== '1') process.exit(0);
+const ent = lerEntrada();
+const raiz = raizAdotada(ent.cwd);
+if (!raiz) process.exit(0);
+
+// ausente.json versionado veio pelo repositório: não vale nesta máquina.
+const aus = versionado(raiz, '.agy-sdlc/ausente.json') ? null : lerAusente(raiz);
+let plano = false;
+let a = aus;
+let gravar = (x) => gravarAusente(raiz, x);
+if (aus) {
+  // Parado: volta a valer quando o projeto andou ou chegou a hora marcada (o Estúdio também acorda sozinho).
+  if (aus.parado) {
+    const w = deveAcordar(raiz, aus);
+    if (!w) process.exit(0);
+    retomarAusente(raiz, aus, w);
+  }
+} else {
+  const team = lerJson(join(raiz, '.agy-sdlc', 'team.json'), {});
+  if (modoAutonomia(team) === 'manual') process.exit(0);
+  plano = true;
+  a = lerAutonomia(raiz);
+  gravar = (x) => gravarAutonomia(raiz, x);
+  // Parou (escalou ao dono ou girou em falso): volta a valer quando o progresso muda.
+  if (a.parado) {
+    if (assinatura(raiz) === a.assinatura) process.exit(0);
+    a.parado = null; a.voltas = 0;
+  }
+}
+
+const itens = pendencias(raiz, aus, { plano });
+if (!itens.length) process.exit(0);
+
+const sig = assinatura(raiz);
+a.voltas = sig === a.assinatura ? (a.voltas || 0) + 1 : 0;
+a.assinatura = sig;
+if (a.voltas >= (a.limite_voltas || 8)) {
+  a.parado = { quando: new Date().toISOString(), motivo: `sem progresso em ${a.voltas} paradas seguidas`, assinatura: sig };
+  gravar(a);
+  process.stdout.write(JSON.stringify({ systemMessage: `[agy-sdlc] ${plano ? 'autonomia do plano' : 'modo ausente'}: sem progresso em ${a.voltas} paradas seguidas; o orquestrador parou. Pendências: ${itens.map((i) => `${i.slug} (${i.situacao})`).join('; ')}` }));
+  process.exit(0);
+}
+gravar(a);
+
+const hub = join(dirname(fileURLToPath(import.meta.url)), '..', 'hub', 'agy-hub.mjs');
+const passos = itens.map((i) => `- ${i.slug}: ${i.situacao} → ${i.instrucao.replace(/HUB /g, `node "${hub}" `)}`).join('\n');
+const reason = plano
+  ? `[agy-sdlc · autonomia do plano] O dono aprovou a SPEC: isso autoriza conduzir o plano inteiro. Não pergunte se pode prosseguir e não espere confirmação entre etapas; siga e mande no máximo uma linha de progresso.
+Ainda falta:
+${passos}
+Regras: nada sai sem revisão; merge só por "entregar" (o hub confere os gates e nunca vai para main/master); nunca push forçado, nunca apagar dados.
+Escale só pela lista fechada (credencial, acesso, cota, regra de negócio ambígua, escopo novo, esgotado depois de replanejar): uma mensagem consolidada e node "${hub}" autonomia --parar --motivo "<por quê>".`
+  : `[agy-sdlc · modo ausente desde ${aus.desde}] O dono não está na tela e autorizou você a seguir sozinho. Não pare e não pergunte: decida pelo caminho seguro e registre a decisão em docs/decisions.md.
+Ainda falta:
+${passos}
+Regras: nada sai sem revisão; merge só por "entregar" (o hub confere os gates e nunca vai para main/master${aus.permitir_main ? ', a não ser que o dono tenha liberado' : ''}); nunca push forçado, nunca apagar dados.
+Se estiver realmente travado (perigo, segredo, cota, falta de acesso), rode node "${hub}" ausente --parar --motivo "<por quê>", mande uma PushNotification ao dono e pare.`;
+process.stdout.write(JSON.stringify({ decision: 'block', reason }));

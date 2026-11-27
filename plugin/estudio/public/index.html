@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team studio</title>
+<link rel="icon" href="marcas/antigravity.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="estudio.css">
+</head>
+<body>
+<div class="app">
+  <header class="topo">
+    <div class="marca">
+      <span class="logos" aria-hidden="true">
+        <img src="marcas/claude.svg" alt="" width="22" height="22">
+        <span class="mais">+</span>
+        <img src="marcas/antigravity.svg" alt="" width="22" height="21">
+        <span class="mais">+</span>
+        <img src="marcas/opencode.svg" alt="" width="22" height="22" class="logo-opencode">
+      </span>
+    </div>
+    <a class="voltar-portal" id="voltar-portal" href="../" hidden data-i18n="portal.voltar">← Projects</a>
+    <div class="campo-topo"><span class="rotulo-topo" data-i18n="topo.projeto">Project</span><span class="mut" id="projeto">—</span></div>
+    <span class="sep">/</span>
+    <div class="campo-topo"><span class="rotulo-topo" data-i18n="topo.demanda">Demand</span><span class="forte" id="slug">—</span></div>
+    <span class="chip" id="chip-estado">—</span>
+    <button type="button" class="vez-voce" id="vez-voce" hidden><span class="ponto-vez" aria-hidden="true"></span><span id="vez-texto" data-i18n="vez.voce">Waiting for you</span></button>
+    <button type="button" class="ao-vivo-demanda" id="ao-vivo-demanda" hidden><span class="ponto on pulsa"></span><span id="ao-vivo-texto"></span></button>
+    <div class="cresce"></div>
+    <label class="idioma"><span class="sr" data-i18n="idioma.rotulo">Language</span>
+      <select id="idioma" data-i18n-aria="idioma.rotulo">
+        <option value="en">EN</option>
+        <option value="pt">PT</option>
+        <option value="es">ES</option>
+      </select>
+    </label>
+    <div class="monitor-ancora">
+      <button type="button" class="icone" id="monitor" data-i18n-aria="monitor.aria" aria-expanded="false" aria-controls="monitor-painel"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></button>
+      <div class="monitor" id="monitor-painel" hidden></div>
+    </div>
+    <button type="button" class="botao pequeno time-botao" id="metricas" data-i18n="met.botao">Metrics</button>
+    <button type="button" class="botao pequeno time-botao" id="time" data-i18n="time.botao">Team</button>
+    <button type="button" class="ausente-botao" id="ausente" aria-pressed="false"><span class="lua" aria-hidden="true"></span><span id="ausente-texto" data-i18n="ausente.off">Away mode</span></button>
+    <button type="button" class="icone som" id="som" data-i18n-aria="som.aria" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="mudo" d="M16 9l5 6M21 9l-5 6"/></svg></button>
+    <span class="ao-vivo"><span class="ponto" id="ponto-conexao"></span><span id="conexao" data-i18n="conexao.conectando">connecting…</span></span>
+  </header>
+
+  <div class="corpo">
+    <aside class="lateral esquerda" id="esquerda">
+      <div class="aberta">
+        <div class="linha-titulo">
+          <h2 data-i18n="lat.demandas">Demands</h2>
+          <button type="button" class="icone" id="fechar-esquerda" data-i18n-aria="lat.recolherEsq"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 10l-2 2 2 2"/></svg></button>
+        </div>
+        <button type="button" class="seletor-demanda" id="seletor-demanda" aria-haspopup="dialog" aria-expanded="false" aria-controls="painel-demandas"></button>
+        <nav class="lista-demandas" id="lista-demandas" data-i18n-aria="lat.demandas"></nav>
+        <h2 data-i18n="lat.sessoes">Sessions</h2>
+        <div class="lista-sessoes" id="lista-sessoes"></div>
+        <div class="bloco-legenda">
+        <h2 data-i18n="lat.legenda">Legend</h2>
+        <div class="legenda">
+          <div><span class="traco ativo"></span><span data-i18n="leg.transito">message in transit</span></div>
+          <div><span class="traco"></span><span data-i18n="leg.caminho">pipeline path</span></div>
+          <div><span class="ponto pulsa laranja"></span><span data-i18n="leg.trabalhando">session working</span></div>
+          <div><span class="ponto vermelho"></span><span data-i18n="leg.atencao">needs attention</span></div>
+        </div>
+        </div>
+      </div>
+      <div class="trilho">
+        <button type="button" class="icone" id="abrir-esquerda" data-i18n-aria="lat.abrirEsq"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M13 10l2 2-2 2"/></svg></button>
+        <div id="trilho-pontos" class="trilho-pontos"></div>
+      </div>
+    </aside>
+
+    <main class="centro">
+      <div class="barra">
+        <span data-i18n="barra.fluxo">Team flow</span><span class="sep">·</span><span data-i18n="barra.dica">each card is a session terminal; drag it by the title bar</span>
+        <div class="cresce"></div>
+        <div class="zoom" role="group" data-i18n-aria="zoom.grupo">
+          <button type="button" class="zoom-b" id="zoom-menos" data-i18n-aria="zoom.menos">−</button>
+          <button type="button" class="zoom-b zoom-valor" id="zoom-valor" data-i18n-title="zoom.redefinir">100%</button>
+          <button type="button" class="zoom-b" id="zoom-mais" data-i18n-aria="zoom.mais">+</button>
+          <button type="button" class="zoom-b zoom-texto" id="zoom-ajustar" data-i18n="zoom.ajustar">Fit</button>
+        </div>
+        <button type="button" class="botao pequeno" id="ver-encerradas" aria-pressed="false" data-i18n="barra.encerradas">Show finished</button>
+        <button type="button" class="botao pequeno" id="reorganizar" data-i18n="barra.reorganizar">Rearrange</button>
+      </div>
+      <div class="palco" id="palco">
+        <div class="escala" id="escala">
+        <div class="mundo" id="mundo">
+          <svg class="fios" id="fios" aria-hidden="true"></svg>
+          <div id="rotulos"></div>
+          <div id="cards"></div>
+        </div>
+        </div>
+        <div class="vazio" id="vazio" hidden><span data-i18n="vazio.antes">No demand started in this project. Use </span><code>/agy-sdlc:run &lt;slug&gt;</code><span data-i18n="vazio.depois"> in the orchestrator terminal.</span></div>
+      </div>
+      <footer class="rodape" id="rodape"></footer>
+    </main>
+
+    <div class="painel-demandas" id="painel-demandas" role="dialog" aria-labelledby="titulo-painel-demandas" hidden>
+      <div class="pd-topo">
+        <h3 id="titulo-painel-demandas" data-i18n="dem.todas">All demands</h3>
+        <button type="button" class="icone" id="fechar-painel-demandas" data-i18n-aria="dem.fechar"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <input type="search" class="pd-busca" id="busca-demandas" data-i18n-placeholder="dem.buscar" data-i18n-aria="dem.buscar" autocomplete="off">
+      <div class="pd-lista" id="lista-painel-demandas"></div>
+    </div>
+    <section class="lateral direita" id="direita" data-i18n-aria="insp.aria">
+      <div class="aberta">
+        <div class="insp-topo">
+          <div class="linha-titulo">
+            <span class="ponto" id="insp-ponto"></span>
+            <h2 class="insp-nome" id="insp-nome">—</h2>
+            <span class="mut pequeno" id="insp-persona"></span>
+            <div class="cresce"></div>
+            <button type="button" class="icone" id="fechar-direita" data-i18n-aria="lat.recolherDir"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M9 10l2 2-2 2"/></svg></button>
+          </div>
+          <span class="mut pequeno" id="insp-detalhe"></span>
+        </div>
+        <div class="abas" role="tablist" data-i18n-aria="insp.abas">
+          <button type="button" role="tab" data-aba="terminal" aria-selected="true" data-i18n="aba.terminal">Terminal</button>
+          <button type="button" role="tab" data-aba="permissoes" aria-selected="false" data-i18n="aba.permissoes">Permissions</button>
+          <button type="button" role="tab" data-aba="resultado" aria-selected="false" data-i18n="aba.resultado">Result</button>
+          <button type="button" role="tab" data-aba="tarefa" aria-selected="false" data-i18n="aba.tarefa">Task</button>
+        </div>
+        <div class="insp-conteudo" id="insp-conteudo" role="tabpanel"></div>
+        <form class="insp-acoes" id="insp-acoes">
+          <label for="msg-sessao" id="msg-rotulo"></label>
+          <div class="linha quebra">
+            <button type="button" class="botao" id="cutucar" data-i18n="msg.cutucar">Nudge</button>
+            <button type="button" class="botao" id="relancar" data-i18n="msg.relancar">Relaunch session</button>
+            <button type="button" class="botao" id="assumir" data-i18n="assumir.botao">Take over</button>
+          </div>
+          <div class="linha troca">
+            <select id="troca-motor" data-i18n-aria="troca.motor" aria-label="Engine"><option value="agy">Antigravity (agy)</option><option value="opencode">OpenCode</option></select>
+            <input id="troca-modelo" type="text" autocomplete="off" list="troca-modelos" data-i18n-placeholder="troca.modelo" aria-label="Model">
+            <datalist id="troca-modelos"></datalist>
+            <button type="button" class="botao" id="trocar" data-i18n="troca.botao">Switch engine</button>
+          </div>
+          <p class="aviso" id="acoes-aviso" role="status"></p>
+        </form>
+      </div>
+      <div class="trilho">
+        <button type="button" class="icone" id="abrir-direita" data-i18n-aria="lat.abrirDir"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M11 10l-2 2 2 2"/></svg></button>
+      </div>
+    </section>
+  </div>
+</div>
+<div class="notificacoes" id="notificacoes" aria-live="polite"></div>
+  <dialog class="time-dialogo" id="time-dialogo" aria-labelledby="time-titulo">
+    <form method="dialog" id="time-form">
+      <header><h2 id="time-titulo" data-i18n="time.titulo">Team: engine, model and effort per role</h2></header>
+      <p class="time-ajuda" data-i18n="time.ajuda">Applies from the next session that opens. Running sessions are not interrupted. In an agy card you can still switch the model just for that session with /model.</p>
+      <table class="time-tabela">
+        <thead><tr><th data-i18n="time.papel">Role</th><th data-i18n="time.motor">Engine</th><th data-i18n="time.modelo">Model</th><th data-i18n="time.esforco">Effort</th></tr></thead>
+        <tbody id="time-linhas"></tbody>
+      </table>
+      <label class="time-reserva"><span data-i18n="time.reserva">Fallback engine when the quota runs out</span>
+        <select id="time-reserva"><option value="" data-i18n="time.reservaNenhum">None (the team stops and you get an alert)</option><option value="opencode">OpenCode</option><option value="agy">agy (Gemini)</option></select>
+      </label>
+      <label class="time-reserva"><span data-i18n="time.reservaOrq">Orchestrator fallback when the Claude quota runs out</span>
+        <select id="time-reserva-orq"><option value="" data-i18n="time.reservaOrqNenhum">None (the orchestrator stops at the limit)</option></select>
+      </label>
+      <label class="time-reserva"><span data-i18n="time.esforcoOrq">Orchestrator effort (Claude Code)</span>
+        <select id="time-esforco-orq"></select>
+      </label>
+      <p class="time-status" id="time-status" role="status"></p>
+      <footer>
+        <button type="button" class="botao pequeno" id="time-cancelar" data-i18n="time.cancelar">Cancel</button>
+        <button type="submit" class="botao pequeno primario" id="time-salvar" data-i18n="time.salvar">Save</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="time-dialogo" id="met-dialogo" aria-labelledby="met-titulo">
+    <form method="dialog">
+      <header><h2 id="met-titulo" data-i18n="met.titulo">Trust in the team</h2></header>
+      <p class="time-ajuda" data-i18n="met.ajuda">Speed only counts if quality holds.</p>
+      <div class="met-cartoes" id="met-cartoes"></div>
+      <table class="time-tabela">
+        <thead><tr><th data-i18n="met.demanda">Demand</th><th data-i18n="met.estado">State</th><th data-i18n="met.tentativas">Builds</th><th data-i18n="met.reprovacoes">Rejections</th><th data-i18n="met.horas">Hours</th><th data-i18n="met.revertida">Reverted</th></tr></thead>
+        <tbody id="met-linhas"></tbody>
+      </table>
+      <p class="time-status" id="met-status" role="status"></p>
+      <footer><button type="submit" class="botao pequeno" data-i18n="met.fechar">Close</button></footer>
+    </form>
+  </dialog>
+<script src="i18n.js"></script>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="monitor.js"></script>
+<script src="estudio.js"></script>
+</body>
+</html>

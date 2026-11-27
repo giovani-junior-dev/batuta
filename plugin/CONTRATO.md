@@ -1,0 +1,172 @@
+# Contrato do agy-sdlc
+
+Fonte única dos formatos que ligam as peças: o orquestrador (Claude), o hub (Node), os agy e o painel. Se mudar aqui, muda no código e nos testes.
+
+## Papéis
+
+| Papel | Quem | Persona agy | Onde trabalha | Escreve |
+|---|---|---|---|---|
+| orquestrador | Claude | — | checkout principal (só `specs/`, `intent/`, `docs/` de plano) | intent, SPEC, tarefas, aprovação |
+| dev | agy | `sdlc-dev` | `.agy-sdlc/wt/<slug>/dev-<n>` (branch `feat/<slug>--dev-<n>`) | código + testes da sua tarefa, `resultado.json` |
+| reviewer | agy | `sdlc-reviewer` | `.agy-sdlc/wt/<slug>/integracao` (branch `feat/<slug>`), só leitura | `resultado.json` |
+| tester | agy | `sdlc-tester` + MCP playwright (`--caps devtools`) | mesma integração, app rodando | `resultado.json`; vídeo (`.webm`) e `trace.zip` em `runs/e2e-N/tester/playwright-mcp/`, abertos pelo card do tester no Estúdio (aba Resultado) |
+| document | agy | `sdlc-document` | mesma integração | `docs/progress.md`, `docs/decisions.md`, `docs/bugs.md`, `resultado.json` |
+
+O hub, e não os agentes, faz: worktrees, commits, merges, verify, subir o app e o cronograma.
+
+## Arquivos de uma demanda
+
+```
+specs/<slug>/
+  SPEC.md              orquestrador: contrato, donos, critérios A1..An, verify
+  tarefas/dev-<n>.md   orquestrador: uma tarefa por dev (arquivos que ele pode tocar)
+  orientacao.md        orquestrador (opcional): instrução extra para a próxima tentativa
+  pipeline.json        hub (único escritor)
+  runs/<estagio>-<tentativa>/<papel>[-<n>]/
+    prompt.md          hub: o que foi mandado ao agy
+    resultado.json     agy: o resultado (formato abaixo)
+    eventos.jsonl      hub: tudo o que o agy fez (passos, permissões)
+    sessao.json        hub: { sessionId, pid, inicio, fim, permissoes }
+  aprovacao.md         orquestrador: rubrica do gate final
+.agy-sdlc/
+  team.json            configuração do projeto
+  eventos.jsonl        hub: linha por transição de pipeline (todas as demandas)
+  wt/                  worktrees (no .gitignore)
+docs/cronograma.md     hub: gerado de .agy-sdlc/eventos.jsonl
+```
+
+## `team.json`
+
+```json
+{
+  "versao": 1,
+  "pr_base": "main",
+  "verify": { "cmd": "npm test", "timeout_s": 600 },
+  "run": { "cmd": "npx http-server -p {port} .", "health": "http://127.0.0.1:{port}/", "port": 8765, "timeout_s": 60 },
+  "max_paralelo": 3,
+  "max_tentativas_build": 3,
+  "max_repeticoes_infra": 2,
+  "watchdog": { "sem_evento_min": 8, "cutucadas": 2, "relancamentos": 2 },
+  "mcp": { "tester": ["playwright"], "dev": [], "reviewer": [], "document": [] },
+  "rede_permitida": ["127.0.0.1", "localhost"],
+  "modelos": { "padrao": "gemini-4-hydrogen-medium", "dev": null, "reviewer": null, "tester": null, "document": null, "reservas": ["gemini-4-hydrogen-high", "gemini-3.8-flash-high"] },
+  "esforco": { "padrao": null, "reviewer": "high" }
+}
+```
+
+`modelos`: o hub fixa o modelo de cada sessão com `session/set_model`. Sem isso, o ACP usa o padrão dele, que muda sozinho e às vezes responde `NOT_FOUND (code 404)`. Papel `null` usa o `padrao`. Em erro de API, o hub troca para a próxima reserva antes de esperar e tentar de novo. IDs válidos aparecem no `session/new` (`models.availableModels`) ou em `agy models`. No modo TUI (cards do Estúdio), o hub abre cada sessão com `--model` do papel; como o modelo vai explícito em cada sessão, mudar o padrão global do agy (por exemplo com `/model`) não altera os papéis do time.
+
+`esforco`: nível de raciocínio por papel, para os dois motores.
+- Valores: `none|minimal|low|medium|high|xhigh|max`, ou `null`. Papel sem valor usa o `padrao`; sem nenhum, cada modelo usa o seu (no agy, o nível que já vem no fim do id).
+- Cada modelo aceita um conjunto de níveis. O hub usa o mais próximo do pedido e, no empate, o menor (`medium` num modelo com `low|high|max` vira `low`), e grava o evento `esforco-ajustado`. A sessão nunca falha por esforço.
+- **agy, ACP:** o nível entra no id (`gemini-4-hydrogen` + `high` → `session/set_model gemini-4-hydrogen-high`), conferido contra `models.availableModels`. As reservas também recebem o nível.
+- **agy, TUI:** `--model <base> --effort <nível>`. O agy recusa um id com sufixo junto de `--effort`.
+- **OpenCode, ACP:** depois do `set_model`, `session/set_config_option { configId: "effort" }` com um dos níveis que a opção `effort` oferece para aquele modelo. Modelo sem a opção roda sem esforço.
+- A sessão grava `sessao.json → esforco` (o aplicado) e o evento `{ tipo: "esforco", pedido, aplicado, niveis }`.
+
+`estudio.esforco_orq` (opcional): esforço do orquestrador (`low|medium|high|xhigh|max`). O Estúdio abre o Claude Code com `--effort <nível>`. Sem ele, vale o `effortLevel` do `~/.claude/settings.json` ou o `CLAUDE_CODE_EFFORT_LEVEL` do perfil.
+
+`wt_dir` (opcional): pasta dos worktrees do time, relativa à raiz do repo. O padrão é `.agy-sdlc/wt`. Use uma pasta fora do repo quando o projeto varre todos os arquivos (por exemplo `tsc` com `"**/*.ts"`, `vitest` ou `eslint`), senão o código das outras branches entra no typecheck. Exemplo: `"wt_dir": "../wt-agy"`. O guard do orquestrador também barra edição à mão nessa pasta.
+
+`preparar` (opcional): roda uma vez em cada worktree novo, antes do agente começar, para projetos que precisam de ambiente (dependências, `.env`, banco). A marca fica em `.agy-sdlc/preparados.json`.
+```json
+"preparar": {
+  "copiar": [{ "de": "../wt/integracao/.env", "para": ".env" }],
+  "cmd": "npm ci --no-audit --no-fund && npx prisma generate && npx prisma db push --skip-generate",
+  "timeout_s": 600
+}
+```
+- `de` é relativo à raiz do repo; `para` é relativo ao worktree. Um texto simples (`"node_modules"`) vale para os dois.
+- Pasta vira junction (Windows) ou symlink; arquivo é copiado. Nada é sobrescrito.
+- **Não use `links` para `node_modules`.** No modo TUI o agy roda num sandbox que não lê fora do worktree (o link aponta para fora e `tsc`/`vitest` somem), e o Turbopack do Next recusa `node_modules` linkado. Instale de verdade no `cmd` (`npm ci`, que usa o cache). `links` serve para pastas que só o hub usa.
+- O destino precisa estar no `.gitignore` do projeto (para pasta-link, sem a barra no fim: `node_modules`, não `node_modules/`).
+- Falha no preparo para o estágio como erro de infraestrutura, com o motivo.
+
+`verify.cmd` vazio = sem verify (o hub registra como `sem_verify`, não como pass).
+
+## `resultado.json` (escrito pelo agy no caminho que o prompt manda)
+
+Comum: `{ "papel": "...", "status": "ok" | "bloqueado", "resumo": "...", "bloqueio": "motivo, se bloqueado" }`
+
+- dev: `+ { "arquivos": ["caminho relativo"], "testes": { "comando": "...", "passou": true, "saida": "últimas linhas" } }`
+- reviewer: `+ { "veredito": "aprovado" | "reprovado", "itens": [{ "id": "A1", "status": "ok" | "falha", "evidencia": "arquivo:linha" }], "gaps": [{ "dono": "dev-1", "descricao": "...", "evidencia": "arquivo:linha" }] }`
+- tester: `+ { "veredito": "aprovado" | "reprovado", "placar": "11/11", "criterios": [{ "id": "A1", "status": "ok" | "falha", "observado": "..." }], "gaps": [{ "dono": "dev-1", "descricao": "...", "passos": "..." }], "console_erros": [] }`
+- document: `+ { "arquivos": ["docs/progress.md", "..."] }`
+
+`dono` nos gaps é o dev (`dev-<n>`) dono do arquivo pela SPEC. Sem dono certo: `"dev-1"` e o orquestrador redistribui em `orientacao.md`.
+
+## `pipeline.json`
+
+```json
+{
+  "slug": "todo", "adw": "feature", "estado": "rodando" | "aguardando_aprovacao" | "concluido" | "esgotado" | "bloqueado",
+  "estagio": "build", "tentativa_build": 1,
+  "estagios": ["build", "review", "e2e", "document", "aprovar"],
+  "historico": [{ "estagio": "build", "tentativa": 1, "resultado": "pass" | "fail" | "erro", "motivo": "...", "inicio": "ISO", "fim": "ISO", "run": "runs/build-1" }],
+  "branch": "feat/todo", "base": "main", "criado": "ISO", "atualizado": "ISO"
+}
+```
+
+Transições:
+- `pass` → próximo estágio. Depois de `document`, vai para `aprovar` (estado `aguardando_aprovacao`).
+- `fail` em `review` ou `e2e` → `build` com `tentativa_build + 1`. Os gaps vão para o prompt dos devs donos.
+- `fail` em `build` (verify vermelho, conflito) → `build` de novo, contando tentativa.
+- Agente que termina sem `resultado.json` válido, cai além do teto, trava ou nem abre é **infra, não código**: o hub repete o mesmo agente numa pasta de run nova (`e2e-1b`, `e2e-1c`…) até `max_repeticoes_infra` vezes (padrão 2), sem voltar ao build e sem contar tentativa. Cada repetição vira evento `infra` em `.agy-sdlc/eventos.jsonl` e alerta `infra_repeticao`. Esgotou → `erro` com motivo `infra: …` e alerta `infra_esgotado`.
+- `tentativa_build > max_tentativas_build` → `esgotado`.
+- Gaps iguais em duas reprovações seguidas → `bloqueado` (thrash).
+- `erro` (infra: agy caiu além do teto, timeout do verify, cota) **não** conta tentativa → `bloqueado` com motivo.
+- `aprovar`: o orquestrador chama `approve` (→ `concluido`) ou `reject --gaps` (→ `build`, conta tentativa).
+
+## CLI do hub (`node plugin/hub/agy-hub.mjs <cmd>`)
+
+Toda saída é uma linha JSON. Código de saída 0 = comando rodou (veja `ok`/`resultado` no JSON), 1 = erro de uso ou infra.
+
+| Comando | Faz |
+|---|---|
+| `doctor [--fix]` | confere agy, login, node/npx, agent-desktop, plugin agy-sdlc no `~/.gemini/config/plugins` |
+| `init <slug> [--adw feature\|hotfix]` | valida SPEC e tarefas, cria `feat/<slug>` a partir do `pr_base`, worktree de integração, `pipeline.json` |
+| `stage <slug>` | roda o estágio atual inteiro e aplica a transição; devolve `{ estagio, resultado, motivo, proximo, run }` |
+| `approve <slug> --rubrica <arq>` | fecha `aprovar` com pass |
+| `reject <slug> --gaps <arq.json>` | `aprovar` → `build` com gaps do orquestrador |
+| `status [slug]` | estado de uma ou de todas as demandas |
+| `painel [--port 4700]` | painel ao vivo |
+| `cronograma` | regera `docs/cronograma.md` |
+| `retomar <slug> [--mais-tentativas N] --motivo "..."` | tira a demanda de `bloqueado`/`esgotado` e volta a rodar |
+| `controle <slug> <agente> tela\|mensagem\|cutucar\|relancar [--texto "..."]` | age num agente no meio do estágio: ver a tela/eventos, mandar orientação, cutucar ou relançar a sessão |
+| `parar <slug> --motivo "..."` | encerra o estágio em andamento (hub e agentes) e deixa a demanda `bloqueado`, para corrigir e `retomar` |
+| `alertas [slug] [--desde ISO] [--n 20]` | lista os alertas do time |
+| `entregar <slug> [--confirmado]` | merge na base depois dos gates (ver "Modo ausente" no README) |
+| `ausente` / `presente` | liga/desliga o modo ausente |
+| `autonomia [--status\|--parar --motivo\|--modo plano\|manual]` | autonomia do plano: SPEC aprovada autoriza estágios, entrega na base (nunca main/master) e a próxima SPEC aprovada, sem perguntar |
+| `limpar <slug> [--forcar]` | remove os worktrees da demanda com segurança |
+
+## Alertas do time
+
+Todo evento que pede decisão do orquestrador vira um alerta: vai para `.agy-sdlc/alertas.jsonl`, para o `eventos.jsonl` do run (`tipo: alerta`) e, na hora, para o terminal do card Orquestrador (o Estúdio junta os que chegam em 3 s numa mensagem só). Se o orquestrador estiver parado esperando o estágio, a mensagem o acorda; no modo ausente, o Estúdio abre o orquestrador se ele estiver fechado. Alertas `info` só ficam no registro.
+
+| Código | Nível | Quando | O que o orquestrador faz |
+|---|---|---|---|
+| `bloqueado` | atenção | o agente gravou `resultado.json` com `status: bloqueado` | lê o motivo; ambiente (permissão, dependência, porta) → corrige e, se o estágio ainda roda, `parar` + `retomar`; tarefa → `orientacao.md` ou `controle … mensagem` |
+| `sandbox` | atenção | um comando do agente falhou com EPERM / acesso negado | é ambiente, não código: corrige permissão ou preparo do worktree e relança o agente |
+| `pergunta` | atenção | a TUI está parada numa pergunta do agy há mais de 1 min | `controle … tela`, responde (mensagem) ou `relancar` |
+| `permissao` | atenção | 3 pedidos negados pela política (modo ACP) | `controle … mensagem` dizendo o que ele pode usar |
+| `travado` | atenção | sem progresso depois das cutucadas do watchdog | `controle … tela`; `relancar` ou `parar` |
+| `sem_resultado` | info | terminou sem `resultado.json` válido mesmo cobrado | só acompanha: o hub repete o agente (infra) |
+| `infra_repeticao` | info | o hub está repetindo o agente numa sessão nova | só acompanha |
+| `infra_esgotado` | erro | falhou por infra em todas as repetições | vê log e tela no run, corrige o ambiente (navegador, dependência, porta) e `retomar`; a tentativa de build não foi gasta |
+| `caiu_teto` | erro | a sessão caiu mais vezes que o teto de relançamentos | vê o log do agy no run; `retomar` depois do estágio, ou `parar` |
+| `api` | erro | a API do modelo falhou mesmo com as tentativas | espera e retoma, ou troca `modelos.<papel>` no `team.json` |
+| `nao_abriu` | erro | a sessão do agy nem abriu | `doctor`; vê o log do agy no run |
+| `preparo` | erro | o `preparar` do worktree falhou | corrige o comando no `team.json` e retoma |
+| `tempo` | erro | passou do tempo máximo do papel | decide entre relançar e dividir a tarefa |
+| `caiu` | info | a sessão caiu e o hub relançou sozinho | só acompanha |
+| `modo_acp` | info | o Estúdio não respondeu e o agente rodou sem tela | só acompanha |
+
+O fim de cada estágio continua chegando pela notificação do `stage` em segundo plano.
+
+## Eventos (`eventos.jsonl` do run)
+
+`{ "t": "ISO", "tipo": "inicio" | "passo" | "texto" | "permissao" | "cutucada" | "relancado" | "fim" | "erro", ... }`
+- `passo`: `{ ferramenta, titulo, status }` (de `tool_call` / `tool_call_update`)
+- `texto`: `{ trecho }` (agrupado do `agent_message_chunk`)
+- `permissao`: `{ ferramenta, alvo, decisao: "permitir" | "negar", regra }`

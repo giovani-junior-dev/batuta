@@ -1,0 +1,130 @@
+// Confere (e com --fix, instala) o que o agy-sdlc precisa na máquina.
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { agyBin, argsNavegador } from './acp.mjs';
+import { gravarJson, lerJson } from './util.mjs';
+import { lerTeam } from './pipeline.mjs';
+import { PAPEIS, modeloDe, motorDe, motorReserva, opencodeBin } from './motores.mjs';
+import { raizRepo } from './git.mjs';
+
+const raizOuPasta = (p) => { try { return raizRepo(p); } catch { return p; } };
+
+const AQUI = dirname(fileURLToPath(import.meta.url));
+export const AGY_PLUGIN_ORIGEM = join(AQUI, '..', '..', 'agy-plugin');
+export const AGY_PLUGIN_DESTINO = join(homedir(), '.gemini', 'config', 'plugins', 'agy-sdlc');
+
+const roda = (cmd, args, timeout = 60000) => {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout, shell: process.platform === 'win32', windowsHide: true });
+  return { ok: r.status === 0, saida: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+};
+
+export function doctor({ fix = false } = {}) {
+  const itens = [];
+  const add = (nome, ok, detalhe, obrigatorio = true, acao = null) => itens.push({ nome, ok, detalhe, obrigatorio, acao });
+
+  const [agy] = agyBin();
+  const temAgy = existsSync(agy) || process.env.AGY_SDLC_AGY_BIN;
+  add('agy (Antigravity CLI)', !!temAgy, temAgy ? agy : `não encontrado em ${agy}`, true,
+    temAgy ? null : 'instale: curl -fsSL https://antigravity.google/cli/install.cmd -o install.cmd, leia o arquivo e rode (Windows); depois `agy` uma vez para logar');
+  if (temAgy && !process.env.AGY_SDLC_AGY_BIN) {
+    const v = spawnSync(agy, ['--version'], { encoding: 'utf8', timeout: 30000, windowsHide: true });
+    add('agy versão', v.status === 0, (v.stdout || '').trim() || 'sem resposta');
+  }
+
+  const nodeMaj = Number(process.versions.node.split('.')[0]);
+  add('node >= 20', nodeMaj >= 20, process.versions.node);
+  add('npx', roda('npx', ['--version']).ok, 'necessário para o MCP playwright do tester');
+  add('git', roda('git', ['--version']).ok, 'worktrees e commits do hub');
+
+  let ad = roda('agent-desktop', ['version']);
+  if (!ad.ok && fix) { roda('npm', ['install', '-g', 'agent-desktop'], 300000); ad = roda('agent-desktop', ['version']); }
+  add('agent-desktop (computer use)', ad.ok, ad.ok ? ad.saida.slice(0, 120) : 'ausente', false, ad.ok ? null : 'npm install -g agent-desktop (ou doctor --fix)');
+
+  const estudio = join(AQUI, '..', '..', 'estudio');
+  const temEstudio = () => ['@lydell/node-pty', 'ws', '@dicebear/core'].every((d) => existsSync(join(estudio, 'node_modules', ...d.split('/'))));
+  if (!temEstudio() && fix) spawnSync('npm', ['install', '--no-audit', '--no-fund'], { cwd: estudio, encoding: 'utf8', timeout: 300000, shell: process.platform === 'win32', windowsHide: true });
+  add('Estúdio (node-pty, ws, xterm)', temEstudio(), temEstudio() ? 'dependências instaladas' : 'ausentes', false, temEstudio() ? null : `npm install em ${estudio} (ou doctor --fix)`);
+
+  // Modo tui do Estúdio: o tester usa o MCP playwright registrado no próprio agy.
+  if (temAgy && !process.env.AGY_SDLC_AGY_BIN) {
+    let lista = spawnSync(agy, ['mcp', 'list'], { encoding: 'utf8', timeout: 30000, windowsHide: true }).stdout || '';
+    // --caps devtools: vídeo e trace do e2e (browser_start_video / browser_start_tracing). Versão fixada é mantida.
+    const linhaPw = () => (lista.match(/^\s*playwright\s.*$/m) || [''])[0];
+    const versaoPw = () => (linhaPw().match(/@playwright\/mcp@([\w.-]+)/) || [])[1] || 'latest';
+    // Sem Google Chrome (VPS), o registro leva --browser chromium; sem isso o tester falha na primeira ação.
+    const nav = argsNavegador();
+    const navOk = () => !nav.length || /--browser[ =]chromium/.test(linhaPw());
+    const pwOk = () => !!linhaPw() && /--caps[ =]\S*devtools/.test(linhaPw()) && navOk();
+    if (!pwOk() && fix) {
+      spawnSync(agy, ['mcp', 'add', 'playwright', 'npx', '-y', `@playwright/mcp@${versaoPw()}`, '--isolated', '--caps', 'devtools', ...nav], { encoding: 'utf8', timeout: 60000, windowsHide: true });
+      lista = spawnSync(agy, ['mcp', 'list'], { encoding: 'utf8', timeout: 30000, windowsHide: true }).stdout || '';
+    }
+    const okPw = pwOk();
+    const detPw = okPw ? `registrado, com vídeo e trace${nav.length ? ', no Chromium' : ''}` : !linhaPw() ? 'ausente' : !navOk() ? 'sem Google Chrome e registrado sem --browser chromium' : 'registrado sem --caps devtools (sem vídeo/trace)';
+    add('MCP playwright no agy (tester no modo tui)', okPw, detPw, false, ['agy mcp add playwright npx -y @playwright/mcp@latest --isolated --caps devtools', ...nav, '(ou doctor --fix)'].join(' '));
+  }
+
+  // Sem Google Chrome, o tester usa o Chromium do Playwright: precisa estar baixado.
+  if (argsNavegador().length) {
+    const cache = process.env.PLAYWRIGHT_BROWSERS_PATH || (process.platform === 'win32' ? join(process.env.LOCALAPPDATA || '', 'ms-playwright') : process.platform === 'darwin' ? join(homedir(), 'Library', 'Caches', 'ms-playwright') : join(homedir(), '.cache', 'ms-playwright'));
+    const temChromium = () => existsSync(cache) && readdirSync(cache).some((d) => /^chromium-\d+$/.test(d));
+    if (!temChromium() && fix) roda('npx', ['-y', 'playwright', 'install', 'chromium'], 600000);
+    add('Chromium do Playwright (máquina sem Google Chrome)', temChromium(), temChromium() ? 'baixado' : 'ausente', false, temChromium() ? null : 'npx playwright install chromium (ou doctor --fix)');
+  }
+
+  // Claude Code sem linha de coautor nos commits do orquestrador (padrão do Claude Code é incluir).
+  {
+    const arq = join(homedir(), '.claude', 'settings.json');
+    const semAtrib = () => lerJson(arq, {})?.attribution?.commit === '';
+    if (!semAtrib() && fix) { const s = lerJson(arq, {}) || {}; s.attribution = { ...(s.attribution || {}), commit: '', pr: '' }; mkdirSync(dirname(arq), { recursive: true }); gravarJson(arq, s); }
+    add('Claude Code sem coautor nos commits', semAtrib(), semAtrib() ? 'attribution desligada' : 'o Claude Code acrescenta Co-Authored-By em todo commit', false, semAtrib() ? null : 'attribution.commit = "" em ~/.claude/settings.json (ou doctor --fix)');
+  }
+
+  const vOrigem = lerJson(join(AGY_PLUGIN_ORIGEM, 'plugin.json'), {}).version;
+  let vDestino = lerJson(join(AGY_PLUGIN_DESTINO, 'plugin.json'), {}).version;
+  if ((vDestino !== vOrigem || !existsSync(join(AGY_PLUGIN_DESTINO, 'statusline.mjs'))) && fix) {
+    // `agy plugin install` falha no Windows (rename: Acesso negado); copiar a pasta funciona.
+    mkdirSync(dirname(AGY_PLUGIN_DESTINO), { recursive: true });
+    rmSync(AGY_PLUGIN_DESTINO, { recursive: true, force: true });
+    cpSync(AGY_PLUGIN_ORIGEM, AGY_PLUGIN_DESTINO, { recursive: true });
+    vDestino = lerJson(join(AGY_PLUGIN_DESTINO, 'plugin.json'), {}).version;
+  }
+  add('plugin agy-sdlc no agy (personas)', vDestino === vOrigem, `instalado: ${vDestino || 'nenhum'} · esperado: ${vOrigem}`, true, vDestino === vOrigem ? null : 'doctor --fix');
+
+  // Status line das sessões do agy (contexto, modelo · esforço, cota, modo). O agy roda o comando sem shell,
+  // então o caminho vai sem aspas e não pode ter espaço. Nunca troca uma status line que o usuário já tenha.
+  const cfgAgy = join(homedir(), '.gemini', 'antigravity-cli', 'settings.json');
+  const script = join(AGY_PLUGIN_DESTINO, 'statusline.mjs').replace(/\\/g, '/');
+  const cmdStatus = `node ${script}`;
+  const cfg = lerJson(cfgAgy, {});
+  const nossa = (c) => /agy-sdlc[\\/]statusline\.mjs/.test(c?.command || '');
+  let temStatus = cfg.statusLine?.command === cmdStatus;
+  if (!temStatus && fix && !/\s/.test(script) && existsSync(script) && (!cfg.statusLine || nossa(cfg.statusLine))) {
+    cfg.statusLine = { type: 'command', command: cmdStatus };
+    gravarJson(cfgAgy, cfg);
+    temStatus = true;
+  }
+  add('status line nas sessões do agy', temStatus, temStatus ? 'contexto · modelo · esforço · cota · modo' : (cfg.statusLine && !nossa(cfg.statusLine) ? 'você já tem uma status line própria no agy (mantida)' : /\s/.test(script) ? `caminho com espaço (${script}): configure à mão` : 'ausente'), false, temStatus ? null : 'doctor --fix');
+
+  // OpenCode: obrigatório só quando o team.json do projeto põe algum papel nele.
+  const team = lerTeam(raizOuPasta(process.cwd()));
+  // Papel no OpenCode ou OpenCode como motor reserva: aí ele é obrigatório.
+  const ehReserva = motorReserva(team) === 'opencode';
+  const usaOpencode = ehReserva || PAPEIS.some((p) => motorDe(team, p) === 'opencode');
+  const [oc, ...ocPre] = opencodeBin();
+  const ocV = spawnSync(oc, [...ocPre, '--version'], { encoding: 'utf8', timeout: 30000, windowsHide: true, shell: oc === 'opencode' && process.platform === 'win32' });
+  const temOc = ocV.status === 0;
+  add('OpenCode (motor opcional)', temOc, temOc ? `versão ${(ocV.stdout || '').trim()}` : 'não encontrado', usaOpencode, temOc ? null : 'npm install -g opencode-ai; depois `opencode providers login`');
+  if (temOc && usaOpencode && !process.env.AGY_SDLC_OPENCODE_BIN) {
+    // Os modelos que os papéis usam precisam aparecer em `opencode models` (provedor logado).
+    const lista = spawnSync(oc, [...ocPre, 'models'], { encoding: 'utf8', timeout: 60000, windowsHide: true }).stdout || '';
+    const faltam = [...new Set(PAPEIS.filter((p) => ehReserva || motorDe(team, p) === 'opencode').map((p) => modeloDe({ ...team, motores: { ...(team.motores || {}), [p]: 'opencode' } }, p).modelo))].filter((m) => !lista.split(/\r?\n/).some((l) => l.trim() === m));
+    add('modelos do OpenCode disponíveis', !faltam.length, faltam.length ? `não aparecem em \`opencode models\`: ${faltam.join(', ')}` : 'ok', true, faltam.length ? 'opencode providers login (ou escolha outro modelo no painel Time)' : null);
+  }
+
+  const ok = itens.filter((i) => i.obrigatorio).every((i) => i.ok);
+  return { ok, itens };
+}

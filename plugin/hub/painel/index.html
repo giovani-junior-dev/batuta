@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agy-sdlc · painel</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --tx:#17202b; --mut:#5c6876; --bd:#e2e6eb; --ok:#1a7f37; --fail:#c62828; --warn:#b26a00; --run:#1f5fbf; --chip:#eef1f5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1318; --card:#171c23; --tx:#e6eaef; --mut:#93a0ae; --bd:#262d36; --ok:#3fb950; --fail:#f85149; --warn:#d29922; --run:#58a6ff; --chip:#1f262f; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--tx); font:14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 20px; border-bottom:1px solid var(--bd); background:var(--card); position:sticky; top:0; z-index:1; }
+  header h1 { font-size:22px; margin:0; font-weight:600; }
+  header .meta { color:var(--mut); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--mut); margin-right:6px; vertical-align:middle; }
+  .dot.on { background:var(--ok); }
+  main { padding:16px 20px; max-width:1280px; margin:0 auto; }
+  .vazio { color:var(--mut); padding:40px 0; text-align:center; }
+  .demanda { background:var(--card); border:1px solid var(--bd); border-radius:10px; margin-bottom:16px; overflow:hidden; }
+  .dh { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid var(--bd); }
+  .dh h2 { font-size:18px; margin:0; font-weight:600; }
+  .badge { font-size:12px; padding:2px 8px; border-radius:999px; background:var(--chip); color:var(--mut); font-weight:500; }
+  .b-rodando { color:var(--run); } .b-concluido { color:var(--ok); } .b-bloqueado, .b-esgotado { color:var(--fail); } .b-aguardando_aprovacao { color:var(--warn); }
+  .trilha { display:flex; gap:6px; flex-wrap:wrap; padding:10px 16px; }
+  .etapa { font-size:12px; padding:4px 10px; border-radius:6px; border:1px solid var(--bd); color:var(--mut); }
+  .etapa.atual { border-color:var(--run); color:var(--run); font-weight:600; }
+  .etapa.feita { color:var(--ok); border-color:transparent; background:var(--chip); }
+  .motivo { padding:0 16px 10px; color:var(--fail); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:12px; padding:0 16px 16px; }
+  .ag { border:1px solid var(--bd); border-radius:8px; padding:10px 12px; min-width:0; }
+  .ag.ativo { border-color:var(--run); }
+  .ag h3 { font-size:14px; margin:0 0 4px; display:flex; justify-content:space-between; gap:8px; }
+  .ag .sub { color:var(--mut); font-size:12px; margin-bottom:6px; }
+  .ag ul { list-style:none; padding:0; margin:6px 0 0; font-size:12px; }
+  .ag li { padding:2px 0; border-top:1px dashed var(--bd); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .neg { color:var(--fail); } .perm { color:var(--ok); }
+  .fala { font-size:12px; color:var(--mut); margin-top:6px; white-space:pre-wrap; max-height:5.5em; overflow:hidden; }
+  .res { font-size:12px; margin-top:6px; }
+  details { padding:0 16px 14px; } summary { cursor:pointer; color:var(--mut); font-size:14px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; margin-top:8px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--bd); vertical-align:top; }
+  th { color:var(--mut); font-weight:500; }
+  .ok { color:var(--ok); } .fail { color:var(--fail); } .erro { color:var(--warn); }
+  @media (max-width: 520px) { header { padding:12px 16px; } main { padding:12px 16px; } .grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>agy-sdlc · painel</h1><div class="meta" id="repo"></div></div>
+  <div class="meta"><span class="dot" id="dot"></span><span id="conn">conectando…</span></div>
+</header>
+<main id="app"><div class="vazio">Carregando…</div></main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const hora = (iso) => iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
+const dur = (a, b) => { if (!a) return ''; const s = Math.max(0, Math.round(((b ? new Date(b) : new Date()) - new Date(a)) / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}min ${s % 60}s`; };
+const ESTADO = { rodando: 'rodando', concluido: 'concluído', bloqueado: 'bloqueado', esgotado: 'esgotado', aguardando_aprovacao: 'aguardando aprovação' };
+
+function linhaEvento(e) {
+  if (e.tipo === 'permissao') return `<li class="${e.decisao === 'negar' ? 'neg' : 'perm'}" title="${esc(e.alvo)}">${e.decisao === 'negar' ? 'negado' : 'permitido'} · ${esc(e.ferramenta)} · ${esc(e.alvo)}</li>`;
+  if (e.tipo === 'passo') return `<li title="${esc(e.titulo)}">${esc(e.status)} · ${esc(e.titulo || e.ferramenta)}</li>`;
+  return `<li title="${esc(e.motivo || e.erro || '')}">${esc(e.tipo)}${e.motivo ? ' · ' + esc(e.motivo) : ''}${e.erro ? ' · ' + esc(e.erro) : ''}</li>`;
+}
+
+function agente(a) {
+  const r = a.resultado;
+  const res = r ? `<div class="res">${r.veredito ? `<b class="${r.veredito === 'aprovado' ? 'ok' : 'fail'}">${esc(r.veredito)}</b> ` : ''}${r.placar ? esc(r.placar) + ' · ' : ''}${r.gaps ? esc(r.gaps) + ' gap(s) · ' : ''}${esc(r.resumo)}</div>` : '';
+  return `<div class="ag ${a.ativo ? 'ativo' : ''}">
+    <h3><span>${esc(a.agente)}</span><span class="badge">${a.ativo ? 'trabalhando' : (a.erro ? 'erro' : 'terminou')}</span></h3>
+    <div class="sub">${esc(a.run)} · ${dur(a.inicio, a.fim)} · ${esc(a.passos)} passos · ${esc(a.permissoes.permitir)} permit. / <span class="${a.permissoes.negar ? 'neg' : ''}">${esc(a.permissoes.negar)} negadas</span>${a.cutucadas ? ` · ${esc(a.cutucadas)} cutucada(s)` : ''}${a.relancamentos ? ` · ${esc(a.relancamentos)} relançado(s)` : ''}</div>
+    ${a.fala ? `<div class="fala">${esc(a.fala)}</div>` : ''}
+    ${res}
+    ${a.erro ? `<div class="res fail">${esc(a.erro)}</div>` : ''}
+    <ul>${a.ultimos.map(linhaEvento).join('')}</ul>
+  </div>`;
+}
+
+function demanda(d) {
+  const feitas = new Set(d.historico.filter((h) => h.resultado === 'pass').map((h) => h.estagio));
+  const trilha = d.estagios.map((e) => `<span class="etapa ${e === d.estagio ? 'atual' : (feitas.has(e) ? 'feita' : '')}">${esc(e)}</span>`).join('');
+  const hist = d.historico.map((h) => `<tr><td>${esc(h.estagio)}</td><td>${esc(h.tentativa)}</td><td class="${h.resultado === 'pass' ? 'ok' : h.resultado === 'fail' ? 'fail' : 'erro'}">${esc(h.resultado)}</td><td>${hora(h.inicio)}</td><td>${dur(h.inicio, h.fim)}</td><td>${esc(h.motivo)}</td></tr>`).join('');
+  return `<section class="demanda">
+    <div class="dh"><h2>${esc(d.slug)}</h2><span class="badge b-${esc(d.estado)}">${esc(ESTADO[d.estado] || d.estado)}</span><span class="badge">tentativa de build ${esc(d.tentativa)}</span><span class="badge">atualizado ${hora(d.atualizado)}</span></div>
+    <div class="trilha">${trilha}</div>
+    ${d.motivo ? `<div class="motivo">${esc(d.motivo)}</div>` : ''}
+    <div class="grid">${d.agentes.map(agente).join('') || '<div class="vazio">Nenhum agente rodou ainda.</div>'}</div>
+    <details><summary>Histórico (${esc(d.historico.length)})</summary><table><thead><tr><th>Estágio</th><th>Tent.</th><th>Resultado</th><th>Início</th><th>Duração</th><th>Motivo</th></tr></thead><tbody>${hist}</tbody></table></details>
+  </section>`;
+}
+
+function render(s) {
+  if (s.erro) { $('#app').innerHTML = `<div class="vazio">${esc(s.erro)}</div>`; return; }
+  $('#repo').textContent = s.repo;
+  $('#app').innerHTML = s.demandas.length ? s.demandas.map(demanda).join('') : '<div class="vazio">Nenhuma demanda iniciada neste projeto.</div>';
+}
+
+function conectar() {
+  // O token vem no link (?t=) e segue só para o canal de eventos.
+  const t = new URLSearchParams(location.search).get('t') || '';
+  const es = new EventSource('/eventos?t=' + encodeURIComponent(t));
+  es.onopen = () => { $('#dot').classList.add('on'); $('#conn').textContent = 'ao vivo'; };
+  es.onmessage = (m) => { try { render(JSON.parse(m.data)); } catch (e) { /* ignora quadro inválido */ } };
+  es.onerror = () => { $('#dot').classList.remove('on'); $('#conn').textContent = 'reconectando…'; };
+}
+conectar();
+</script>
+</body>
+</html>

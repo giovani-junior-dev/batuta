@@ -1,0 +1,15 @@
+name: Bug
+description: Algo não funciona como deveria (colaboradores).
+labels: [bug]
+body:
+  - type: textarea
+    id: oque
+    attributes: { label: O que aconteceu, description: "Comando, versão do plugin (agy-hub --versao) e sistema." }
+    validations: { required: true }
+  - type: textarea
+    id: esperado
+    attributes: { label: O que era esperado }
+    validations: { required: true }
+  - type: textarea
+    id: passos
+    attributes: { label: Como reproduzir }

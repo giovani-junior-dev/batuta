@@ -1,0 +1,9 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "agy-sdlc",
+  "description": "Claude orquestra um time de agentes Antigravity (agy/Gemini) que executa o SDLC: dev, reviewer, tester-e2e e document.",
+  "owner": { "name": "giovani-junior-dev", "url": "https://github.com/giovani-junior-dev" },
+  "plugins": [
+    { "name": "agy-sdlc", "description": "Orquestrador Claude + time agy por ACP, com pipeline, revisão obrigatória, e2e com Playwright e painel ao vivo.", "source": "./plugin", "category": "productivity" }
+  ]
+}

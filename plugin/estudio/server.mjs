@@ -1,0 +1,985 @@
+// Servidor do Estúdio: página + API + SSE + terminal real do orquestrador (node-pty) por WebSocket.
+// Só escuta em 127.0.0.1 e exige token em tudo (o terminal é um shell: nenhuma página de fora pode usá-lo).
+import { createServer } from 'node:http';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createReadStream, appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { demandas, detalheAgente, grafoDemanda, grafoVazio } from './modelo.mjs';
+import { listarEvidencias } from '../hub/lib/evidencias.mjs';
+import { homeAgy, registrarProjeto } from '../hub/lib/projetos.mjs';
+import { sistema } from '../hub/lib/sistema.mjs';
+import { avatarSvg } from './avatar.mjs';
+import { painelOrquestrador } from './painel-orq.mjs';
+import { versionado } from '../hub/lib/confiados.mjs';
+import { ehLimite, envDoPerfil, listarPerfis, rotuloDe, semProvedor } from './perfis.mjs';
+import { dentro, gravarJson, lerJson, urlDoPedido } from '../hub/lib/util.mjs';
+import { agyBin } from '../hub/lib/acp.mjs';
+import { lerTeam } from '../hub/lib/pipeline.mjs';
+import { metricas } from '../hub/lib/metricas.mjs';
+import { criarIntentRascunho } from '../hub/lib/gatilhos.mjs';
+import { ARQ_SERVIDOR_OC, MOTORES, NIVEIS, NIVEIS_ORQ, PAPEIS, ajustarEsforco, envOpencodeTime, motorDe, niveisAgy, normalizarModelos, opencodeBin, separarSufixoAgy } from '../hub/lib/motores.mjs';
+import { deveAcordar, estagioRodando, lerAusente, pendencias, retomarAusente } from '../hub/lib/ausente.mjs';
+import { textoAlerta } from '../hub/lib/alertas.mjs';
+import { raizWorktrees } from '../hub/lib/worktrees.mjs';
+import { confiarPasta } from '../hub/lib/worker-tui.mjs';
+import { execFile, execFileSync } from 'node:child_process';
+
+const AQUI = dirname(fileURLToPath(import.meta.url));
+const exigir = createRequire(import.meta.url);
+// A página aberta compara com esta versão e se recarrega quando o Estúdio volta numa versão nova.
+const VERSAO_ESTUDIO = (() => { try { return JSON.parse(readFileSync(join(AQUI, 'package.json'), 'utf8')).version; } catch { return null; } })();
+const TIPOS = { '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json' };
+const ESTATICOS = {
+  '/': join(AQUI, 'public', 'index.html'),
+  '/estudio.js': join(AQUI, 'public', 'estudio.js'),
+  '/estudio.css': join(AQUI, 'public', 'estudio.css'),
+  '/i18n.js': join(AQUI, 'public', 'i18n.js'),
+  '/monitor.js': join(AQUI, 'public', 'monitor.js'),
+  '/marcas/claude.svg': join(AQUI, 'public', 'marcas', 'claude.svg'),
+  '/marcas/antigravity.svg': join(AQUI, 'public', 'marcas', 'antigravity.svg'),
+  '/marcas/opencode.svg': join(AQUI, 'public', 'marcas', 'opencode.svg'),
+  '/vendor/xterm.js': join(AQUI, 'node_modules', '@xterm', 'xterm', 'lib', 'xterm.js'),
+  '/vendor/xterm.css': join(AQUI, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'),
+  '/vendor/addon-fit.js': join(AQUI, 'node_modules', '@xterm', 'addon-fit', 'lib', 'addon-fit.js'),
+};
+const NOME = /^[A-Za-z0-9][\w.-]{0,80}$/;
+const ID_PTY = /^[A-Za-z0-9][\w.:-]{0,120}$/;
+
+function iguais(a, b) {
+  const x = Buffer.from(String(a || '')); const y = Buffer.from(String(b || ''));
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+/** Corpo binário (imagem colada no terminal), com limite. */
+function lerBinario(req, limite) {
+  return new Promise((ok, falha) => {
+    let tam = 0; const partes = [];
+    req.on('data', (c) => { tam += c.length; if (tam > limite) { falha(new Error(`arquivo grande demais (limite ${Math.round(limite / 1048576)} MB)`)); req.destroy(); } else partes.push(c); });
+    req.on('end', () => ok(Buffer.concat(partes)));
+    req.on('error', falha);
+  });
+}
+
+export const LIMITE_ANEXO = 25 * 1024 * 1024;
+/** Nome de anexo seguro para caminho e prompt: sem pasta, sem acento, só [A-Za-z0-9._-], até 80 caracteres. */
+export function nomeAnexo(bruto) {
+  const base = String(bruto || '').split(/[\\/]/).pop().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const limpo = base.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '').replace(/-+/g, '-');
+  if (!limpo) return 'arquivo';
+  const ext = extname(limpo).slice(0, 12);
+  return limpo.length <= 80 ? limpo : limpo.slice(0, 80 - ext.length) + ext;
+}
+
+// Modelos que cada motor oferece, em cache de 10 min: só aparece o que a conta tem.
+// Devolve { agy: [base...], opencode: [id...], niveis: { agy: { base: [nível...] }, opencode: { id: [nível...] } } }.
+// agy: o esforço vem no fim do id ("gemini-4-hydrogen-high"), então a lista junta os ids por modelo base.
+// OpenCode: os níveis são as "variants" de `opencode models --verbose`.
+// Assíncrono: `agy models` e `opencode models` levam segundos (dezenas na primeira vez). Síncrono, travava o servidor
+// inteiro (SSE, terminal, painel Time preso em "carregando"). O Estúdio esquenta o cache ao subir.
+const cacheModelos = { em: 0, lista: null, pendente: null };
+function modelosDisponiveis() {
+  if (cacheModelos.lista && Date.now() - cacheModelos.em < 600000) return Promise.resolve(cacheModelos.lista);
+  if (cacheModelos.pendente) return cacheModelos.pendente;
+  const rodar = (cmd, extra = []) => new Promise((ok) => {
+    const [bin, ...pre] = cmd;
+    execFile(bin, [...pre, 'models', ...extra], { encoding: 'utf8', windowsHide: true, timeout: 60000, maxBuffer: 64 * 1024 * 1024 }, (e, out) => ok(String(out || '')));
+  });
+  const ids = (out) => [...new Set(out.split(/\r?\n/).map((l) => l.trim().split(/\s+/)[0]).filter((m) => MODELO.test(m) && !/^fetching/i.test(m)))];
+  cacheModelos.pendente = (async () => {
+    const [outAgy, outOcV] = await Promise.all([rodar(agyBin()), rodar(opencodeBin(), ['--verbose'])]);
+    const idsAgy = ids(outAgy);
+    const basesAgy = [...new Set(idsAgy.map((id) => separarSufixoAgy(id).base))];
+    const niveisAgyPorBase = Object.fromEntries(basesAgy.map((b) => [b, niveisAgy(b, idsAgy)]));
+    const niveisOc = lerVariantesOpencode(outOcV);
+    const idsOc = Object.keys(niveisOc).length ? Object.keys(niveisOc) : ids(await rodar(opencodeBin()));
+    cacheModelos.lista = { agy: basesAgy, opencode: idsOc, niveis: { agy: niveisAgyPorBase, opencode: niveisOc } };
+    cacheModelos.em = Date.now();
+    return cacheModelos.lista;
+  })().finally(() => { cacheModelos.pendente = null; });
+  return cacheModelos.pendente;
+}
+/** Saída de `opencode models --verbose` (linha com o id, depois o JSON do modelo) → { id: [níveis] }. */
+export function lerVariantesOpencode(out) {
+  const res = {};
+  const linhas = String(out || '').split(/\r?\n/);
+  for (let i = 0; i < linhas.length; i++) {
+    const id = linhas[i].trim();
+    if (!MODELO.test(id) || linhas[i + 1]?.trim() !== '{') continue;
+    let fim = i + 1;
+    while (fim < linhas.length && linhas[fim] !== '}') fim++;
+    try {
+      const m = JSON.parse(linhas.slice(i + 1, fim + 1).join('\n'));
+      res[id] = NIVEIS.filter((n) => Object.keys(m.variants || {}).includes(n));
+    } catch { res[id] = []; }
+    i = fim;
+  }
+  return res;
+}
+const MODELO = /^[A-Za-z0-9][\w.\/:-]{0,119}$/;
+
+/** Motor, modelo e esforço de cada papel, como o hub vai usar na próxima sessão. No agy o modelo vem sem o sufixo de esforço. */
+export function configTime(repo) {
+  const team = lerTeam(repo);
+  const modelos = normalizarModelos(team.modelos);
+  const esf = team.esforco || {};
+  // agy: "gemini-4-hydrogen-medium" aparece como "gemini-4-hydrogen"; sem esforço gravado, o sufixo vira o esforço.
+  const ver = (motor, id, esforco) => {
+    if (motor !== 'agy' || !id) return { modelo: id || null, esforco: NIVEIS.includes(esforco) ? esforco : null };
+    const x = separarSufixoAgy(id);
+    return { modelo: x.base, esforco: NIVEIS.includes(esforco) ? esforco : x.esforco };
+  };
+  const motorPadrao = team.motores?.padrao || 'agy';
+  return {
+    papeis: PAPEIS, motores: MOTORES, niveis: NIVEIS, niveisOrq: NIVEIS_ORQ,
+    reserva: MOTORES.includes(team.motores?.reserva) ? team.motores.reserva : '',
+    padrao: {
+      motor: motorPadrao,
+      modelos: Object.fromEntries(MOTORES.map((m) => [m, ver(m, modelos[m].padrao).modelo])),
+      esforco: ver(motorPadrao, modelos[motorPadrao].padrao, esf.padrao).esforco,
+    },
+    porPapel: Object.fromEntries(PAPEIS.map((p) => {
+      const motor = motorDe(team, p);
+      const proprio = modelos[motor][p] || null;
+      const v = ver(motor, proprio, esf[p]);
+      return [p, { motor, modelo: v.modelo, esforco: NIVEIS.includes(esf[p]) ? esf[p] : (proprio ? v.esforco : null), efetivo: proprio || modelos[motor].padrao }];
+    })),
+    esforcoOrq: NIVEIS_ORQ.includes(team.estudio?.esforco_orq) ? team.estudio.esforco_orq : null,
+  };
+}
+
+/**
+ * Grava motor, modelo e esforço por papel no team.json, sem tocar no resto (vale da próxima sessão em diante).
+ * agy: o modelo chega sem sufixo e é gravado com o nível no fim ("gemini-4-hydrogen" + high → "gemini-4-hydrogen-high"),
+ * ajustado aos níveis que o modelo tem; sem esforço, medium (ou o mais próximo).
+ */
+export function salvarTime(repo, b, catalogo = null) {
+  const arq = join(repo, '.agy-sdlc', 'team.json');
+  const t = lerJson(arq, {});
+  const modelos = (() => { const m = t.modelos || {}; return m && !MOTORES.some((x) => m[x] && typeof m[x] === 'object') ? (Object.keys(m).length ? { agy: m } : {}) : { ...m }; })();
+  const motores = { ...(t.motores || {}) };
+  const esforco = { ...(t.esforco || {}) };
+  const nivel = (v) => { if (v === undefined) return undefined; if (v === null || v === '') return null; if (!NIVEIS.includes(v)) throw new Error('esforço inválido'); return v; };
+  const idAgy = (base, esf) => {
+    const niveis = catalogo?.niveis?.agy?.[base];
+    if (!niveis?.length) return base; // fora do catálogo (ou modelo fixo): grava como veio
+    return `${base}-${ajustarEsforco(esf || 'medium', niveis)}`;
+  };
+  const guardarEsforco = (chave, v) => { const n = nivel(v); if (n === undefined) return; if (n) esforco[chave] = n; else delete esforco[chave]; };
+  if (b.reserva !== undefined) {
+    if (b.reserva !== '' && !MOTORES.includes(b.reserva)) throw new Error('motor reserva inválido');
+    if (b.reserva) motores.reserva = b.reserva; else delete motores.reserva;
+  }
+  if (b.padrao?.motor !== undefined) { if (!MOTORES.includes(b.padrao.motor)) throw new Error('motor inválido'); motores.padrao = b.padrao.motor; }
+  guardarEsforco('padrao', b.padrao?.esforco);
+  for (const [motor, mod] of Object.entries(b.padrao?.modelos || {})) {
+    if (!MOTORES.includes(motor) || !MODELO.test(mod || '')) throw new Error('modelo inválido');
+    modelos[motor] = { ...(modelos[motor] || {}), padrao: motor === 'agy' ? idAgy(mod, esforco.padrao) : mod };
+  }
+  for (const [papel, v] of Object.entries(b.porPapel || {})) {
+    if (!PAPEIS.includes(papel) || !MOTORES.includes(v?.motor)) throw new Error('papel ou motor inválido');
+    motores[papel] = v.motor;
+    guardarEsforco(papel, v.esforco);
+    // Modelo vazio = usa o padrão do motor; nos outros motores o papel não guarda modelo velho.
+    for (const m of MOTORES) if (modelos[m]) delete modelos[m][papel];
+    if (v.modelo) {
+      if (!MODELO.test(v.modelo)) throw new Error('modelo inválido');
+      modelos[v.motor] = { ...(modelos[v.motor] || {}), [papel]: v.motor === 'agy' ? idAgy(v.modelo, esforco[papel] || esforco.padrao) : v.modelo };
+    }
+  }
+  const estudio = { ...(t.estudio || {}) };
+  if (b.esforcoOrq !== undefined) {
+    if (b.esforcoOrq && !NIVEIS_ORQ.includes(b.esforcoOrq)) throw new Error('esforço do orquestrador inválido');
+    if (b.esforcoOrq) estudio.esforco_orq = b.esforcoOrq; else delete estudio.esforco_orq;
+  }
+  const novo = { ...t, motores, modelos, estudio };
+  if (Object.keys(esforco).length) novo.esforco = esforco; else delete novo.esforco;
+  if (!Object.keys(estudio).length) delete novo.estudio;
+  gravarJson(arq, novo);
+}
+
+function lerCorpo(req, limite = 256 * 1024) {
+  return new Promise((ok, falha) => {
+    let tam = 0; const partes = [];
+    req.on('data', (c) => { tam += c.length; if (tam > limite) { falha(new Error('corpo grande demais')); req.destroy(); } else partes.push(c); });
+    req.on('end', () => { try { ok(JSON.parse(Buffer.concat(partes).toString('utf8') || '{}')); } catch (e) { falha(e); } });
+    req.on('error', falha);
+  });
+}
+
+/** Um terminal (pty) com replay do que já saiu. Continua guardando o buffer depois de encerrado. */
+class Terminal {
+  constructor(id, { rotulo, cmd, args, cwd, env, sobDemanda }) {
+    Object.assign(this, { id, rotulo, cmd, args, cwd, env, sobDemanda });
+    this.proc = null; this.buffer = ''; this.clientes = new Set(); this.cols = 120; this.rows = 32;
+    this.inicio = null; this.fim = null; this.codigo = null; this.ultimaSaida = 0;
+  }
+  get vivo() { return !!this.proc; }
+  iniciar() {
+    if (this.proc) return;
+    if (this.antesDeIniciar) try { this.antesDeIniciar(); } catch { /* segue mesmo assim */ }
+    const pty = exigir('@lydell/node-pty');
+    this.proc = pty.spawn(this.cmd, this.args, { name: 'xterm-256color', cols: this.cols, rows: this.rows, cwd: this.cwd, env: this.env, useConptyDll: false });
+    this.inicio = new Date().toISOString(); this.fim = null; this.codigo = null;
+    this.proc.onData((d) => {
+      this.ultimaSaida = Date.now();
+      this.buffer = (this.buffer + d).slice(-600000);
+      this.agendarGravacao();
+      for (const c of this.clientes) c.send(JSON.stringify({ tipo: 'saida', dados: d }));
+    });
+    this.proc.onExit(({ exitCode }) => {
+      this.proc = null; this.fim = new Date().toISOString(); this.codigo = exitCode;
+      this.gravar();
+      for (const c of this.clientes) c.send(JSON.stringify({ tipo: 'fim', codigo: exitCode }));
+    });
+    for (const c of this.clientes) c.send(JSON.stringify({ tipo: 'vivo', rotulo: this.rotulo }));
+  }
+  escrever(d) { if (this.proc) this.proc.write(d); }
+  agendarGravacao() {
+    if (!this.arquivo || this.timerGravar) return;
+    this.timerGravar = setTimeout(() => { this.timerGravar = null; this.gravar(); }, 2000);
+  }
+  gravar() {
+    if (!this.arquivo) return;
+    try { mkdirSync(dirname(this.arquivo), { recursive: true }); writeFileSync(this.arquivo, this.buffer); } catch { /* disco */ }
+  }
+  redimensionar(cols, rows) {
+    this.cols = Math.min(Math.max(cols, 20), 400); this.rows = Math.min(Math.max(rows, 5), 200);
+    if (this.proc) try { this.proc.resize(this.cols, this.rows); } catch { /* saindo */ }
+  }
+  /** Texto visível recente, sem códigos ANSI (para o hub detectar prontidão, perguntas e erros). */
+  tela(n = 8000) {
+    return this.buffer.slice(-n * 3).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b[()][A-Za-z0-9]/g, '').slice(-n);
+  }
+  anexar(ws) {
+    this.clientes.add(ws);
+    if (this.buffer) ws.send(JSON.stringify({ tipo: 'saida', dados: this.buffer }));
+    ws.send(JSON.stringify({ tipo: this.proc ? 'vivo' : (this.fim ? 'encerrado' : 'parado'), rotulo: this.rotulo, sobDemanda: this.sobDemanda, codigo: this.codigo }));
+    ws.on('message', (raw) => {
+      let m; try { m = JSON.parse(String(raw)); } catch { return; }
+      if (m.tipo === 'iniciar' && this.sobDemanda) {
+        if (this.aoPedirInicio) { try { this.aoPedirInicio(m); } catch (e) { ws.send(JSON.stringify({ tipo: 'erro', texto: e.message })); } } else this.iniciar();
+      }
+      else if (m.tipo === 'entrada' && typeof m.dados === 'string') this.escrever(m.dados);
+      else if (m.tipo === 'tamanho' && Number.isInteger(m.cols) && Number.isInteger(m.rows)) this.redimensionar(m.cols, m.rows);
+    });
+    ws.on('close', () => this.clientes.delete(ws));
+  }
+  parar() {
+    const p = this.proc;
+    try { p?.kill(); } catch { /* já saiu */ }
+    // No Linux o kill do pty manda SIGHUP, que um programa travado (o agy esperando login, por exemplo) ignora.
+    if (p && process.platform !== 'win32') setTimeout(() => { try { p.kill('SIGKILL'); } catch { /* já saiu */ } }, 2000).unref();
+    // No Windows o kill do ConPTY fecha o console, mas o agy (e os MCPs filhos dele) podem seguir vivos, sem tela:
+    // foi assim que sessões trocadas por cota ficavam rodando. Encerra a árvore inteira se o processo não saiu.
+    if (p?.pid && process.platform === 'win32') setTimeout(() => { if (this.proc === p) { try { execFileSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore', windowsHide: true }); } catch { /* já saiu */ } } }, 1500).unref();
+  }
+  resumo() { return { id: this.id, rotulo: this.rotulo, vivo: this.vivo, inicio: this.inicio, fim: this.fim, codigo: this.codigo }; }
+}
+
+/** O plugin agy-sdlc já está instalado no Claude Code do usuário? (senão o orquestrador carrega por --plugin-dir) */
+function pluginInstalado() {
+  try {
+    const j = JSON.parse(readFileSync(join(homedir(), '.claude', 'plugins', 'installed_plugins.json'), 'utf8'));
+    return Object.keys(j.plugins || j).some((k) => /^agy-sdlc@/.test(k));
+  } catch { return false; }
+}
+
+/** Marca a pasta do projeto como confiável no Claude Code (o mesmo que responder "Yes, I trust this folder"). */
+function confiarNoClaude(repo) {
+  const arq = join(homedir(), '.claude.json');
+  if (!existsSync(arq)) return;
+  const j = JSON.parse(readFileSync(arq, 'utf8'));
+  const chave = repo.replace(/\\/g, '/');
+  j.projects = j.projects || {};
+  const atual = Object.keys(j.projects).find((k) => k.toLowerCase() === chave.toLowerCase());
+  if (atual && j.projects[atual].hasTrustDialogAccepted) return;
+  copyFileSync(arq, `${arq}.bak-agy-sdlc`);
+  j.projects[atual || chave] = { ...(j.projects[atual || chave] || {}), hasTrustDialogAccepted: true };
+  writeFileSync(arq, JSON.stringify(j, null, 2));
+}
+
+/** A conversa do Claude Code existe em disco? (~/.claude/projects/<pasta do projeto>/<id>.jsonl) */
+function sessaoClaudeExiste(id) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return false;
+  const raiz = join(homedir(), '.claude', 'projects');
+  try { return readdirSync(raiz).some((d) => existsSync(join(raiz, d, `${id}.jsonl`))); } catch { return false; }
+}
+
+/** Última ação do Claude na sessão (ferramenta + descrição, ou o começo do texto). Lê só o fim do arquivo. */
+const cacheAtividade = new Map();
+export function atividadeClaude(sessionId) {
+  if (!/^[0-9a-f-]{36}$/i.test(sessionId || '')) return null;
+  const raiz = join(homedir(), '.claude', 'projects');
+  let arq = null;
+  try { for (const d of readdirSync(raiz)) { const f = join(raiz, d, `${sessionId}.jsonl`); if (existsSync(f)) { arq = f; break; } } } catch { return null; }
+  if (!arq) return null;
+  // Cache pela data do arquivo: a tela atualiza a cada segundo e o arquivo só muda quando o Claude age.
+  let mtime = 0;
+  try { mtime = statSync(arq).mtimeMs; } catch { return null; }
+  const cache = cacheAtividade.get(sessionId);
+  if (cache && cache.mtime === mtime) return cache.res;
+  let txt = '';
+  try { const fd = openSync(arq, 'r'); try { const tam = fstatSync(fd).size; const n = Math.min(tam, 400000); const b = Buffer.alloc(n); readSync(fd, b, 0, n, tam - n); txt = b.toString('utf8'); } finally { closeSync(fd); } } catch { return null; }
+  let res = null;
+  for (const l of txt.split('\n').filter(Boolean).reverse()) {
+    let e; try { e = JSON.parse(l); } catch { continue; }
+    if (e.type !== 'assistant') continue;
+    const partes = Array.isArray(e.message?.content) ? e.message.content : [];
+    const ferramenta = [...partes].reverse().find((p) => p.type === 'tool_use');
+    if (ferramenta) {
+      const i = ferramenta.input || {};
+      const desc = i.description || i.prompt?.slice(0, 80) || i.command?.slice(0, 80) || i.file_path || i.url || i.action || '';
+      res = { texto: `${ferramenta.name.replace(/^mcp__[^_]+__/, '')}: ${String(desc).replace(/\s+/g, ' ').slice(0, 110)}`, t: e.timestamp };
+      break;
+    }
+    const texto = partes.find((p) => p.type === 'text')?.text;
+    if (texto) { res = { texto: texto.replace(/\s+/g, ' ').slice(0, 120), t: e.timestamp }; break; }
+  }
+  cacheAtividade.set(sessionId, { mtime, res });
+  return res;
+}
+
+function envLimpo(extra = {}) {
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (/^CLAUDE_?CODE|^CLAUDECODE$/.test(k)) delete env[k]; // sessão nova, não "aninhada"
+  // Os terminais do Estúdio são um xterm de verdade: cores sempre. Quem abriu o Estúdio pode ter NO_COLOR/FORCE_COLOR=0
+  // (shells de agentes, CI) e o Claude Code e o agy obedecem, saindo em preto e branco.
+  for (const k of ['NO_COLOR', 'FORCE_COLOR', 'NODE_DISABLE_COLORS']) delete env[k];
+  return { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...extra };
+}
+
+export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } = {}) {
+  // Mesmo link depois de reiniciar: reaproveita o token anterior (a aba aberta reconecta sozinha).
+  // --novo-token troca (por exemplo, se o link vazou).
+  let token = null;
+  if (!novoToken) {
+    // Token gravado num registro versionado no git veio de outro lugar pelo repositório: não é reaproveitado.
+    if (!versionado(repo, '.agy-sdlc/estudio-servidor.json')) {
+      try { const t = new URL(lerJson(join(repo, '.agy-sdlc', 'estudio-servidor.json'), {}).url || '').searchParams.get('t'); if (/^[0-9a-f]{48}$/.test(t || '')) token = t; } catch { /* sem registro */ }
+    }
+  }
+  token = token || randomBytes(24).toString('hex');
+  const team = lerTeam(repo);
+  const terminais = new Map();
+  const nomeProj = repo.split(/[\\/]/).pop().replace(/[^\w.-]/g, '-');
+  const pluginDir = join(AQUI, '..');
+  // Sessão do orquestrador com id fixo por projeto: a 1ª vez cria (--session-id), as próximas retomam (-r),
+  // então depois de uma queda o card volta à mesma conversa. O nome aparece no /resume do Claude Code.
+  const regOrq = join(repo, '.agy-sdlc', 'orquestrador.json');
+  const montarCmdOrq = (gravar = true, nova = false) => {
+    if (team.estudio?.orquestrador_cmd) return team.estudio.orquestrador_cmd;
+    const base = `claude --dangerously-skip-permissions -n orquestrador-${nomeProj}${pluginInstalado() ? '' : ` --plugin-dir "${pluginDir}"`}`;
+    const r = lerJson(regOrq, {});
+    if (!nova && r.sessionId && sessaoClaudeExiste(r.sessionId)) return `${base} -r ${r.sessionId}`;
+    const id = randomUUID();
+    if (gravar) gravarJson(regOrq, { ...r, sessionId: id, nome: `orquestrador-${nomeProj}`, criada: new Date().toISOString(), ...(r.sessionId && nova ? { anterior: r.sessionId } : {}) });
+    return `${base} --session-id ${id}`;
+  };
+  // Perfil de LLM do orquestrador (claude-kit). null = Claude original (a conta logada).
+  const lerRegOrq = () => lerJson(regOrq, {});
+  const gravarRegOrq = (extra) => gravarJson(regOrq, { ...lerRegOrq(), ...extra });
+  // O Claude Code encerra shells em segundo plano quando a RAM aperta. O estágio do hub roda num desses e pode levar
+  // uma hora: morto no meio, o build se perde e o modo ausente para. O orquestrador nasce com o reap desligado.
+  const ENV_ORQ = { AGY_SDLC_DENTRO_ESTUDIO: '1', CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP: '1' };
+  const envOrq = (perfil) => ({ ...semProvedor(envLimpo()), ...ENV_ORQ, ...envDoPerfil(perfil) });
+  // Modelo do Claude original: team.json → estudio.modelo_claude, senão o "model" do ~/.claude/settings.json, senão opus.
+  const modeloClaude = () => {
+    const m = team.estudio?.modelo_claude || lerJson(join(homedir(), '.claude', 'settings.json'), {}).model || 'opus';
+    return /^[\w.[\]-]{1,80}$/.test(m) ? m : 'opus';
+  };
+  const argsOrq = (c) => (process.platform === 'win32' ? ['-NoLogo', '-NoExit', '-Command', c] : ['-lc', `${c}; exec ${process.env.SHELL || 'bash'}`]);
+  const cmdOrq = montarCmdOrq(false); // só o rótulo: o id da sessão é gravado ao iniciar de verdade
+  const orq = new Terminal('orq', {
+    rotulo: cmdOrq, sobDemanda: true, cwd: repo,
+    env: envLimpo(ENV_ORQ), // o hook de início de sessão sabe que este Claude já está no Estúdio
+    ...(process.platform === 'win32' ? { cmd: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', cmdOrq] } : { cmd: process.env.SHELL || 'bash', args: ['-lc', `${cmdOrq}; exec ${process.env.SHELL || 'bash'}`] }),
+  });
+  // Alertas do time: o hub manda para cá; vão juntos para o terminal do orquestrador (acorda ele se estiver parado).
+  const alertasRecentes = [];
+  let filaAlertas = [];
+  let timerAlertas = null;
+  const hubArq = join(AQUI, '..', 'hub', 'agy-hub.mjs');
+  async function entregarAlertas() {
+    const lote = filaAlertas; filaAlertas = [];
+    if (!lote.length) return;
+    const texto = lote.map((a) => textoAlerta(a, hubArq)).join('\n\n');
+    if (!orq.vivo) { if (lerAusente(repo)) orq.iniciar(); else return; } // sem orquestrador aberto e dono presente: fica no registro e na tela
+    await enviarAoOrq(texto, false).catch(() => {});
+  }
+  /** Espera a TUI do Claude ficar quieta (pronta para digitar) e cola o texto com Enter. */
+  async function enviarAoOrq(texto, novo) {
+    const fim = Date.now() + 60000;
+    let ultimoTam = -1, quietoDesde = Date.now();
+    while (Date.now() < fim) {
+      await new Promise((r) => setTimeout(r, 400));
+      if (orq.buffer.length !== ultimoTam) { ultimoTam = orq.buffer.length; quietoDesde = Date.now(); }
+      else if (Date.now() - quietoDesde > (novo ? 3000 : 800)) break;
+    }
+    // Texto de agente ou de alerta pode trazer ESC e outros controles; um ESC[201~ no meio encerraria a colagem e
+    // o resto viraria tecla digitada. Dentro da colagem só passam texto, tab e quebra de linha.
+    texto = String(texto).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+    orq.escrever(`\x1b[200~${texto}\x1b[201~`);
+    // Texto longo demora a entrar na caixa: Enter cedo demais fica perdido e a mensagem não sai.
+    // Envia o Enter e confere; se o começo do texto continua na caixa de digitação, envia de novo.
+    const inicio = texto.replace(/\s+/g, '').slice(0, 24);
+    const naCaixa = () => { const t = orq.tela().replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, ''); const i = t.lastIndexOf('❯'); return i >= 0 && t.slice(i).replace(/\s+/g, '').includes(inicio) && !/esc to interrupt/i.test(t.slice(i)); };
+    for (let tentativa = 0; tentativa < 4; tentativa++) {
+      await new Promise((r) => setTimeout(r, 900 + tentativa * 600));
+      orq.escrever('\r');
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!naCaixa()) break;
+    }
+  }
+  // Modo ausente: se o orquestrador (re)abre com trabalho pendente — por exemplo depois de uma queda —,
+  // o Estúdio manda ele continuar sozinho. Sem isso a sessão retomada ficaria esperando alguém digitar.
+  function continuarSeAusente() {
+    const a = lerAusente(repo);
+    if (!a || a.parado || orq.envioManual) return;
+    const itens = pendencias(repo, a);
+    if (!itens.length) return;
+    const texto = `[agy-sdlc · modo ausente] O Estúdio reabriu o orquestrador e ainda há trabalho: ${itens.map((i) => `${i.slug} (${i.situacao})`).join('; ')}. Continue de onde parou com /agy-sdlc:run ${itens[0].slug}, sem perguntar.`;
+    setTimeout(() => { if (!orq.envioManual) enviarAoOrq(texto, true).catch(() => {}); }, 500);
+  }
+  orq.antesDeIniciar = () => {
+    setTimeout(continuarSeAusente, 0);
+    confiarNoClaude(repo);
+    const nova = !!orq.novaConversa; orq.novaConversa = false;
+    // Ambiente do perfil gravado; se a chave sumiu, volta ao Claude original e avisa (nunca herda provedor).
+    const reg = lerRegOrq();
+    try { orq.env = envOrq(reg.perfil || null); orq.perfil = reg.perfil || null; }
+    catch (e) { orq.env = envOrq(null); orq.perfil = null; gravarRegOrq({ perfil: null }); avisarOrq(`perfil ${reg.perfil} indisponível (${e.message}); iniciado com o Claude original`); }
+    let c = montarCmdOrq(true, nova); // recalcula: se a sessão já existe agora, retoma em vez de abrir outra
+    // Claude original: modelo explícito. Ao retomar, o Claude Code reaproveita o modelo gravado na sessão; se ela
+    // rodou com outro perfil (glm-5.3-flash, por exemplo), a conta da Anthropic recusaria esse modelo.
+    if (!orq.perfil && !team.estudio?.orquestrador_cmd) c += ` --model ${modeloClaude()}`;
+    // Esforço do orquestrador (team.json → estudio.esforco_orq); sem ele vale o do settings ou do perfil.
+    const esforcoOrq = lerTeam(repo).estudio?.esforco_orq;
+    orq.esforco = NIVEIS_ORQ.includes(esforcoOrq) ? esforcoOrq : null;
+    if (orq.esforco && !team.estudio?.orquestrador_cmd) c += ` --effort ${orq.esforco}`;
+    orq.rotulo = c; orq.args = argsOrq(c);
+    orq.limiteVisto = orq.buffer.length; // a detecção de cota só olha o que vier depois deste início
+  };
+  /** Pedido de início pela tela: grava perfil e "conversa nova" e inicia. Erro (perfil sem chave) volta ao navegador. */
+  orq.aoPedirInicio = (m) => {
+    const perfil = m.perfil ? String(m.perfil) : null;
+    envDoPerfil(perfil); // valida antes de iniciar
+    gravarRegOrq({ perfil });
+    orq.novaConversa = m.nova === true;
+    orq.iniciar();
+  };
+  /** Encerra o orquestrador (árvore inteira: o PowerShell e o Claude dentro dele). */
+  const pararOrq = () => {
+    const pid = orq.proc?.pid;
+    if (pid && process.platform === 'win32') { try { execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true }); } catch { /* já saiu */ } }
+    orq.parar();
+  };
+  // Aviso do Estúdio sobre o orquestrador: vai para a lista de alertas (aparece como notificação na tela).
+  function avisarOrq(detalhe, nivel = 'atencao') {
+    alertasRecentes.push({ slug: '-', run: '-', agente: 'orquestrador', codigo: 'orquestrador_perfil', nivel, detalhe, t: new Date().toISOString() });
+    if (alertasRecentes.length > 50) alertasRecentes.shift();
+  }
+  // Reserva automática: cota do Claude acabou (mensagem de limite na tela) → reinicia no perfil reserva,
+  // continuando a mesma conversa, e manda ele seguir. No máximo uma troca a cada 30 min.
+  setInterval(() => {
+    if (!orq.vivo) return;
+    const reg = lerRegOrq();
+    if (reg.perfil || !reg.reserva) return;
+    // Só conta a mensagem de limite que apareceu depois do início desta sessão, no fim da tela visível, com o
+    // Claude parado há 5 s (é assim que ele fica quando a cota acaba). Texto sobre "limite" no meio do trabalho
+    // (código, logs) não dispara: ou não está no fim da tela, ou o terminal ainda está ativo.
+    // (A TUI do Claude repinta a status line o tempo todo, então "sem saída" não serve: vale "não está trabalhando".)
+    if (orq.buffer.length <= (orq.limiteVisto || 0) || ocupado(orq) || !ehLimite(orq.tela(1200))) { orq.limiteDesde = 0; return; }
+    if (!orq.limiteDesde) { orq.limiteDesde = Date.now(); return; } // precisa continuar na tela na checagem seguinte
+    orq.limiteDesde = 0;
+    orq.limiteVisto = orq.buffer.length;
+    if (reg.reservaEm && Date.now() - Date.parse(reg.reservaEm) < 30 * 60000) return;
+    try { envDoPerfil(reg.reserva); } catch (e) { avisarOrq(`a cota do Claude acabou, mas a reserva ${reg.reserva} não abre: ${e.message}`, 'erro'); gravarRegOrq({ reservaEm: new Date().toISOString() }); return; }
+    gravarRegOrq({ perfil: reg.reserva, reservaEm: new Date().toISOString() });
+    avisarOrq(`a cota do Claude acabou; o orquestrador foi reiniciado com ${rotuloDe(reg.reserva)}, na mesma conversa`);
+    pararOrq();
+    setTimeout(() => {
+      orq.iniciar();
+      enviarAoOrq(`[agy-sdlc] A cota do Claude acabou e o Estúdio reiniciou você com o perfil ${rotuloDe(reg.reserva)}, na mesma conversa. Continue de onde parou, sem perguntar.`, true).catch(() => {});
+    }, 3000);
+  }, 5000).unref();
+  // Modo ausente parado: o Estúdio acorda o orquestrador (ele não tem relógio). Ver deveAcordar em ausente.mjs:
+  // hora marcada (--retomar-em), projeto que andou, ou nova tentativa a cada 30 min enquanto houver pendência.
+  setInterval(() => {
+    let a; let w;
+    // ausente.json versionado veio pelo repositório: não é autorização do dono desta máquina.
+    try { a = versionado(repo, '.agy-sdlc/ausente.json') ? null : lerAusente(repo); w = a?.parado ? deveAcordar(repo, a) : null; } catch { return; }
+    if (!w || ocupado(orq)) return;
+    retomarAusente(repo, a, w);
+    try { appendFileSync(join(repo, '.agy-sdlc', 'eventos.jsonl'), JSON.stringify({ t: new Date().toISOString(), tipo: 'ausente_retomado', motivo: w.motivo }) + '\n'); } catch { /* sem eventos */ }
+    const novo = !orq.vivo;
+    orq.envioManual = true;
+    orq.iniciar();
+    enviarAoOrq(`[agy-sdlc · modo ausente] Retomando sozinho: ${w.motivo}. Rode agy-hub ausente --status e siga as pendências sem perguntar. Se ainda não der (cota, bloqueio), pare de novo com ausente --parar --motivo "..." --retomar-em <hora>.`, novo)
+      .catch(() => {}).finally(() => { orq.envioManual = false; });
+  }, Number(process.env.AGY_SDLC_ACORDAR_MS) || 60000).unref();
+  terminais.set('orq', orq);
+  const [agyExe, ...agyPre] = agyBin();
+  // Origens aceitas: o próprio Estúdio e as publicadas por túnel (VPS atrás do Cloudflare Access), declaradas em
+  // AGY_SDLC_ESTUDIO_ORIGENS (separadas por vírgula) ou em team.json → estudio.origens. Só https, origem exata.
+  const extras = [...String(process.env.AGY_SDLC_ESTUDIO_ORIGENS || '').split(','), ...(Array.isArray(team.estudio?.origens) ? team.estudio.origens : [])]
+    .map((o) => String(o).trim().replace(/\/+$/, '')).filter((o) => /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o));
+  // Portal (agy-hub portal): a página do Estúdio chega por ele em /<projeto>/, com a origem do portal.
+  const portaPortal = Number(lerJson(join(homeAgy(), 'portal.json'), null)?.porta) || Number(process.env.AGY_SDLC_PORTAL_PORTA) || 4700;
+  const origens = new Set([`http://127.0.0.1:${porta}`, `http://localhost:${porta}`, `http://127.0.0.1:${portaPortal}`, `http://localhost:${portaPortal}`, ...extras]);
+  const autorizado = (req, url) => {
+    const o = req.headers.origin;
+    if (o && !origens.has(o)) return false;
+    return iguais(req.headers['x-estudio-token'] || url.searchParams.get('t'), token);
+  };
+  const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  // Card só mostra terminal se o pty existe neste servidor (depois de reiniciar, volta ao resumo de eventos).
+  const telaDe = (id) => {
+    const m = /^([A-Za-z0-9][\w-]*)\.([\w-]+)\.([\w-]+)$/.exec(id || '');
+    return m ? join(repo, 'specs', m[1], 'runs', m[2], m[3], 'tela.ansi') : null;
+  };
+  /** Terminal de um id: o vivo/em memória, ou reconstruído da tela salva (depois de reiniciar o Estúdio). */
+  const terminalDe = (id) => {
+    if (terminais.has(id)) return terminais.get(id);
+    const arq = telaDe(id);
+    if (!arq || !existsSync(arq)) return null;
+    const term = new Terminal(id, { rotulo: id, cmd: agyExe, args: [], cwd: repo, env: envLimpo(), sobDemanda: false });
+    term.buffer = readFileSync(arq, 'utf8'); term.arquivo = arq; term.fim = new Date().toISOString();
+    terminais.set(id, term);
+    return term;
+  };
+  // Card mostra terminal se há um vivo, um em memória ou uma tela salva; senão, o resumo de eventos.
+  // O terminal diz o que está acontecendo de fato: Claude Code mostra "esc to interrupt" enquanto trabalha,
+  // e o agy mostra "esc to cancel".
+  const ocupado = (term) => { if (!term?.vivo) return false; const t = term.tela(3000).replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, ''); return /esc to (interrupt|cancel)/i.test(t.slice(-1500)); };
+  const orqOcupado = () => orq.vivo && Date.now() - (orq.ultimaSaida || 0) < 4000;
+  // OpenCode: o hub sobe o ACP com servidor HTTP (porta + senha em <run>/opencode-servidor.json, que o navegador
+  // nunca recebe). O card abre "opencode attach" na mesma sessão: TUI real, enquanto o hub segue decidindo as permissões.
+  const [ocExe, ...ocPre] = opencodeBin();
+  const anexados = new Set();
+  const anexarOpencode = (slug, n, id) => {
+    if (terminais.get(id)?.vivo || !/^ses_[A-Za-z0-9]+$/.test(n.sessionId || '')) return;
+    const base = pastaRun(slug, n.run, n.id);
+    const srv = base ? lerJson(join(base, ARQ_SERVIDOR_OC), null) : null;
+    if (!srv?.url || !/^http:\/\/127\.0\.0\.1:\d+$/.test(srv.url)) return;
+    const chave = `${id}|${srv.url}|${n.sessionId}`;
+    if (anexados.has(chave)) return; // uma tentativa por servidor: se o attach cair, não fica relançando a cada tique
+    anexados.add(chave);
+    const cwd = srv.cwd && existsSync(srv.cwd) && (dentro(srv.cwd, repo) || dentro(srv.cwd, raizWorktrees(repo))) ? srv.cwd : repo;
+    const atual = terminais.get(id);
+    const term = new Terminal(id, { rotulo: `${n.id} · OpenCode`, cmd: ocExe, args: [...ocPre, 'attach', srv.url, '--session', n.sessionId, '--dir', cwd], cwd, env: envLimpo({ OPENCODE_SERVER_PASSWORD: srv.senha }), sobDemanda: false });
+    term.arquivo = telaDe(id);
+    if (atual && atual.rotulo === term.rotulo) term.buffer = atual.buffer + '\r\n\x1b[33m─── reconectado ───\x1b[0m\r\n';
+    terminais.set(id, term);
+    term.iniciar();
+  };
+  const comTerminais = (g) => {
+    const o = g.nos.find((x) => x.id === 'orq');
+    if (o) {
+      if (orq.vivo) o.atividade = atividadeClaude(lerJson(regOrq, {}).sessionId)?.texto || null;
+      o.perfil = orq.vivo ? (orq.perfil || null) : (lerRegOrq().perfil || null);
+      o.perfilRotulo = o.perfil ? rotuloDe(o.perfil) : null;
+      if (!orq.vivo) { o.estado = 'fila'; o.statusChave = 'parado'; o.status = 'parado'; }
+      else if (orqOcupado() || ocupado(orq)) { o.estado = 'ativo'; o.statusChave = 'ativo'; o.status = 'trabalhando'; }
+      else if (o.statusChave === 'ok') { o.estado = 'monitorando'; o.statusChave = 'monitorando'; o.status = 'monitorando'; } // terminal aberto e quieto: esperando
+    }
+    for (const n of g.nos) {
+      if (n.tipo !== 'agente' || !n.run) continue;
+      const id = `${g.slug}.${n.run}.${n.id}`;
+      if (n.motor === 'OpenCode' && n.estado === 'ativo') anexarOpencode(g.slug, n, id);
+      // OpenCode encerrado: a tela salva do attach é uma TUI de tela cheia e reaparece embaralhada; o card volta aos
+      // eventos, com o botão de reabrir a conversa.
+      const ocEncerrado = n.motor === 'OpenCode' && n.estado !== 'ativo' && !terminais.get(id)?.vivo;
+      n.pty = !ocEncerrado && (terminais.has(id) || existsSync(telaDe(id) || '')) ? id : null;
+      if (n.estado !== 'ativo' && ocupado(terminais.get(id))) { n.estado = 'ativo'; n.statusChave = n.assumido ? 'assumido' : 'ativo'; n.status = 'trabalhando'; }
+      n.podeAbrirTui = ['agy', 'OpenCode'].includes(n.motor) && !n.pty && !!n.sessionId && n.estado !== 'ativo';
+    }
+    return g;
+  };
+  // De quem é a vez (F3). "aguardando aprovação" no pipeline é o gate do orquestrador, não do dono; o dono só
+  // entra quando o orquestrador termina o turno e fica parado no prompt (pergunta, pedido de OK de push/PR, plano).
+  //   agentes: um estágio roda · orquestrador: o Claude do card está trabalhando · voce: ele parou e espera resposta
+  //   (ou está fechado com demanda em aberto) · null: nada em andamento.
+  const vezAgora = () => {
+    const lista = demandas(repo);
+    if (lista.some((d) => estagioRodando(repo, d.slug))) return { vez: 'agentes' };
+    if (orq.vivo && (orqOcupado() || ocupado(orq))) return { vez: 'orquestrador' };
+    const aus = lerAusente(repo);
+    const emAberto = lista.find((d) => d.estado !== 'concluido' || !d.entregue);
+    if (orq.vivo && Date.now() - (orq.ultimaSaida || 0) > 8000 && (!aus || aus.parado)) return { vez: 'voce', motivo: emAberto ? `${emAberto.slug} · ${emAberto.estado}` : 'o orquestrador espera a próxima instrução', slug: emAberto?.slug || null };
+    if (!orq.vivo && emAberto && emAberto.estado !== 'concluido' && !aus) return { vez: 'voce', motivo: 'orquestrador fechado com demanda em aberto', slug: emAberto.slug };
+    return { vez: null };
+  };
+
+  // Ociosidade (o portal para Estúdios ociosos): ativo = página aberta (SSE), demanda rodando ou aguardando aprovação,
+  // modo ausente, ou saída em algum terminal nos últimos 2 min. Senão, conta desde o último uso da API.
+  let ultimoUso = Date.now();
+  let clientesSse = 0;
+  const ociosidade = () => {
+    const motivo = clientesSse > 0 ? 'página aberta'
+      : demandas(repo).some((d) => d.estado === 'rodando' || d.estado === 'aguardando_aprovacao') ? 'demanda em andamento'
+        : lerAusente(repo) ? 'modo ausente'
+          : [...terminais.values()].some((x) => x.vivo && Date.now() - (x.ultimaSaida || 0) < 120000) ? 'terminal em uso' : null;
+    if (motivo) ultimoUso = Date.now();
+    return { ocioso: !motivo, motivo, min: Math.round((Date.now() - ultimoUso) / 600) / 100 };
+  };
+  const pastaRun = (slug, run, agente) => (NOME.test(slug) && NOME.test(run) && NOME.test(agente) ? join(repo, 'specs', slug, 'runs', run, agente) : null);
+
+  const srv = createServer(async (req, res) => {
+    // Alvo inválido ("//", "\\") faz new URL lançar; sem isto a exceção derruba o processo inteiro.
+    const url = urlDoPedido(req, porta);
+    if (!url) { res.writeHead(400); return res.end(); }
+    try {
+      if (req.method === 'GET' && ESTATICOS[url.pathname]) {
+        const arq = ESTATICOS[url.pathname];
+        if (!existsSync(arq)) return json(res, 500, { erro: `falta ${url.pathname} (rode npm install em plugin/estudio)` });
+        res.writeHead(200, { 'content-type': TIPOS[extname(arq)] || 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'" });
+        return res.end(readFileSync(arq));
+      }
+      if (req.method === 'GET' && url.pathname === '/avatar') {
+        // Público como os estáticos: só desenha um rosto a partir do nome da sessão.
+        const seed = url.searchParams.get('seed') || '';
+        const ritmo = url.searchParams.get('ritmo') || 'normal';
+        if (!NOME.test(seed) || !['rapido', 'normal', 'calmo'].includes(ritmo)) return json(res, 400, { erro: 'avatar inválido' });
+        const svg = await avatarSvg(seed, ritmo);
+        if (!svg) return json(res, 404, { erro: 'avatares indisponíveis (rode npm install em plugin/estudio)' });
+        res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" });
+        return res.end(svg);
+      }
+      if (!url.pathname.startsWith('/api/')) return json(res, 404, { erro: 'nao encontrado' });
+      if (!autorizado(req, url)) return json(res, 403, { erro: 'token ou origem inválidos' });
+      if (url.pathname === '/api/ocioso') return json(res, 200, ociosidade());
+      if (url.pathname === '/api/vez') return json(res, 200, vezAgora());
+      if (url.pathname === '/api/sistema') return json(res, 200, await sistema({ raiz: repo }));
+      ultimoUso = Date.now();
+
+      if (url.pathname === '/api/demandas') return json(res, 200, { repo, demandas: demandas(repo) });
+      if (url.pathname === '/api/grafo') {
+        const slug = url.searchParams.get('slug');
+        if (!NOME.test(slug || '')) return json(res, 400, { erro: 'slug inválido' });
+        return json(res, 200, comTerminais(grafoDemanda(repo, slug)));
+      }
+      if (url.pathname === '/api/orq/painel' && req.method === 'GET') return json(res, 200, painelOrquestrador(repo));
+      if (url.pathname === '/api/agente') {
+        const d = detalheAgente(repo, url.searchParams.get('slug'), url.searchParams.get('run'), url.searchParams.get('agente'));
+        return d ? json(res, 200, d) : json(res, 404, { erro: 'sessão não encontrada' });
+      }
+      if (url.pathname === '/api/evidencia' && req.method === 'GET') {
+        // Vídeo (.webm) e trace (trace.zip) do tester. Só arquivos que listarEvidencias devolve (sem caminho livre).
+        const base = pastaRun(url.searchParams.get('slug') || '', url.searchParams.get('run') || '', url.searchParams.get('agente') || '');
+        const ev = base ? listarEvidencias(base).find((e) => e.arquivo === url.searchParams.get('arquivo')) : null;
+        if (!ev) return json(res, 404, { erro: 'evidência não encontrada' });
+        const arq = join(base, ev.arquivo);
+        const total = statSync(arq).size;
+        const cab = { 'content-type': ev.tipo === 'video' ? 'video/webm' : 'application/zip', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes' };
+        if (ev.tipo === 'trace') cab['content-disposition'] = `attachment; filename="trace-${url.searchParams.get('run')}.zip"`;
+        const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+        if (m && total) {
+          const ini = m[1] ? Number(m[1]) : Math.max(0, total - Number(m[2]));
+          const fim = m[1] && m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+          if (ini > fim || ini >= total) { res.writeHead(416, { 'content-range': `bytes */${total}` }); return res.end(); }
+          res.writeHead(206, { ...cab, 'content-range': `bytes ${ini}-${fim}/${total}`, 'content-length': fim - ini + 1 });
+          return createReadStream(arq, { start: ini, end: fim }).on('error', () => res.destroy()).pipe(res);
+        }
+        res.writeHead(200, { ...cab, 'content-length': total });
+        // A pasta de evidências é gravável pelo agente: erro de leitura (ex.: uma pasta com nome .webm) fecha só este pedido.
+        return createReadStream(arq).on('error', () => res.destroy()).pipe(res);
+      }
+      if (url.pathname === '/api/sse') {
+        const slugSse = url.searchParams.get('slug');
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+        let ultimo = '';
+        const tick = () => {
+          let s;
+          try {
+            const lista = demandas(repo);
+            // Slug pedido que não existe neste projeto (ex.: lembrado de outro) → a demanda mais recente, ou nenhuma.
+            const slug = lista.some((d) => d.slug === slugSse) ? slugSse : lista[0]?.slug;
+            s = JSON.stringify({ versao: VERSAO_ESTUDIO, repo, demandas: lista, ausente: lerAusente(repo), vez: vezAgora(), alertas: alertasRecentes.slice(-10), orq: { vivo: orq.vivo, ocupado: orqOcupado(), atividade: orq.vivo ? (atividadeClaude(lerJson(regOrq, {}).sessionId)?.texto || null) : null }, grafo: slug ? comTerminais(grafoDemanda(repo, slug)) : grafoVazio(repo) });
+          } catch (e) { s = JSON.stringify({ erro: e.message }); }
+          if (s !== ultimo) { ultimo = s; res.write(`data: ${s}\n\n`); }
+        };
+        tick();
+        const iv = setInterval(tick, 1200);
+        const ping = setInterval(() => res.write(': ping\n\n'), 20000);
+        clientesSse++;
+        req.on('close', () => { clearInterval(iv); clearInterval(ping); clientesSse--; ultimoUso = Date.now(); });
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/ausente') {
+        // Liga/desliga o modo ausente pelo hub (mesmo arquivo e mesmos eventos do comando /agy-sdlc:ausente).
+        const b = await lerCorpo(req);
+        const args = b.ligar ? ['ausente', ...(b.merge === false ? ['--sem-merge'] : [])] : ['presente'];
+        try {
+          const out = execFileSync(process.execPath, [join(AQUI, '..', 'hub', 'agy-hub.mjs'), ...args], { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 20000 });
+          return json(res, 200, JSON.parse(out.trim().split('\n').pop()));
+        } catch (e) { return json(res, 500, { erro: String(e.stdout || e.message).slice(-300) }); }
+      }
+      if (url.pathname === '/api/orq/perfis' && req.method === 'GET') {
+        const reg = lerRegOrq();
+        const esforcoOrq = lerTeam(repo).estudio?.esforco_orq;
+        return json(res, 200, { perfis: listarPerfis(), atual: orq.vivo ? (orq.perfil || null) : (reg.perfil || null), reserva: reg.reserva || null, vivo: orq.vivo, esforco: NIVEIS_ORQ.includes(esforcoOrq) ? esforcoOrq : null });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/orq/reserva') {
+        const b = await lerCorpo(req);
+        const perfil = b.perfil ? String(b.perfil) : null;
+        if (perfil && !listarPerfis().some((p) => p.id === perfil)) return json(res, 400, { erro: 'perfil desconhecido' });
+        gravarRegOrq({ reserva: perfil });
+        return json(res, 200, { ok: true, reserva: perfil });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/orq/parar') {
+        pararOrq();
+        return json(res, 200, { ok: true });
+      }
+      if (url.pathname === '/api/metricas' && req.method === 'GET') return json(res, 200, metricas(repo, lerTeam(repo)));
+      // Webhook/cron: um pedido vira intent em rascunho (o dono aprova antes de qualquer coisa rodar).
+      if (req.method === 'POST' && url.pathname === '/api/gatilho') {
+        const b = await lerCorpo(req);
+        if (!String(b.titulo || '').trim()) return json(res, 400, { erro: 'falta o título' });
+        const r = criarIntentRascunho(repo, { titulo: b.titulo, texto: b.texto, origem: b.origem || 'webhook', ref: b.ref || `${b.origem || 'webhook'}:${new Date().toISOString()}` });
+        if (r.criado) { try { appendFileSync(join(repo, '.agy-sdlc', 'eventos.jsonl'), JSON.stringify({ t: new Date().toISOString(), tipo: 'gatilho', slug: r.slug, origem: b.origem || 'webhook' }) + '\n'); } catch { /* sem eventos */ } }
+        return json(res, r.criado ? 201 : 200, { ok: true, criado: r.criado, slug: r.slug });
+      }
+      if (url.pathname === '/api/time' && req.method === 'GET') {
+        return json(res, 200, { ...configTime(repo), disponiveis: url.searchParams.get('modelos') === '1' ? await modelosDisponiveis() : null });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/time') {
+        try { salvarTime(repo, await lerCorpo(req), cacheModelos.lista); } catch (e) { return json(res, 400, { erro: e.message }); }
+        return json(res, 200, { ok: true, ...configTime(repo) });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/layout') {
+        const b = await lerCorpo(req);
+        if ((b.slug !== '*' && !NOME.test(b.slug || '')) || typeof b.pos !== 'object') return json(res, 400, { erro: 'layout inválido' });
+        const arq = join(repo, '.agy-sdlc', 'estudio.json');
+        const atual = lerJson(arq, {});
+        const limpo = {};
+        const lim = (v, a, b) => Math.round(Math.max(a, Math.min(b, v)));
+        for (const [id, p] of Object.entries(b.pos)) {
+          if (!NOME.test(id) || !Number.isFinite(p?.x) || !Number.isFinite(p?.y)) continue;
+          limpo[id] = { x: lim(p.x, 0, 5000), y: lim(p.y, 0, 5000) };
+          if (Number.isFinite(p.w) && Number.isFinite(p.h)) Object.assign(limpo[id], { w: lim(p.w, 240, 2400), h: lim(p.h, 120, 1600) });
+          if (p.fixo === true) limpo[id].fixo = true;
+        }
+        // Reorganizar mantém os cards fixados onde estão.
+        const soFixos = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v?.fixo));
+        atual[b.slug] = b.reset ? soFixos(atual[b.slug]) : { ...(atual[b.slug] || {}), ...limpo };
+        // '*' = arranjo padrão do projeto: a próxima demanda nasce onde o dono deixou os cards.
+        if (b.reset) { if (b.slug === '*') atual['*'] = {}; } else atual['*'] = { ...(atual['*'] || {}), ...limpo };
+        gravarJson(arq, atual);
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/controle') {
+        const b = await lerCorpo(req);
+        const base = pastaRun(b.slug, b.run, b.agente);
+        if (!base || !existsSync(base)) return json(res, 404, { erro: 'sessão não encontrada' });
+        if (b.acao === 'relancar') {
+          const s = lerJson(join(base, 'sessao.json'), {});
+          if (s.modo === 'tui' && s.pty) {
+            const term = terminais.get(s.pty);
+            if (!term?.vivo || s.fim) return json(res, 409, { erro: 'sessão não está rodando' });
+            term.parar(); // o hub percebe o terminal encerrado e retoma com --conversation
+            return json(res, 200, { ok: true, acao: 'relancar', pty: s.pty });
+          }
+          const pid = (s.pids || []).slice(-1)[0];
+          if (!pid || s.fim) return json(res, 409, { erro: 'sessão não está rodando' });
+          try { process.kill(pid); } catch (e) { return json(res, 409, { erro: `não consegui encerrar o pid ${pid}: ${e.message}` }); }
+          return json(res, 200, { ok: true, acao: 'relancar', pid });
+        }
+        if (b.acao === 'assumir' || b.acao === 'devolver') {
+          const s = lerJson(join(base, 'sessao.json'), {});
+          if (s.fim) return json(res, 409, { erro: 'sessão não está rodando' });
+          appendFileSync(join(base, 'controle.jsonl'), JSON.stringify({ t: new Date().toISOString(), acao: b.acao }) + '\n');
+          return json(res, 200, { ok: true, acao: b.acao });
+        }
+        if (b.acao === 'trocar') {
+          const s = lerJson(join(base, 'sessao.json'), {});
+          if (s.fim) return json(res, 409, { erro: 'sessão não está rodando' });
+          if (!MOTORES.includes(b.motor)) return json(res, 400, { erro: 'motor inválido' });
+          const modelo = b.modelo ? String(b.modelo).trim().slice(0, 120) : null;
+          if (modelo && !/^[\w./:@-]+$/.test(modelo)) return json(res, 400, { erro: 'modelo inválido' });
+          appendFileSync(join(base, 'controle.jsonl'), JSON.stringify({ t: new Date().toISOString(), acao: 'trocar', motor: b.motor, modelo }) + '\n');
+          return json(res, 200, { ok: true, acao: 'trocar', motor: b.motor, modelo });
+        }
+        if (!['mensagem', 'cutucar'].includes(b.acao)) return json(res, 400, { erro: 'ação inválida' });
+        const texto = String(b.texto || '').slice(0, 4000);
+        if (b.acao === 'mensagem' && !texto.trim()) return json(res, 400, { erro: 'mensagem vazia' });
+        appendFileSync(join(base, 'controle.jsonl'), JSON.stringify({ t: new Date().toISOString(), acao: b.acao, texto }) + '\n');
+        return json(res, 200, { ok: true, acao: b.acao });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/orq/alerta') {
+        const a = await lerCorpo(req);
+        if (!a?.codigo || !NOME.test(a.slug || '') || !NOME.test(a.agente || '')) return json(res, 400, { erro: 'alerta inválido' });
+        alertasRecentes.push({ ...a, t: new Date().toISOString() });
+        while (alertasRecentes.length > 30) alertasRecentes.shift();
+        filaAlertas.push(a);
+        clearTimeout(timerAlertas);
+        timerAlertas = setTimeout(entregarAlertas, 3000);
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/orq/enviar') {
+        const b = await lerCorpo(req);
+        const texto = String(b.texto || '').trim();
+        if (!texto || texto.length > 8000) return json(res, 400, { erro: 'texto inválido' });
+        const novo = !orq.vivo;
+        orq.envioManual = true; // este pedido já leva a instrução: o "continuar" automático não entra
+        orq.iniciar();
+        await enviarAoOrq(texto, novo);
+        orq.envioManual = false;
+        return json(res, 200, { ok: true, iniciado: novo });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/tui/reabrir') {
+        const b = await lerCorpo(req);
+        const base = pastaRun(b.slug, b.run, b.agente);
+        if (!base || !existsSync(base)) return json(res, 404, { erro: 'sessão não encontrada' });
+        const s = lerJson(join(base, 'sessao.json'), {});
+        const ehOc = s.motor === 'opencode' && /^ses_[A-Za-z0-9]+$/.test(s.sessionId || '');
+        if (!ehOc && !/^[0-9a-f-]{36}$/.test(s.sessionId || '')) return json(res, 409, { erro: 'sessão sem conversa para reabrir' });
+        const cwd = s.cwd && existsSync(s.cwd) && (dentro(s.cwd, repo) || dentro(s.cwd, raizWorktrees(repo))) ? s.cwd : repo;
+        const id = `${b.slug}.${b.run}.${b.agente}`;
+        if (terminais.get(id)?.vivo) return json(res, 200, { ok: true, id, jaAberto: true });
+        confiarPasta(cwd); // senão o agy para na pergunta "Do you trust this folder?"
+        const term = ehOc
+          ? new Terminal(id, { rotulo: `${b.agente} · histórico`, cmd: ocExe, args: [...ocPre, cwd, '--session', s.sessionId], cwd, env: envLimpo(envOpencodeTime()), sobDemanda: false })
+          : new Terminal(id, { rotulo: `${b.agente} · histórico`, cmd: agyExe, args: [...agyPre, '--agent', s.persona || 'sdlc-dev', '--conversation', s.sessionId], cwd, env: envLimpo(), sobDemanda: false });
+        term.arquivo = telaDe(id);
+        terminais.set(id, term);
+        term.iniciar();
+        return json(res, 200, { ok: true, id });
+      }
+      // ---- terminais (pty) ----
+      if (url.pathname === '/api/pty' && req.method === 'GET') return json(res, 200, { terminais: [...terminais.values()].map((x) => x.resumo()) });
+      if (url.pathname === '/api/pty/tela') {
+        const term = terminais.get(url.searchParams.get('id'));
+        return term ? json(res, 200, { ...term.resumo(), tela: term.tela(Number(url.searchParams.get('n') || 8000)) }) : json(res, 404, { erro: 'terminal não existe' });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/pty') {
+        // Só o binário do agy, numa pasta dentro do projeto: é assim que o hub abre a TUI de cada agente.
+        const b = await lerCorpo(req);
+        if (!ID_PTY.test(b.id || '') || b.id === 'orq') return json(res, 400, { erro: 'id inválido' });
+        if (!Array.isArray(b.args) || b.args.length > 40 || b.args.some((a) => typeof a !== 'string' || a.length > 2000)) return json(res, 400, { erro: 'args inválidos' });
+        if (typeof b.cwd !== 'string' || !(dentro(b.cwd, repo) || dentro(b.cwd, raizWorktrees(repo)))) return json(res, 400, { erro: 'cwd fora do projeto' });
+        const atual = terminais.get(b.id);
+        if (atual?.vivo) return json(res, 409, { erro: 'terminal já está rodando', ...atual.resumo() });
+        const term = new Terminal(b.id, { rotulo: b.rotulo || b.id, cmd: agyExe, args: [...agyPre, ...b.args], cwd: b.cwd, env: envLimpo(), sobDemanda: false });
+        if (Number.isInteger(b.cols) && Number.isInteger(b.rows)) { term.cols = b.cols; term.rows = b.rows; }
+        term.arquivo = telaDe(b.id);
+        if (atual) term.buffer = atual.buffer + '\r\n\x1b[33m─── relançado ───\x1b[0m\r\n';
+        terminais.set(b.id, term);
+        term.iniciar();
+        return json(res, 200, { ok: true, ...term.resumo() });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/terminal/imagem') {
+        // O navegador não repassa imagem ao terminal: o Estúdio salva em .agy-sdlc/imagens/ e cola o caminho
+        // (o Claude Code e o agy leem a imagem pelo caminho).
+        const id = url.searchParams.get('id') || '';
+        const term = terminais.get(id);
+        if (!term) return json(res, 404, { erro: 'terminal não existe' });
+        if (!term.vivo) return json(res, 409, { erro: 'terminal encerrado' });
+        const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[String(req.headers['content-type'] || '').split(';')[0].trim()];
+        if (!ext) return json(res, 415, { erro: 'tipo de imagem não aceito (png, jpg, gif, webp)' });
+        const dados = await lerBinario(req, 15 * 1024 * 1024);
+        if (!dados.length) return json(res, 400, { erro: 'imagem vazia' });
+        const pasta = join(repo, '.agy-sdlc', 'imagens');
+        mkdirSync(pasta, { recursive: true });
+        const arq = join(pasta, `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(3).toString('hex')}.${ext}`);
+        writeFileSync(arq, dados);
+        term.escrever(`\x1b[200~"${arq}" \x1b[201~`);
+        return json(res, 200, { ok: true, arquivo: arq });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/terminal/anexo') {
+        // Anexo da caixa de mensagem (imagem ou qualquer arquivo): grava em .agy-sdlc/anexos/ e devolve o caminho. Não
+        // escreve no terminal: a caixa manda os caminhos junto com o texto, no Enter.
+        // Do terminal do card (id) ou de um agente sem terminal (ACP: slug, run, agente).
+        const id = url.searchParams.get('id') || '';
+        const runAnexo = id ? null : pastaRun(url.searchParams.get('slug'), url.searchParams.get('run'), url.searchParams.get('agente'));
+        if (id ? !terminais.has(id) : !(runAnexo && existsSync(runAnexo))) return json(res, 404, { erro: 'terminal não existe' });
+        const nome = nomeAnexo(url.searchParams.get('nome'));
+        const dados = await lerBinario(req, LIMITE_ANEXO);
+        if (!dados.length) return json(res, 400, { erro: 'arquivo vazio' });
+        const pasta = join(repo, '.agy-sdlc', 'anexos');
+        mkdirSync(pasta, { recursive: true });
+        // A pasta se ignora sozinha: vale também para projetos adotados antes desta versão.
+        if (!existsSync(join(pasta, '.gitignore'))) writeFileSync(join(pasta, '.gitignore'), '*\n');
+        const arq = join(pasta, `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(2).toString('hex')}-${nome}`);
+        writeFileSync(arq, dados);
+        return json(res, 200, { ok: true, arquivo: arq, nome, bytes: dados.length });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/pty/escrever') {
+        const b = await lerCorpo(req);
+        const term = terminais.get(b.id);
+        if (!term || b.id === 'orq') return json(res, 404, { erro: 'terminal não existe' });
+        if (typeof b.dados !== 'string' || b.dados.length > 64000) return json(res, 400, { erro: 'dados inválidos' });
+        if (!term.vivo) return json(res, 409, { erro: 'terminal encerrado' });
+        term.escrever(b.dados);
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/pty/encerrar') {
+        const b = await lerCorpo(req);
+        const term = terminais.get(b.id);
+        if (!term || b.id === 'orq') return json(res, 404, { erro: 'terminal não existe' });
+        term.parar();
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 404, { erro: 'rota desconhecida' });
+    } catch (e) {
+      return json(res, 500, { erro: e.message });
+    }
+  });
+
+  // WebSocket do terminal (ws é dependência só do Estúdio).
+  const { WebSocketServer } = exigir('ws');
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  srv.on('upgrade', (req, socket, head) => {
+    const url = urlDoPedido(req, porta);
+    if (!url) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
+    const term = terminalDe(url.searchParams.get('id') || 'orq');
+    if (url.pathname !== '/api/terminal' || !autorizado(req, url) || !term) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
+    wss.handleUpgrade(req, socket, head, (ws) => term.anexar(ws));
+  });
+
+  await new Promise((ok, falha) => { srv.once('error', falha); srv.listen(porta, '127.0.0.1', ok); });
+  const url = `http://127.0.0.1:${porta}/?t=${token}`;
+  // Registro do servidor do projeto: o hook de início de sessão reaproveita em vez de subir outro.
+  const registro = join(repo, '.agy-sdlc', 'estudio-servidor.json');
+  if (process.env.AGY_SDLC_ESTUDIO_REGISTRAR !== '0') {
+    gravarJson(registro, { url, porta, pid: process.pid, inicio: new Date().toISOString(), ...(process.env.AGY_SDLC_UNIT ? { unit: process.env.AGY_SDLC_UNIT } : {}) }, { privado: true });
+    try { registrarProjeto(repo); } catch { /* sem portal: segue */ }
+    // Esquenta a lista de modelos do painel Time (em segundo plano; fora dos testes).
+    if (!process.env.NODE_TEST_CONTEXT) modelosDisponiveis().catch(() => {});
+  }
+  const fechar = () => {
+    for (const x of terminais.values()) x.parar();
+    srv.close();
+    // O registro fica (guarda o token para o próximo início usar o mesmo link); "no ar" é decidido pelo pid vivo.
+  };
+  process.once('SIGINT', () => { fechar(); process.exit(0); });
+  process.once('SIGTERM', () => { fechar(); process.exit(0); });
+  return { url, token, porta, fechar, srv };
+}
+
+/** Primeira porta livre a partir de `inicio`. */
+export async function portaLivre(inicio = 4710, quantas = 30) {
+  const { createServer: cs } = await import('node:net');
+  for (let p = inicio; p < inicio + quantas; p++) {
+    const livre = await new Promise((ok) => { const s = cs(); s.once('error', () => ok(false)); s.listen(p, '127.0.0.1', () => s.close(() => ok(true))); });
+    if (livre) return p;
+  }
+  throw new Error(`nenhuma porta livre entre ${inicio} e ${inicio + quantas - 1}`);
+}
+
+/** Estúdio já rodando para este projeto? Confere o pid e se a página responde. */
+export async function estudioAtivo(repo) {
+  let r;
+  try { r = lerJson(join(repo, '.agy-sdlc', 'estudio-servidor.json'), null); } catch { return null; }
+  if (!r?.pid || !r?.porta) return null;
+  try { process.kill(r.pid, 0); } catch { return null; }
+  try { const resp = await fetch(`http://127.0.0.1:${r.porta}/`, { signal: AbortSignal.timeout(1500) }); if (resp.status !== 200) return null; } catch (e) {
+    // Processo vivo que só demorou a responder está ocupado, não parado. Tratar como parado fazia o portal responder 503
+    // a um Estúdio vivo e a varredura de órfãos matar os agentes dele. Parado é conexão recusada ou processo morto.
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return { ...r, ocupado: true };
+    return null;
+  }
+  return r;
+}
