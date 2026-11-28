@@ -12,11 +12,22 @@
   const estadoDe = (e) => (e ? t(`estado.${e}`) : '');
   const etapaDe = (e) => { const k = `etapa.${e}`; const v = t(k); return v === k ? e : v; };
   const NS = 'http://www.w3.org/2000/svg';
+  const NOTAS_FIO = ['♪', '♫', '♩'];
 
   // Prefixo do Estúdio: "/" direto na porta, "/<projeto>/" atrás do portal. Tudo que a página pede é relativo a ele,
   // e o que fica guardado no navegador leva o prefixo (vários projetos dividem a mesma origem no portal).
   const BASE = location.pathname.replace(/[^/]*$/, '') || '/';
-  if (BASE !== '/') { const v = document.getElementById('voltar-portal'); if (v) v.hidden = false; }
+  if (BASE !== '/') {
+    const v = document.getElementById('voltar-portal');
+    if (v) {
+      v.hidden = false;
+      // Sair do estúdio: as notas tocam antes de a página trocar.
+      v.addEventListener('click', (e) => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0 || !soltarNotas(v)) return;
+        e.preventDefault(); setTimeout(() => { location.href = v.href; }, 420);
+      });
+    }
+  }
   const CHAVE = BASE === '/' ? 'estudio' : `estudio${BASE.replace(/\/+$/, '').replace(/\//g, '-')}`;
 
   // ---------- token (vem na URL uma vez; depois fica só na aba) ----------
@@ -93,11 +104,15 @@
       if (f.ativo) p.setAttribute('class', 'ativo');
       caminhos.push(p);
       if (f.ativo && !estado.arrastando) {
-        const bola = document.createElementNS(NS, 'circle');
-        bola.setAttribute('r', '5'); bola.setAttribute('fill', 'var(--laranja)');
-        const m = document.createElementNS(NS, 'animateMotion');
-        m.setAttribute('dur', '1.5s'); m.setAttribute('repeatCount', 'indefinite'); m.setAttribute('path', c.d);
-        bola.appendChild(m); caminhos.push(bola);
+        // Mensagem em trânsito: notas correm pelo fio, de quem fala para quem ouve.
+        NOTAS_FIO.forEach((sinal, i) => {
+          const nota = document.createElementNS(NS, 'text');
+          nota.setAttribute('class', 'nota-fio'); nota.setAttribute('text-anchor', 'middle'); nota.setAttribute('dy', i % 2 ? '-5' : '11');
+          nota.textContent = sinal;
+          const m = document.createElementNS(NS, 'animateMotion');
+          m.setAttribute('dur', '2.7s'); m.setAttribute('begin', `-${(i * 0.9).toFixed(1)}s`); m.setAttribute('repeatCount', 'indefinite'); m.setAttribute('path', c.d);
+          nota.appendChild(m); caminhos.push(nota);
+        });
       }
       if (f.rotulo) { const r = el('div', 'rotulo', f.rotulo); r.style.left = `${c.lx}px`; r.style.top = `${c.ly}px`; novosRotulos.push(r); }
     }
@@ -311,6 +326,72 @@
   }
   function esconderAjuda() { dica.hidden = true; }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') esconderAjuda(); });
+
+  // ---------- dica dos botões de ícone ----------
+  // Qualquer elemento com data-dica (texto) ou data-dica-chave (chave do i18n). A primeira espera um instante;
+  // passando de um botão ao vizinho, a seguinte troca na hora.
+  const dicaBotao = el('div', 'dica-botao'); dicaBotao.setAttribute('role', 'tooltip'); document.body.append(dicaBotao);
+  let dicaAlvo = null, dicaEspera = 0, dicaQuente = 0;
+  const textoDica = (a) => (a.dataset.dicaChave ? t(a.dataset.dicaChave) : a.dataset.dica || a.getAttribute('aria-label') || '');
+  function mostrarDica(a) {
+    const texto = textoDica(a);
+    if (!texto || a.getAttribute('aria-expanded') === 'true') return;
+    dicaBotao.textContent = texto;
+    const r = a.getBoundingClientRect(); const w = dicaBotao.offsetWidth; const h = dicaBotao.offsetHeight;
+    const x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
+    const abaixo = r.bottom + 10 + h <= window.innerHeight;
+    dicaBotao.style.left = `${x}px`; dicaBotao.style.top = `${abaixo ? r.bottom + 10 : r.top - h - 10}px`;
+    dicaBotao.style.setProperty('--seta', `${r.left + r.width / 2 - x}px`);
+    dicaBotao.classList.toggle('acima', !abaixo);
+    dicaBotao.classList.toggle('na-hora', Date.now() - dicaQuente < 400);
+    dicaBotao.classList.add('visivel');
+  }
+  function esconderDica() {
+    clearTimeout(dicaEspera);
+    if (dicaBotao.classList.contains('visivel')) dicaQuente = Date.now();
+    dicaBotao.classList.remove('visivel'); dicaAlvo = null;
+  }
+  function pedirDica(a, espera) {
+    if (a === dicaAlvo) return;
+    esconderDica(); dicaAlvo = a;
+    if (!espera || Date.now() - dicaQuente < 400) mostrarDica(a); else dicaEspera = setTimeout(() => mostrarDica(a), 350);
+  }
+  const comDica = (e) => e.target.closest?.('[data-dica], [data-dica-chave]');
+  document.addEventListener('pointerover', (e) => { if (e.pointerType === 'touch') return; const a = comDica(e); if (a) pedirDica(a, true); else if (dicaAlvo) esconderDica(); });
+  document.addEventListener('focusin', (e) => { const a = comDica(e); if (a?.matches(':focus-visible')) pedirDica(a, false); });
+  document.addEventListener('focusout', esconderDica);
+  document.addEventListener('pointerdown', esconderDica, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') esconderDica(); });
+  window.addEventListener('blur', esconderDica);
+
+  // ---------- notas musicais e código ----------
+  // O Batuta rege: ao ligar o som ou sair do estúdio, notas e símbolos de código saltam do botão.
+  const SINAIS = ['♪', '{', '♫', '</>', '♩', '}', '♬', ';', '♪'];
+  const TONS = ['#d4a24c', '#f3ece0', '#e89b80', '#749bff'];
+  function soltarNotas(origem) {
+    if (!origem?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    const r = origem.getBoundingClientRect();
+    const cx = r.left + r.width / 2; const cy = r.top + r.height / 2;
+    const desce = cy < window.innerHeight / 2 ? 1 : -1;
+    SINAIS.forEach((s, i) => {
+      const n = el('span', 'nota-solta'); n.textContent = s; n.setAttribute('aria-hidden', 'true');
+      if (s.length > 1 || '{};'.includes(s)) n.classList.add('codigo');
+      n.style.left = `${cx}px`; n.style.top = `${cy}px`; n.style.color = TONS[i % TONS.length];
+      document.body.append(n);
+      const ang = Math.PI * (0.12 + 0.76 * ((i * 5) % SINAIS.length) / (SINAIS.length - 1));
+      const dist = 54 + ((i * 37) % 48);
+      const dx = Math.cos(ang) * dist * 1.25; const dy = Math.sin(ang) * dist * desce;
+      const giro = ((i % 2) ? 1 : -1) * (12 + (i * 7) % 20);
+      const anim = n.animate([
+        { transform: 'translate(-50%, -50%) scale(.6) rotate(0deg)', opacity: 0 },
+        { opacity: 1, offset: 0.18 },
+        { opacity: 1, offset: 0.7 },
+        { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(1) rotate(${giro}deg)`, opacity: 0 },
+      ], { duration: 1050 + (i % 3) * 120, delay: i * 30, easing: 'cubic-bezier(.23, 1, .32, 1)', fill: 'both' });
+      anim.onfinish = anim.oncancel = () => n.remove();
+    });
+    return true;
+  }
 
   // ---------- cards ----------
   const cards = new Map();
@@ -1036,24 +1117,140 @@
     r.replaceChildren(...itens);
   }
 
-  // ---------- avatares das sessões (DiceBear "gaze", gerados pelo servidor) ----------
-  // Um elemento por sessão, reaproveitado entre atualizações (senão o movimento reinicia a cada SSE).
-  // A imagem só é trocada quando o ritmo muda: trabalhando = rápido, entregue = calmo.
+  // ---------- avatares das sessões (pixel, desenhados aqui) ----------
+  // Os mesmos personagens do site: mascote do Claude Code, arco do Antigravity e bloco do OpenCode; o hub é a batuta.
+  // Um canvas de 44 px por sessão, reaproveitado entre atualizações. Cada um tem o seu relógio: olha para os lados,
+  // pisca e, de vez em quando, pula, acena ou se inclina. Trabalhando, balança mais rápido.
   const avatares = new Map();
+  const semMovimento = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const entreN = (a, b) => a + Math.random() * (b - a);
+  const TERRA = '#D97757', TERRA_L = '#EB9675', TERRA_S = '#B85F40', OLHO = '#1c070b', LUZ = '#fff6df';
+  const RAMPA = ['#345cf0', '#327cf6', '#2ca0ec', '#2abea0', '#76ce52', '#ecd03e', '#f6a83a', '#f2763a', '#e84c40', '#d63856'];
+  // Arco do Antigravity numa grade de 17 x 19 (pixel de 2): a mesma forma do site, amostrada.
+  const noArco = (ux, uy) => {
+    if (ux < 0 || uy < 0 || ux > 16 || uy > 18) return false;
+    const x = ux * 46 / 16, y = uy * 51 / 18, dx = Math.abs(x - 23), v = y / 51;
+    let hw = 10 + 14 * Math.pow(v, 0.72);
+    if (y < 12) hw = Math.min(hw, Math.sqrt(Math.max(0, 169 - (12 - y) * (12 - y))) + 1.5);
+    if (dx > hw) return false;
+    return !(y >= 29 && dx < 2 + 9 * Math.pow((y - 29) / 23, 0.7));
+  };
+  const DESENHOS = {
+    claude(g, q, s) {
+      const x = 4 + s.dx, y = 9 + s.dy;
+      q(x + 6, y + 3, 24, 15, TERRA); q(x + 6, y + 3, 24, 2, TERRA_L); q(x + 6, y + 16, 24, 2, TERRA_S); q(x + 28, y + 5, 2, 11, '#C96B4B');
+      q(x, y + 9, 6, 6, TERRA); q(x, y + 9, 6, 1, TERRA_L); q(x, y + 14, 6, 1, TERRA_S);
+      const by = y + 9 - s.braco;
+      q(x + 30, by, 6, 6, TERRA); q(x + 30, by, 6, 1, TERRA_L); q(x + 30, by + 5, 6, 1, TERRA_S);
+      [9, 13, 20, 24].forEach((lx, i) => { const sobe = s.passo && i % 2 === s.passo - 1 ? 1 : 0; q(x + lx, y + 18, 3, 6 - sobe, TERRA); q(x + lx, y + 22 - sobe, 3, 2, TERRA_S); });
+      for (const ex of [12, 22]) {
+        if (s.pisca) q(x + ex, y + 9, 3, 1, OLHO);
+        else { q(x + ex + s.ox, y + 6 + s.oy, 3, 6, OLHO); q(x + ex + s.ox + (s.ox > 0 ? 2 : 0), y + 6 + s.oy, 1, 2, LUZ); }
+      }
+    },
+    antigravity(g, q, s) {
+      const x = 5 + s.dx, y = 4 + s.dy;
+      for (let uy = 0; uy < 19; uy++) for (let ux = 0; ux < 17; ux++) {
+        if (!noArco(ux, uy)) continue;
+        const borda = !noArco(ux - 1, uy) || !noArco(ux + 1, uy) || !noArco(ux, uy - 1);
+        q(x + ux * 2, y + uy * 2, 2, 2, RAMPA[Math.min(9, Math.floor(ux * 10 / 17))]);
+        if (borda) q(x + ux * 2, y + uy * 2, 2, 2, 'rgba(26, 8, 22, .45)');
+      }
+      q(x + 10, y + 4, 4, 2, 'rgba(255, 255, 255, .5)');
+      for (const ex of [12, 20]) {
+        if (s.pisca) q(x + ex, y + 12, 3, 1, OLHO);
+        else { q(x + ex + s.ox, y + 9 + s.oy, 3, 5, OLHO); q(x + ex + s.ox + (s.ox > 0 ? 2 : 0), y + 9 + s.oy, 1, 2, LUZ); }
+      }
+    },
+    opencode(g, q, s) {
+      const x = 8 + s.dx, y = 4 + s.dy;
+      q(x, y, 28, 36, '#0b0808'); q(x + 1, y + 1, 26, 34, '#151111'); q(x + 1, y + 1, 26, 1, '#2c2525');
+      q(x + 4, y + 4, 20, 28, '#f3ece0'); q(x + 22, y + 4, 2, 28, '#cfc6b4'); q(x + 4, y + 30, 20, 2, '#cfc6b4'); q(x + 4, y + 4, 20, 1, '#fff');
+      q(x + 8, y + 8, 12, 8, '#151111'); q(x + 8, y + 16, 12, 12, '#5a5858'); q(x + 8, y + 16, 12, 1, '#757272'); q(x + 18, y + 17, 2, 11, '#4a4848');
+      for (const ex of [10, 15]) {
+        if (s.pisca) q(x + ex, y + 12, 3, 1, LUZ);
+        else { q(x + ex + s.ox, y + 10 + s.oy, 3, 4, LUZ); q(x + ex + s.ox + (s.ox > 0 ? 2 : 0), y + 11 + s.oy, 1, 2, '#151111'); }
+      }
+    },
+    hub(g, q, s) {
+      const x = 6 + s.dx, y = 6 + s.dy;
+      q(x + 2, y, 28, 32, '#1c070b'); q(x, y + 2, 32, 28, '#1c070b'); q(x + 2, y + 1, 28, 1, '#3a1119');
+      // A batuta marca o tempo: gira em torno do cabo. Da ponta saem notas, que sobem e somem.
+      const a = -Math.PI / 4 + s.giro, cx = x + 9, cy = y + 23;
+      if (s.notas) {
+        const px = cx + Math.cos(a) * 19, py = cy + Math.sin(a) * 19;
+        for (let i = 0; i < 2; i++) {
+          const p = (s.t * 0.42 + i * 0.5) % 1;
+          const nx = Math.round(px + (i ? 3 : -5) + Math.sin(p * 6.3 + i * 2) * 2), ny = Math.round(py - 2 - p * 11);
+          g.globalAlpha = p < 0.15 ? p / 0.15 : Math.max(0, 1 - (p - 0.45) / 0.55);
+          const c = i ? '#d4a24c' : '#f3ece0';
+          q(nx, ny, 2, 2, c); q(nx + 2, ny - 5, 1, 6, c); q(nx + 3, ny - 5, 2, 1, c); q(nx + 4, ny - 4, 1, 2, c);
+        }
+        g.globalAlpha = 1;
+      }
+      for (let i = 0; i < 20; i++) { const cabo = i < 6; q(Math.round(cx + Math.cos(a) * i) - (cabo ? 1 : 0), Math.round(cy + Math.sin(a) * i) - (cabo ? 1 : 0), cabo ? 4 : 2, cabo ? 4 : 2, cabo ? '#d4a24c' : '#f3ece0'); }
+    },
+  };
+  function novoAvatar(tipo) {
+    const cv = el('canvas'); cv.width = 44; cv.height = 44; cv.setAttribute('aria-hidden', 'true');
+    return { cv, g: cv.getContext('2d'), tipo, ritmo: 'normal', fase: Math.random() * 10, ox: 0, oy: 0, olhar: entreN(0.5, 2.5), piscar: entreN(1, 4), pisca: 0, acao: null, fimAcao: 0, proxima: entreN(2, 7), ultimo: '' };
+  }
+  function desenharAvatar(a, t, dt) {
+    const trabalha = a.ritmo === 'rapido';
+    if (!semMovimento) {
+      a.olhar -= dt; a.piscar -= dt; a.proxima -= dt; a.pisca = Math.max(0, a.pisca - dt);
+      if (a.olhar <= 0) { a.ox = Math.round(entreN(-1.4, 1.4)); a.oy = Math.round(entreN(-1.2, 1.2)); a.olhar = entreN(0.7, trabalha ? 1.8 : 3.6); }
+      if (a.piscar <= 0) { a.pisca = 0.14; a.piscar = entreN(2.2, 6); }
+      if (a.acao && t > a.fimAcao) a.acao = null;
+      if (a.proxima <= 0) { a.acao = ['pulo', 'aceno', 'inclina', 'passos'][Math.floor(Math.random() * 4)]; a.fimAcao = t + entreN(0.8, 1.5); a.proxima = entreN(trabalha ? 2.5 : 4, trabalha ? 6 : 11); }
+    }
+    const tt = t + a.fase; const hz = trabalha ? 4 : a.ritmo === 'calmo' ? 0.5 : 0.9;
+    const s = { ox: a.ox, oy: a.oy, pisca: a.pisca > 0, dx: 0, dy: semMovimento ? 0 : (Math.floor(tt * hz) % 2 ? -1 : 0), braco: 0, passo: 0, t: tt, notas: !semMovimento && (a.fixo || trabalha), giro: semMovimento ? 0 : Math.sin(tt * (trabalha ? 6 : 2)) * (trabalha ? 0.32 : 0.12) };
+    if (a.acao === 'pulo') s.dy = -Math.round(Math.abs(Math.sin((a.fimAcao - t) * 7)) * 3);
+    else if (a.acao === 'aceno') { s.braco = 4 + (Math.floor(tt * 7) % 2) * 2; s.giro += 0.3; }
+    else if (a.acao === 'inclina') s.dx = Math.round(Math.sin((a.fimAcao - t) * 5) * 2);
+    else if (a.acao === 'passos') { s.passo = 1 + (Math.floor(tt * 6) % 2); s.dx = s.passo === 1 ? -1 : 1; }
+    const chave = `${s.ox},${s.oy},${s.pisca},${s.dx},${s.dy},${s.braco},${s.passo},${s.giro.toFixed(2)},${s.notas ? Math.floor(tt * 12) : ''}`;
+    if (chave === a.ultimo) return;
+    a.ultimo = chave;
+    a.g.clearRect(0, 0, 44, 44);
+    const q = (x, y, w, h, c) => { a.g.fillStyle = c; a.g.fillRect(x, y, w, h); };
+    if (!a.fixo) q(12, 40, 20, 2, 'rgba(0, 0, 0, .28)');
+    (DESENHOS[a.tipo] || DESENHOS.hub)(a.g, q, s);
+  }
+  let relogioAvatar = 0, lacoAvatar = 0;
+  function animarAvatares(agora) {
+    lacoAvatar = requestAnimationFrame(animarAvatares);
+    if (agora - relogioAvatar < 80) return; // ~12 quadros por segundo: passo de pixel art
+    const dt = Math.min(0.25, (agora - relogioAvatar) / 1000); relogioAvatar = agora;
+    if (document.hidden) return;
+    for (const a of avatares.values()) if (a.cv.isConnected) desenharAvatar(a, agora / 1000, dt);
+    if (logoBatuta) desenharAvatar(logoBatuta, agora / 1000, dt);
+  }
+  // Logo do topo: a mesma batuta, sempre soltando notas. Fica fora do mapa, que é limpo junto com as sessões.
+  let logoBatuta = null;
+  {
+    const lugar = $('#logo-batuta');
+    if (lugar) {
+      logoBatuta = novoAvatar('hub'); logoBatuta.fixo = true; logoBatuta.proxima = Infinity;
+      lugar.replaceChildren(logoBatuta.cv);
+      desenharAvatar(logoBatuta, performance.now() / 1000, 0);
+      if (!semMovimento && !lacoAvatar) lacoAvatar = requestAnimationFrame(animarAvatares);
+    }
+  }
   const ritmoDe = (estadoNo) => (estadoNo === 'ativo' ? 'rapido' : ['ok', 'concluido'].includes(estadoNo) ? 'calmo' : 'normal');
   function avatarDe(n, onde = 'lista') {
     const chave = `${onde}|${n.id}`;
+    const tipo = marcaDe(n) || 'hub';
     let a = avatares.get(chave);
-    if (!a) {
-      const caixa = el('span', 'avatar');
-      const img = el('img'); img.alt = ''; img.width = 44; img.height = 44; img.decoding = 'async';
-      img.onerror = () => { caixa.classList.add('sem-imagem'); };
-      caixa.append(img, el('span', 'status'));
-      a = { caixa, img, ritmo: null };
+    if (!a || a.tipo !== tipo) {
+      a = novoAvatar(tipo);
+      a.caixa = el('span', 'avatar'); a.caixa.append(a.cv, el('span', 'status'));
       avatares.set(chave, a);
+      desenharAvatar(a, performance.now() / 1000, 0);
+      if (!semMovimento && !lacoAvatar) lacoAvatar = requestAnimationFrame(animarAvatares);
     }
-    const ritmo = ritmoDe(n.estado);
-    if (a.ritmo !== ritmo) { a.ritmo = ritmo; a.img.src = `avatar?seed=${encodeURIComponent(`${n.id}-${n.motor}`)}&ritmo=${ritmo}&r=${Math.random().toString(36).slice(2, 8)}`; }
+    a.ritmo = ritmoDe(n.estado);
     a.caixa.dataset.estado = n.estado;
     a.caixa.title = `${tituloDe(n)}: ${statusDe(n)}`;
     return a.caixa;
@@ -1239,9 +1436,9 @@
   // ---------- som, notificações e nascimento de sessões ----------
   let audio = null;
   let somLigado = lembrado('som', true);
-  const atualizarBotaoSom = () => { const b = $('#som'); if (b) { b.setAttribute('aria-pressed', String(somLigado)); b.title = t(somLigado ? 'som.on' : 'som.off'); b.classList.toggle('desligado', !somLigado); } };
+  const atualizarBotaoSom = () => { const b = $('#som'); if (b) { b.setAttribute('aria-pressed', String(somLigado)); b.dataset.dica = t(somLigado ? 'som.on' : 'som.off'); b.classList.toggle('desligado', !somLigado); } };
   document.addEventListener('pointerdown', () => { if (!audio) try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; } }, { once: false });
-  $('#som')?.addEventListener('click', () => { somLigado = !somLigado; lembrar('som', somLigado); atualizarBotaoSom(); if (somLigado) tocar('abrir'); });
+  $('#som')?.addEventListener('click', () => { somLigado = !somLigado; lembrar('som', somLigado); atualizarBotaoSom(); if (somLigado) { tocar('abrir'); soltarNotas($('#som')); } });
   atualizarBotaoSom();
   /** Toques sintetizados (sem arquivo): 'abrir' = subida suave, 'fim' = dois tons, 'alerta' = tom grave. */
   function tocar(tipo) {

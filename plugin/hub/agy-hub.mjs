@@ -244,7 +244,7 @@ const comandos = {
     }
 
     // Instalação limpa pelo marketplace não traz node_modules: instala na primeira vez (uma vez por versão do plugin).
-    const temDeps = () => ['@lydell/node-pty', 'ws', '@dicebear/core'].every((d) => ex(join(pasta, 'node_modules', ...d.split('/'))));
+    const temDeps = () => ['@lydell/node-pty', 'ws'].every((d) => ex(join(pasta, 'node_modules', ...d.split('/'))));
     if (!temDeps()) {
       const { spawnSync } = await import('node:child_process');
       process.stderr.write('Estúdio: instalando dependências na primeira vez (node-pty, ws, xterm)…\n');

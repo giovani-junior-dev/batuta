@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Projetos · agy-sdlc</title>
-<link rel="icon" href="marcas/antigravity.svg" type="image/svg+xml">
+<title>Projetos · Batuta</title>
+<link rel="icon" href="marcas/batuta.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <style>
@@ -32,10 +32,12 @@
   .barra { position: sticky; top: 0; z-index: 30; background: rgba(9,12,17,.62); backdrop-filter: blur(20px) saturate(160%); -webkit-backdrop-filter: blur(20px) saturate(160%); border-bottom: 1px solid transparent; transition: border-color .2s, background .2s; }
   .barra.rolou { border-bottom-color: rgba(255,255,255,.06); background: rgba(9,12,17,.78); }
   .topo { max-width: 1120px; margin: 0 auto; padding: 14px 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-  .logos { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--borda); }
-  .logos img { display: block; width: 22px; height: 22px; }
-  .logos img.oc { border-radius: 5px; }
-  .logos .mais { color: var(--apagado); font-size: 12px; font-weight: 700; }
+  .marca-batuta { position: relative; display: block; width: 34px; height: 34px; flex: none; }
+  .marca-batuta img { display: block; width: 34px; height: 34px; border-radius: 8px; }
+  .marca-batuta .nota { position: absolute; left: 24px; top: -2px; font-size: 12px; line-height: 1; color: #f3ece0; opacity: 0; pointer-events: none; animation: nota-sobe 2.4s ease-out infinite; }
+  .marca-batuta .nota + .nota { left: 30px; color: #d4a24c; animation-delay: 1.2s; }
+  @keyframes nota-sobe { 0% { opacity: 0; transform: translate(0, 4px); } 15% { opacity: 1; } 60% { opacity: .9; } 100% { opacity: 0; transform: translate(4px, -16px); } }
+  @media (prefers-reduced-motion: reduce) { .marca-batuta .nota { display: none; } }
   .titulo h1 { margin: 0; font-size: 22px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em; }
   .titulo p { margin: 1px 0 0; font-size: 12.5px; letter-spacing: .01em; color: var(--mut); }
   .cresce { flex: 1; }
@@ -175,10 +177,10 @@
 </svg>
 
 <header class="barra" id="barra"><div class="topo">
-    <span class="logos" aria-hidden="true">
-      <img src="marcas/claude.svg" alt=""><span class="mais">+</span><img src="marcas/antigravity.svg" alt=""><span class="mais">+</span><img src="marcas/opencode.svg" alt="" class="oc">
+    <span class="marca-batuta" aria-hidden="true">
+      <img src="marcas/batuta.svg" alt="" width="34" height="34"><span class="nota">♪</span><span class="nota">♫</span>
     </span>
-    <div class="titulo"><h1>Projetos</h1><p id="subtitulo">Estúdios do agy-sdlc</p></div>
+    <div class="titulo"><h1>Projetos</h1><p id="subtitulo">Estúdios do Batuta</p></div>
     <span class="cresce"></span>
     <button class="btn fantasma" id="btn-ajuda" type="button"><svg class="ic"><use href="#i-ajuda"/></svg><span class="rot">Ajuda</span></button>
     <button class="btn primario" id="btn-novo" type="button"><svg class="ic"><use href="#i-mais"/></svg><span class="rot">Novo projeto</span></button>

@@ -2,6 +2,26 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.28.1] - 2026-11-28
+
+### Alterado
+- **Portal com a marca Batuta.** A lista de projetos mostra a batuta soltando notas no lugar dos três logos, e o título e o ícone da aba passaram a dizer Batuta.
+
+## [0.28.0] - 2026-11-28
+
+### Adicionado
+- **Marca Batuta no Estúdio.** O topo mostra a batuta em pixel, que marca o tempo e solta notas, e o nome Batuta no lugar dos três logos; o ícone da aba também mudou.
+- **Dica própria nos botões de ícone.** Passar o mouse ou focar pelo teclado mostra o nome do menu numa etiqueta, sem o tooltip padrão do navegador.
+- **Avatares em pixel.** As sessões aparecem com os personagens do site: o mascote do Claude Code no orquestrador, o arco do Antigravity nos agentes agy, o bloco do OpenCode e a batuta no hub. Cada um olha para os lados, pisca e faz movimentos sorteados; trabalhando, balança mais rápido. São desenhados no navegador, então a dependência `@dicebear` saiu.
+- **Notas nos fios.** A mensagem em trânsito entre duas sessões virou notas musicais correndo pelo fio, no lugar da bolinha.
+- **Notas musicais com código.** Ao ligar o som ou voltar para a lista de projetos, notas e símbolos de código saltam do botão. Respeita a preferência de movimento reduzido.
+
+### Alterado
+- **Métricas e Time só com ícone.** Os botões do topo (máquina, métricas, time e som) perderam a borda e o fundo.
+
+### Corrigido
+- **Atividade longa do orquestrador ainda ocupava o topo.** O indicador "ao vivo" agora tem no máximo 300 px.
+
 ## [0.27.0] - 2026-11-27
 
 Lançamento público como **Batuta**, com as correções da auditoria de segurança.

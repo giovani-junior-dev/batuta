@@ -11,7 +11,6 @@ import { demandas, detalheAgente, grafoDemanda, grafoVazio } from './modelo.mjs'
 import { listarEvidencias } from '../hub/lib/evidencias.mjs';
 import { homeAgy, registrarProjeto } from '../hub/lib/projetos.mjs';
 import { sistema } from '../hub/lib/sistema.mjs';
-import { avatarSvg } from './avatar.mjs';
 import { painelOrquestrador } from './painel-orq.mjs';
 import { versionado } from '../hub/lib/confiados.mjs';
 import { ehLimite, envDoPerfil, listarPerfis, rotuloDe, semProvedor } from './perfis.mjs';
@@ -38,6 +37,7 @@ const ESTATICOS = {
   '/estudio.css': join(AQUI, 'public', 'estudio.css'),
   '/i18n.js': join(AQUI, 'public', 'i18n.js'),
   '/monitor.js': join(AQUI, 'public', 'monitor.js'),
+  '/marcas/batuta.svg': join(AQUI, 'public', 'marcas', 'batuta.svg'),
   '/marcas/claude.svg': join(AQUI, 'public', 'marcas', 'claude.svg'),
   '/marcas/antigravity.svg': join(AQUI, 'public', 'marcas', 'antigravity.svg'),
   '/marcas/opencode.svg': join(AQUI, 'public', 'marcas', 'opencode.svg'),
@@ -637,16 +637,6 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
         if (!existsSync(arq)) return json(res, 500, { erro: `falta ${url.pathname} (rode npm install em plugin/estudio)` });
         res.writeHead(200, { 'content-type': TIPOS[extname(arq)] || 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'" });
         return res.end(readFileSync(arq));
-      }
-      if (req.method === 'GET' && url.pathname === '/avatar') {
-        // Público como os estáticos: só desenha um rosto a partir do nome da sessão.
-        const seed = url.searchParams.get('seed') || '';
-        const ritmo = url.searchParams.get('ritmo') || 'normal';
-        if (!NOME.test(seed) || !['rapido', 'normal', 'calmo'].includes(ritmo)) return json(res, 400, { erro: 'avatar inválido' });
-        const svg = await avatarSvg(seed, ritmo);
-        if (!svg) return json(res, 404, { erro: 'avatares indisponíveis (rode npm install em plugin/estudio)' });
-        res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" });
-        return res.end(svg);
       }
       if (!url.pathname.startsWith('/api/')) return json(res, 404, { erro: 'nao encontrado' });
       if (!autorizado(req, url)) return json(res, 403, { erro: 'token ou origem inválidos' });
