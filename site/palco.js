@@ -40,7 +40,7 @@
   const ESCALA = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25];
 
   // ---------- ensaio ----------
-  const ALVO = { podio: [1005, 600], dev1: [590, 670], dev2: [1450, 670], revisor: [540, 497], tester: [1000, 441], doc: [1440, 491] };
+  const ALVO = { podio: [1000, 600], dev1: [372, 670], dev2: [1628, 670], revisor: [530, 497], tester: [1000, 497], doc: [1470, 497] };
   const porChave = (sel) => Object.fromEntries([...document.querySelectorAll(sel)].map((e) => [e.dataset.k, e]));
   const luz = porChave('.luz'), placa = porChave('.placa');
   const erro = document.querySelector('.erro');
@@ -77,20 +77,21 @@
     legenda.classList.add('troca'); later(() => { escrever(p); legenda.classList.remove('troca'); }, 180);
   }
   function aplicar(p) {
-    apontar(p.aim); enquadrar(p.final ? null : p.aim); foco = p.final ? null : p.aim;
+    apontar(p.aim); hero.dataset.aim = p.aim; enquadrar(p.final ? null : p.aim); foco = p.final ? null : p.aim;
     Object.keys(luz).forEach((k) => { luz[k].classList.remove('tocando'); if (placa[k]) placa[k].classList.remove('tocando'); });
     (p.lit || []).forEach((k) => { luz[k].classList.add('tocando'); if (placa[k]) placa[k].classList.add('tocando'); });
     (p.done || []).forEach((k) => luz[k].classList.add('feito'));
     if (p.erro) { erro.classList.add('on'); placa.dev2.classList.add('errado'); nota(311.13, 0, .8, .05, 'sawtooth'); nota(329.63, 0, .8, .045, 'sawtooth'); }
     if (p.limpa) { erro.classList.remove('on'); placa.dev2.classList.remove('errado'); }
-    if (p.final) hero.classList.add('final');
+    // Desfecho: depois do acorde final a luz baixa e o título entra no centro do palco.
+    if (p.final) { hero.classList.add('final'); if (reduz) hero.classList.add('desfecho'); else later(() => hero.classList.add('desfecho'), 2000); }
     (p.n || []).forEach((i, j) => nota(ESCALA[i], j * 0.07));
     if (p.acorde) [0, 2, 3, 5].forEach((i, j) => nota(ESCALA[i], j * 0.06, 2.6, .05));
     dizer(p);
   }
   function ensaiar() {
     timers.forEach(clearTimeout); timers = [];
-    hero.classList.remove('final'); erro.classList.remove('on'); placa.dev2.classList.remove('errado'); legenda.classList.remove('troca');
+    hero.classList.remove('final', 'desfecho'); erro.classList.remove('on'); placa.dev2.classList.remove('errado'); legenda.classList.remove('troca');
     Object.values(luz).forEach((e) => e.classList.remove('tocando', 'feito'));
     if (reduz) { PASSOS.forEach(aplicar); return; }
     let i = 0;

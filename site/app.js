@@ -1,19 +1,20 @@
 // Idioma, barra do topo, menu, copiar comandos e changelog. Sem dependências.
 (() => {
   const raiz = document.documentElement;
-  const guardar = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
-  const ler = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 
-  // Idioma: inglês por padrão; a escolha feita no botão fica salva.
-  const definirIdioma = (l, salvar) => {
-    raiz.dataset.lang = l; raiz.lang = l === 'pt' ? 'pt-BR' : 'en';
-    document.title = raiz.dataset[l === 'pt' ? 'titlePt' : 'titleEn'] || document.title;
-    document.querySelectorAll('[data-set-lang]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.setLang === l)));
-    if (salvar) guardar('batuta-idioma', l);
-    document.dispatchEvent(new CustomEvent('batuta:idioma', { detail: l }));
-  };
-  document.querySelectorAll('[data-set-lang]').forEach((b) => b.addEventListener('click', () => definirIdioma(b.dataset.setLang, true)));
-  definirIdioma(ler('batuta-idioma') === 'pt' ? 'pt' : 'en', false);
+  // Idioma: cada língua tem a sua URL (/ em inglês, /pt/ em português). O botão leva para a mesma página na outra.
+  const base = new URL('.', document.currentScript.src);
+  const idioma = raiz.dataset.lang === 'pt' ? 'pt' : 'en';
+  document.querySelectorAll('[data-set-lang]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.setLang === idioma));
+    b.addEventListener('click', () => {
+      const l = b.dataset.setLang;
+      if (l === idioma) return;
+      const pagina = location.pathname.split('/').pop();
+      location.href = new URL((l === 'pt' ? 'pt/' : '') + pagina + location.hash, base).href;
+    });
+  });
+  document.dispatchEvent(new CustomEvent('batuta:idioma', { detail: idioma }));
 
   // Barra do topo: transparente sobre a cortina, sólida depois de rolar.
   const nav = document.getElementById('nav');
@@ -31,8 +32,8 @@
   // Copiar comandos.
   document.querySelectorAll('[data-copiar]').forEach((b) => b.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(b.parentElement.querySelector('code').textContent); } catch { return; }
-    const [en, pt] = b.querySelectorAll('span');
-    const trocar = (a, c) => { b.classList.add('trocando'); setTimeout(() => { en.textContent = a; pt.textContent = c; b.classList.remove('trocando'); }, 120); };
+    const en = b.querySelector('[lang="en"]'), pt = b.querySelector('[lang="pt"]');
+    const trocar = (a, c) => { b.classList.add('trocando'); setTimeout(() => { if (en) en.textContent = a; if (pt) pt.textContent = c; b.classList.remove('trocando'); }, 120); };
     clearTimeout(b._t); b.classList.add('copiado'); trocar('Copied', 'Copiado');
     b._t = setTimeout(() => { b.classList.remove('copiado'); trocar('Copy', 'Copiar'); }, 1600);
   }));
@@ -62,7 +63,7 @@
     return li;
   }
   const mais = document.getElementById('mais-versoes');
-  fetch('changelog.json').then((r) => r.json()).then((versoes) => {
+  fetch(new URL('changelog.json', base)).then((r) => r.json()).then((versoes) => {
     caixa.textContent = '';
     versoes.forEach((v, n) => {
       const art = document.createElement('article'); art.className = 'versao'; art.id = `v${v.versao}`;

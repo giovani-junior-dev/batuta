@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="pt-BR" data-lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Instalar o Batuta: plugin do Claude Code em quatro passos</title>
+<meta name="description" content="Instale o Batuta (plugin agy-sdlc do Claude Code): requisitos, comandos do marketplace, setup e adoção do projeto.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+<link rel="canonical" href="https://batuta.vibecodado.com/pt/install">
+<link rel="alternate" hreflang="en" href="https://batuta.vibecodado.com/install">
+<link rel="alternate" hreflang="pt-BR" href="https://batuta.vibecodado.com/pt/install">
+<link rel="alternate" hreflang="x-default" href="https://batuta.vibecodado.com/install">
+<meta property="og:site_name" content="Batuta">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Instalar o Batuta: plugin do Claude Code em quatro passos">
+<meta property="og:description" content="Instale o Batuta (plugin agy-sdlc do Claude Code): requisitos, comandos do marketplace, setup e adoção do projeto.">
+<meta property="og:url" content="https://batuta.vibecodado.com/pt/install">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:image" content="https://batuta.vibecodado.com/img/og-pt.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uma orquestra de agentes de IA em pixel art no palco, regida pelo Claude. Título: O Claude rege. Os agentes tocam.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Instalar o Batuta: plugin do Claude Code em quatro passos">
+<meta name="twitter:description" content="Instale o Batuta (plugin agy-sdlc do Claude Code): requisitos, comandos do marketplace, setup e adoção do projeto.">
+<meta name="twitter:image" content="https://batuta.vibecodado.com/img/og-pt.jpg">
+<meta name="twitter:image:alt" content="Uma orquestra de agentes de IA em pixel art no palco, regida pelo Claude. Título: O Claude rege. Os agentes tocam.">
+<link rel="alternate" type="text/plain" href="https://batuta.vibecodado.com/llms.txt" title="llms.txt">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://batuta.vibecodado.com/#site","url":"https://batuta.vibecodado.com/","name":"Batuta","inLanguage":["en","pt-BR"],"publisher":{"@id":"https://batuta.vibecodado.com/#projeto"}},{"@type":"Organization","@id":"https://batuta.vibecodado.com/#projeto","name":"Batuta","url":"https://batuta.vibecodado.com/","logo":"https://batuta.vibecodado.com/favicon.svg","sameAs":["https://github.com/giovani-junior-dev/batuta"]},{"@type":"WebPage","@id":"https://batuta.vibecodado.com/pt/install#pagina","url":"https://batuta.vibecodado.com/pt/install","name":"Instalar o Batuta: plugin do Claude Code em quatro passos","description":"Instale o Batuta (plugin agy-sdlc do Claude Code): requisitos, comandos do marketplace, setup e adoção do projeto.","inLanguage":"pt-BR","isPartOf":{"@id":"https://batuta.vibecodado.com/#site"},"primaryImageOfPage":"https://batuta.vibecodado.com/img/og-pt.jpg"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Batuta","item":"https://batuta.vibecodado.com/pt/"},{"@type":"ListItem","position":2,"name":"Instalar","item":"https://batuta.vibecodado.com/pt/install"}]},{"@type":"HowTo","name":"Instalar o Batuta: plugin do Claude Code em quatro passos","description":"Instale o Batuta (plugin agy-sdlc do Claude Code): requisitos, comandos do marketplace, setup e adoção do projeto.","inLanguage":"pt-BR","step":[{"@type":"HowToStep","position":1,"name":"Deixe as ferramentas prontas","text":"Tenha o Claude Code, o Antigravity CLI (agy) logado na sua conta Google, Node 20 ou mais novo e git. O OpenCode é opcional.","url":"https://batuta.vibecodado.com/pt/install"},{"@type":"HowToStep","position":2,"name":"Adicione o plugin ao Claude Code","text":"Rode no terminal: claude plugin marketplace add giovani-junior-dev/batuta e depois claude plugin install agy-sdlc@agy-sdlc.","url":"https://batuta.vibecodado.com/pt/install"},{"@type":"HowToStep","position":3,"name":"Rode o setup","text":"Numa sessão do Claude Code rode /agy-sdlc:setup. Ele confere e instala as personas dos agentes, o MCP do Playwright e o resto.","url":"https://batuta.vibecodado.com/pt/install"},{"@type":"HowToStep","position":4,"name":"Adote o seu projeto e abra o Estúdio","text":"Dentro do seu projeto, que precisa ser um repositório git, rode /agy-sdlc:adopt e depois /agy-sdlc:estudio.","url":"https://batuta.vibecodado.com/pt/install"}]}]}</script>
+<meta name="theme-color" content="#1c070b">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,300..600&family=Hanken+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<a class="pular" href="#conteudo"><span lang="pt">Pular para o conteúdo</span></a>
+<header class="nav" id="nav">
+  <a class="marca" href="./" aria-label="Batuta"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><line x1="4" y1="20" x2="19" y2="5" stroke="#f3ece0" stroke-width="1.6" stroke-linecap="round"/><line x1="4" y1="20" x2="7.5" y2="16.5" stroke="#d4a24c" stroke-width="3.4" stroke-linecap="round"/></svg>batuta</a>
+  <nav class="links" id="links" aria-label="Main"><a href="how-it-works"><span lang="pt">Como funciona</span></a><a href="features"><span lang="pt">Recursos</span></a><a href="install" aria-current="page"><span lang="pt">Instalar</span></a><a href="roadmap"><span lang="pt">Roadmap</span></a><a href="changelog"><span lang="pt">Changelog</span></a><a class="so-estreito" href="https://github.com/giovani-junior-dev/batuta">GitHub</a></nav>
+  <div class="fim">
+    
+    <div class="idioma" role="group" aria-label="Language / Idioma"><button type="button" data-set-lang="en" aria-pressed="false">EN</button><button type="button" data-set-lang="pt" aria-pressed="true">PT</button></div>
+    <a class="pilula so-largo" href="https://github.com/giovani-junior-dev/batuta">GitHub</a>
+    <button type="button" class="pilula abre-menu" id="abre-menu" aria-expanded="false" aria-controls="links">Menu</button>
+  </div>
+</header>
+<main id="conteudo">
+<header class="abertura">
+  <h1 style="--a:60ms;--dist:16px"><span lang="pt">Tome o seu lugar</span></h1>
+  <p style="--a:170ms"><span lang="pt">Quatro passos, do terminal vazio ao Estúdio aberto no navegador.</span></p>
+</header>
+<div class="corpo">
+<section aria-label="Steps">
+  <ol class="passos">
+    <li><div><h3><span lang="pt">Prepare os instrumentos</span></h3>
+      <p class="prosa"><span lang="pt">Você precisa do <a href="https://docs.claude.com/claude-code">Claude Code</a>, do <a href="https://antigravity.google">Antigravity CLI</a> (<code>agy</code>) com login na sua conta Google, do Node 20 ou mais novo e do git. O OpenCode é opcional.</span></p></div></li>
+    <li><div><h3><span lang="pt">Adicione o plugin ao Claude Code</span></h3>
+      <p><span lang="pt">Rode estes dois comandos no terminal.</span></p>
+      <div class="codigo"><pre><code>claude plugin marketplace add giovani-junior-dev/batuta
+claude plugin install agy-sdlc@agy-sdlc</code></pre><button type="button" class="copiar" data-copiar><span lang="pt">Copiar</span></button></div></div></li>
+    <li><div><h3><span lang="pt">Rode o setup</span></h3>
+      <p><span lang="pt">Numa sessão do Claude Code. Ele confere e instala as personas dos agentes, o MCP do Playwright e o resto.</span></p>
+      <div class="codigo"><pre><code>/agy-sdlc:setup</code></pre><button type="button" class="copiar" data-copiar><span lang="pt">Copiar</span></button></div></div></li>
+    <li><div><h3><span lang="pt">Adote o seu projeto e abra o Estúdio</span></h3>
+      <p><span lang="pt">Dentro do seu projeto, que precisa ser um repositório git. A adoção só cria <code>.agy-sdlc/</code> e não mexe no seu código.</span></p>
+      <div class="codigo"><pre><code>/agy-sdlc:adopt
+/agy-sdlc:estudio</code></pre><button type="button" class="copiar" data-copiar><span lang="pt">Copiar</span></button></div></div></li>
+  </ol>
+  <p class="nota prosa"><span lang="pt">Vai rodar num servidor Linux? O guia está em <a href="https://github.com/giovani-junior-dev/batuta/blob/main/docs/instalacao-vps.md">docs/instalacao-vps.md</a>.</span></p>
+</section>
+
+<section class="fecho">
+  <h2><span lang="pt">Instalou? Entregue ao Claude o primeiro pedido.</span></h2>
+  <div class="ctas"><a class="btn" href="how-it-works"><span lang="pt">Ver o que acontece depois</span></a></div>
+</section>
+</div>
+</main>
+<footer class="rodape-site">
+  <p><span lang="pt">Licença MIT. Issues e pull requests ficam abertos a colaboradores autorizados, e o mantenedor revisa toda mudança. Forks são bem-vindos.</span></p>
+  <nav aria-label="Project"><a href="https://github.com/giovani-junior-dev/batuta">GitHub</a><a href="contributing"><span lang="pt">Como contribuir</span></a><a href="security"><span lang="pt">Segurança</span></a><a href="license"><span lang="pt">Licença</span></a></nav>
+  <p class="aviso"><span lang="pt">Sem vínculo com a Anthropic ou o Google. Claude, Claude Code, Antigravity e Gemini são marcas dos seus donos.</span></p>
+</footer>
+<script src="../app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,410 @@
+# Batuta: full text of the site
+
+> Batuta is an open-source Claude Code plugin. Claude plans and approves; AI agents on Antigravity CLI and OpenCode code, review, test in a browser and document. Version 0.28.1. Source: https://github.com/giovani-junior-dev/batuta
+
+# Batuta
+
+URL: https://batuta.vibecodado.com/
+
+## Claude conducts. The agents play.
+
+Nothing ships without review. Batuta puts a team of agents to work: they code, review, test in a browser and document. Claude plans, cues each one in and approves.
+
+See how it works Install the plugin
+
+ba·tu·ta noun, Portuguese
+
+The conductor's baton. It makes no sound of its own: it sets the tempo, brings each section in and stops the orchestra when a note is wrong.
+
+That is the job Claude does in this plugin for Claude Code. It never writes the product code. It sets the plan, cues each agent, and stops the music when the review hears a wrong bar.
+
+### Who is on stage
+
+Each figure on the stage is a real tool. This is the cast shown above; any role can run on Antigravity CLI or OpenCode.
+
+- The conductor
+
+Claude Code
+
+Anthropic’s coding agent, running in your terminal. Here it interviews you, writes the plan, cues each agent and approves the result. It never writes the product code.
+
+- dev-1 · dev-2
+
+Antigravity CLI (agy)
+
+Google’s coding agent, powered by Gemini. Two devs build in parallel, each in its own git worktree, writing the test first.
+
+- reviewer
+
+OpenCode
+
+An open-source coding agent that works with many models. On this stage it reads the diff against the SPEC and points to the file and line of anything that is off.
+
+- tester
+
+Antigravity CLI + Playwright
+
+Playwright drives a real browser. The tester starts the app and runs every acceptance criterion in it.
+
+- document
+
+OpenCode
+
+Writes progress, decisions and the timeline from the diff and the reports, so the project keeps its history.
+
+### Tonight's programme
+
+- How it works
+
+Seven movements, from the interview to the approved merge, and the three layers behind them.
+
+- Features
+
+The Studio, away mode, quota fallback and the checks that keep agent work honest.
+
+- Install
+
+Two commands in Claude Code, one setup, and your project is adopted.
+
+- Roadmap
+
+What already shipped and what comes next: the Studio on your phone.
+
+- Changelog
+
+Every tagged version and what changed in it.
+
+### Frequently asked questions
+
+- What is Batuta?
+
+Batuta is an open-source plugin for Claude Code that runs a team of AI coding agents. Claude plans the work and approves it; agents on Antigravity CLI or OpenCode write the code, review it, test it in a real browser and document it.
+
+- Does Claude write the code?
+
+No. Claude is the orchestrator: it interviews you, writes the SPEC, cues each agent and approves the result. A hook blocks it from editing the product code, so the agents always do the building.
+
+- Which agents and models does it use?
+
+Each role (dev, reviewer, tester, document) runs on Antigravity CLI, which uses Gemini, or on OpenCode, which works with many models. You pick the engine, the model and the reasoning effort for each role.
+
+- What do I need to install it?
+
+Claude Code, the Antigravity CLI signed in with your Google account, Node 20 or newer and git. OpenCode is optional. Then it is two commands in the terminal, one setup and one command to adopt your project.
+
+- Can the agents push or merge on their own?
+
+No. The hub answers every permission request by role and path, and push, merge, reset and deletes are always denied to the agents. The push waits for your OK.
+
+- How is it different from a single coding agent?
+
+Nothing ships without review. Several devs build in parallel, each in its own git worktree; a separate reviewer checks the diff against the SPEC with file and line; a tester runs every acceptance criterion in a browser; then Claude approves or sends it back.
+
+- Is Batuta free?
+
+Yes. Batuta is open source under the MIT license. You run it with your own Claude Code, Google AI and model accounts, so the usage cost is the one of those accounts.
+
+- Can I leave it working while I am away?
+
+Yes. In away mode the team keeps going without asking questions, logs every decision and merges into your integration branch only after every gate has passed.
+
+### Open source, MIT license, and yours to run.
+
+Use it with your own Google AI and model accounts.
+
+Install the plugin Read the code on GitHub
+
+---
+
+# How it works
+
+URL: https://batuta.vibecodado.com/how-it-works
+
+## From the first bar to the final chord
+
+How a request becomes a delivery: who plays in each movement, and where the music stops for you.
+
+### Seven movements
+
+You approve twice, the intent and the plan. From there the team plays on its own, and a rejection sends only the owner of the wrong bar back to work.
+
+- I
+
+#### Intent
+
+You and Claude
+
+Claude interviews you: the problem, the expected result, what is out of scope. You approve
+
+- II
+
+#### Plan
+
+Claude
+
+A SPEC with an exact contract, one owner per file and numbered acceptance criteria, split into one task per dev. You approve
+
+- III
+
+#### Build
+
+Several devs, in parallel
+
+Each dev codes in its own git worktree, test first. The hub runs your verify command and merges into the feature branch.
+
+- IV
+
+#### Review
+
+Reviewer, read-only
+
+The reviewer checks the diff against the SPEC with file:line evidence. Only the owners of the gaps redo their part.
+
+- V
+
+#### E2E
+
+Tester, with Playwright
+
+The hub starts your app and the tester runs every acceptance criterion in a real browser.
+
+- VI
+
+#### Document
+
+Document
+
+Progress, decisions and bugs are written from evidence. The timeline is generated from events, not from memory.
+
+- VII
+
+#### Approve
+
+Claude
+
+Claude reads the diff, runs verify, tries one case the tester missed, then approves or sends it back. Push and merge wait for you. Your OK to push
+
+### Who stands where
+
+Three layers. Each one can only do its own part.
+
+On the podium
+
+#### Claude Code
+
+The orchestrator persona, commands, skills and hooks. It never writes product code: a hook blocks it.
+
+In the wings
+
+#### Hub
+
+Plain Node, no dependencies. It opens one agent per role, answers every permission request by role and path, watches for stalls, relaunches and resumes.
+
+In the sections
+
+#### Agents
+
+Antigravity CLI (Gemini) or OpenCode, chosen per role: dev, reviewer, tester, document. Push, merge, reset and deletes are always denied.
+
+### Ready for the first rehearsal?
+
+Install the plugin See the features
+
+---
+
+# Features
+
+URL: https://batuta.vibecodado.com/features
+
+## The orchestra keeps playing when you leave the room
+
+What the team does on its own, and what keeps it from playing a wrong note.
+
+The conductor's room
+
+### The Studio
+
+A control room in the browser for each project. The orchestrator runs in a real terminal, every agent has a live card, and the wires between them light up as work moves. You do not need to know the terminal.
+
+#### Away mode
+
+Leave the screen and the team keeps going: no questions, decisions logged, and a merge into your integration branch only after every gate. If it pauses, it wakes itself up.
+
+#### Quota fallback
+
+When an agent hits its quota, the same task moves to the backup engine and model you chose, and the original waits until its reset time.
+
+#### Take over an agent
+
+Click Take over and drive the agent yourself from its card. The hub stops nudging it. When the result is written, the pipeline continues as usual.
+
+#### Rules become checks
+
+A new TODO or FIXME comment fails the build. The base is verified again before every merge. Two rejections in a row throw the approach away and start fresh.
+
+#### An engine for each role
+
+Each role runs on Antigravity CLI or OpenCode, with its own model and reasoning effort. The orchestrator can run on Claude or on another model profile.
+
+#### Permission policy
+
+The hub answers every permission request from an agent by role and path, and logs the decision. Push, merge, reset and deletes are always denied.
+
+#### Trust metrics
+
+First-pass approvals, builds per request, median hours to delivery and revert rate, for each project.
+
+#### One portal for a server
+
+Run every project on a Linux VPS behind Cloudflare Access, each with its own memory and CPU limits, and open any Studio from one address.
+
+### See the whole piece, bar by bar.
+
+How it works Install the plugin
+
+---
+
+# Install
+
+URL: https://batuta.vibecodado.com/install
+
+## Take your seat
+
+Four steps, from an empty terminal to the Studio open in your browser.
+
+- Get the instruments ready
+
+You need Claude Code, the Antigravity CLI (`agy`) signed in with your Google account, Node 20 or newer, and git. OpenCode is optional.
+
+- Add the plugin to Claude Code
+
+Run these two commands in your terminal.
+
+`claude plugin marketplace add giovani-junior-dev/batuta
+claude plugin install agy-sdlc@agy-sdlc`
+
+- Run the setup
+
+In a Claude Code session. It checks and installs the agent personas, the Playwright MCP and the rest.
+
+`/agy-sdlc:setup`
+
+- Adopt your project and open the Studio
+
+Inside your project, which must be a git repository. Adopting only creates `.agy-sdlc/` and never touches your code.
+
+`/agy-sdlc:adopt
+/agy-sdlc:estudio`
+
+Running on a Linux server? The guide is in docs/instalacao-vps.md, written in Portuguese.
+
+### Installed? Hand Claude the first request.
+
+See what happens next
+
+---
+
+# Roadmap
+
+URL: https://batuta.vibecodado.com/roadmap
+
+## Two acts
+
+The first one is on stage. The second puts the Studio in your pocket.
+
+Shipped
+
+### Act one
+
+- Autonomous pipeline with human gates
+- Studio, portal and VPS install
+- An engine for each role, quota fallback, take over
+- Trust checks and metrics
+
+Next
+
+### Act two
+
+- The Studio as an installable app (PWA)
+- A push notification when it is your turn
+- Approve intents, plans and merges from your phone
+
+### Every version that shipped is in the changelog.
+
+Read the changelog
+
+---
+
+# Contributing
+
+URL: https://batuta.vibecodado.com/contributing
+
+## Joining the orchestra
+
+The code is open. The team that changes it is small, and every change is reviewed.
+
+Batuta (the `agy-sdlc` plugin) is open source under the MIT license, and it is maintained by a closed team.
+
+- Issues and pull requests are open only to authorized collaborators. Interactions from other accounts are limited on purpose.
+
+- Every change goes through the maintainer's review before it is merged. Nothing reaches `main` without it.
+
+- You are free to fork, use and modify the project under the MIT license.
+
+- Found a security problem? Do not open a public issue. Follow the security page.
+
+Want to become a collaborator? Show what you built with Batuta in your fork. The maintainer invites people directly.
+
+Open the repository Fork it
+
+---
+
+# Security
+
+URL: https://batuta.vibecodado.com/security
+
+## A wrong note, in private
+
+Found a vulnerability? Tell the maintainer before anyone else hears it.
+
+Report vulnerabilities in private, through GitHub's private vulnerability reporting. Do not open a public issue.
+
+In the repository, go to Security, then Report a vulnerability. Only the maintainer sees the report.
+
+Supported version: the latest release.
+
+Report a vulnerability See the latest release
+
+---
+
+# License
+
+URL: https://batuta.vibecodado.com/license
+
+## MIT license
+
+Use it, copy it, change it and share it. Keep the copyright notice.
+
+The legal text is the English one below.
+
+MIT License
+
+Copyright (c) 2026 giovani-junior-dev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

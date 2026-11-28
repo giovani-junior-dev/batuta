@@ -106,7 +106,7 @@ O orquestrador é sempre o Claude Code; o que muda é o LLM por trás dele, por 
 - **Inspetor:** abas terminal, permissões, resultado.json e tarefa (prompt). Dele, você manda uma mensagem à sessão, que entra como orientação no próximo turno, ou cutuca e relança a sessão.
 - **Barras laterais:** as duas recolhem.
 
-As dependências (`node-pty`, `ws`, `xterm` e `@dicebear` para os avatares) ficam só em `plugin/estudio`. O Estúdio instala sozinho na primeira vez; o `doctor --fix` também instala. O servidor só escuta em 127.0.0.1 e exige um token na URL, porque o terminal é um shell de verdade.
+As dependências (`node-pty`, `ws` e `xterm`) ficam só em `plugin/estudio`. O Estúdio instala sozinho na primeira vez; o `doctor --fix` também instala. O servidor só escuta em 127.0.0.1 e exige um token na URL, porque o terminal é um shell de verdade.
 
 ## Portal de projetos (`agy-hub portal`)
 

@@ -200,7 +200,7 @@ test('servidor: vídeo e trace do tester saem por /api/evidencia, com Range; cam
 test('servidor: reiniciar mantém o mesmo link (token); --novo-token troca', { timeout: 60000 }, async () => {
   const { repo } = projeto();
   const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
-  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(49000 + Math.floor(Math.random() * 500), 200);
+  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(41000 + Math.floor(Math.random() * 500), 200);
   const a = await iniciarEstudio(repo, porta); a.fechar();
   const b = await iniciarEstudio(repo, porta + 1); b.fechar();
   assert.equal(b.token, a.token, 'a aba aberta reconecta sozinha depois de reiniciar');
@@ -212,7 +212,7 @@ test('servidor: o card do orquestrador mostra o estado real do terminal, e a dem
   const { repo, hub } = projeto();
   hub('init', 'todo');
   const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
-  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(49600 + Math.floor(Math.random() * 300), 200);
+  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(41600 + Math.floor(Math.random() * 300), 200);
   const e = await iniciarEstudio(repo, porta);
   try {
     const g = await (await fetch(`http://127.0.0.1:${porta}/api/grafo?slug=todo&t=${e.token}`)).json();
@@ -228,7 +228,7 @@ test('servidor: imagem colada no terminal é salva no projeto e o caminho vai pa
   const { repo, hub } = projeto();
   hub('init', 'todo');
   const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
-  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(49900 + Math.floor(Math.random() * 80), 200);
+  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(40900 + Math.floor(Math.random() * 80), 200);
   const e = await iniciarEstudio(repo, porta);
   const base = `http://127.0.0.1:${porta}`;
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
@@ -258,7 +258,7 @@ test('servidor: anexo da caixa aceita qualquer arquivo, fica fora do git e não 
   assert.equal(nomeAnexo('../../.env'), 'env');
   assert.equal(nomeAnexo(''), 'arquivo');
   assert.ok(nomeAnexo(`${'a'.repeat(200)}.csv`).endsWith('.csv') && nomeAnexo(`${'a'.repeat(200)}.csv`).length <= 80);
-  const porta = await portaLivre(49700 + Math.floor(Math.random() * 80), 200);
+  const porta = await portaLivre(40700 + Math.floor(Math.random() * 80), 200);
   const e = await iniciarEstudio(repo, porta);
   const base = `http://127.0.0.1:${porta}`;
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
@@ -288,7 +288,7 @@ test('servidor: painel Time lê e grava motor e modelo por papel no team.json, s
   const arq = join(repo, '.agy-sdlc', 'team.json');
   writeFileSync(arq, JSON.stringify({ ...JSON.parse(readFileSync(arq, 'utf8')), modelos: { padrao: 'gemini-x', dev: 'gemini-y' } }));
   const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
-  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(49980 + Math.floor(Math.random() * 15), 200);
+  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(40500 + Math.floor(Math.random() * 15), 200);
   const e = await iniciarEstudio(repo, porta);
   const base = `http://127.0.0.1:${porta}`;
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };

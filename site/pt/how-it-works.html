@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="pt-BR" data-lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Como o Batuta funciona: 7 etapas do pedido ao merge revisado</title>
+<meta name="description" content="Como o Batuta transforma um pedido em entrega revisada: intent, plano, build em paralelo, review, e2e no navegador, documentação e aprovação.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+<link rel="canonical" href="https://batuta.vibecodado.com/pt/how-it-works">
+<link rel="alternate" hreflang="en" href="https://batuta.vibecodado.com/how-it-works">
+<link rel="alternate" hreflang="pt-BR" href="https://batuta.vibecodado.com/pt/how-it-works">
+<link rel="alternate" hreflang="x-default" href="https://batuta.vibecodado.com/how-it-works">
+<meta property="og:site_name" content="Batuta">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Como o Batuta funciona: 7 etapas do pedido ao merge revisado">
+<meta property="og:description" content="Como o Batuta transforma um pedido em entrega revisada: intent, plano, build em paralelo, review, e2e no navegador, documentação e aprovação.">
+<meta property="og:url" content="https://batuta.vibecodado.com/pt/how-it-works">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:image" content="https://batuta.vibecodado.com/img/og-pt.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uma orquestra de agentes de IA em pixel art no palco, regida pelo Claude. Título: O Claude rege. Os agentes tocam.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Como o Batuta funciona: 7 etapas do pedido ao merge revisado">
+<meta name="twitter:description" content="Como o Batuta transforma um pedido em entrega revisada: intent, plano, build em paralelo, review, e2e no navegador, documentação e aprovação.">
+<meta name="twitter:image" content="https://batuta.vibecodado.com/img/og-pt.jpg">
+<meta name="twitter:image:alt" content="Uma orquestra de agentes de IA em pixel art no palco, regida pelo Claude. Título: O Claude rege. Os agentes tocam.">
+<link rel="alternate" type="text/plain" href="https://batuta.vibecodado.com/llms.txt" title="llms.txt">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://batuta.vibecodado.com/#site","url":"https://batuta.vibecodado.com/","name":"Batuta","inLanguage":["en","pt-BR"],"publisher":{"@id":"https://batuta.vibecodado.com/#projeto"}},{"@type":"Organization","@id":"https://batuta.vibecodado.com/#projeto","name":"Batuta","url":"https://batuta.vibecodado.com/","logo":"https://batuta.vibecodado.com/favicon.svg","sameAs":["https://github.com/giovani-junior-dev/batuta"]},{"@type":"WebPage","@id":"https://batuta.vibecodado.com/pt/how-it-works#pagina","url":"https://batuta.vibecodado.com/pt/how-it-works","name":"Como o Batuta funciona: 7 etapas do pedido ao merge revisado","description":"Como o Batuta transforma um pedido em entrega revisada: intent, plano, build em paralelo, review, e2e no navegador, documentação e aprovação.","inLanguage":"pt-BR","isPartOf":{"@id":"https://batuta.vibecodado.com/#site"},"primaryImageOfPage":"https://batuta.vibecodado.com/img/og-pt.jpg"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Batuta","item":"https://batuta.vibecodado.com/pt/"},{"@type":"ListItem","position":2,"name":"Como funciona","item":"https://batuta.vibecodado.com/pt/how-it-works"}]},{"@type":"TechArticle","headline":"Como o Batuta funciona: 7 etapas do pedido ao merge revisado","description":"Como o Batuta transforma um pedido em entrega revisada: intent, plano, build em paralelo, review, e2e no navegador, documentação e aprovação.","inLanguage":"pt-BR","mainEntityOfPage":{"@id":"https://batuta.vibecodado.com/pt/how-it-works#pagina"},"author":{"@id":"https://batuta.vibecodado.com/#projeto"},"publisher":{"@id":"https://batuta.vibecodado.com/#projeto"},"image":"https://batuta.vibecodado.com/img/og-pt.jpg"}]}</script>
+<meta name="theme-color" content="#1c070b">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,300..600&family=Hanken+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<a class="pular" href="#conteudo"><span lang="pt">Pular para o conteúdo</span></a>
+<header class="nav" id="nav">
+  <a class="marca" href="./" aria-label="Batuta"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><line x1="4" y1="20" x2="19" y2="5" stroke="#f3ece0" stroke-width="1.6" stroke-linecap="round"/><line x1="4" y1="20" x2="7.5" y2="16.5" stroke="#d4a24c" stroke-width="3.4" stroke-linecap="round"/></svg>batuta</a>
+  <nav class="links" id="links" aria-label="Main"><a href="how-it-works" aria-current="page"><span lang="pt">Como funciona</span></a><a href="features"><span lang="pt">Recursos</span></a><a href="install"><span lang="pt">Instalar</span></a><a href="roadmap"><span lang="pt">Roadmap</span></a><a href="changelog"><span lang="pt">Changelog</span></a><a class="so-estreito" href="https://github.com/giovani-junior-dev/batuta">GitHub</a></nav>
+  <div class="fim">
+    
+    <div class="idioma" role="group" aria-label="Language / Idioma"><button type="button" data-set-lang="en" aria-pressed="false">EN</button><button type="button" data-set-lang="pt" aria-pressed="true">PT</button></div>
+    <a class="pilula so-largo" href="https://github.com/giovani-junior-dev/batuta">GitHub</a>
+    <button type="button" class="pilula abre-menu" id="abre-menu" aria-expanded="false" aria-controls="links">Menu</button>
+  </div>
+</header>
+<main id="conteudo">
+<header class="abertura">
+  <h1 style="--a:60ms;--dist:16px"><span lang="pt">Do primeiro compasso ao acorde final</span></h1>
+  <p style="--a:170ms"><span lang="pt">Como um pedido vira uma entrega: quem toca em cada movimento, e onde a música para por você.</span></p>
+</header>
+<div class="corpo">
+<section aria-labelledby="mov-t">
+  <h2 id="mov-t"><span lang="pt">Sete movimentos</span></h2>
+  <p class="intro"><span lang="pt">Você aprova duas vezes, o intent e o plano. Dali em diante o time toca sozinho, e uma reprovação devolve ao trabalho só o dono do compasso errado.</span></p>
+  <ol class="programa">
+    <li><span class="num">I</span><div><h3><span lang="pt">Intent</span></h3><p class="toca"><span lang="pt">Você e o Claude</span></p><p class="oque"><span lang="pt">O Claude entrevista você: o problema, o resultado esperado, o que fica fora.</span></p></div><span class="selo"><span lang="pt">Você aprova</span></span></li>
+    <li><span class="num">II</span><div><h3><span lang="pt">Plano</span></h3><p class="toca"><span lang="pt">Claude</span></p><p class="oque"><span lang="pt">Uma SPEC com contrato exato, um dono por arquivo e critérios de aceite numerados, dividida numa tarefa por dev.</span></p></div><span class="selo"><span lang="pt">Você aprova</span></span></li>
+    <li><span class="num">III</span><div><h3><span lang="pt">Build</span></h3><p class="toca"><span lang="pt">Vários devs, em paralelo</span></p><p class="oque"><span lang="pt">Cada dev programa no seu git worktree, com teste primeiro. O hub roda o seu verify e integra na branch da demanda.</span></p></div></li>
+    <li><span class="num">IV</span><div><h3><span lang="pt">Review</span></h3><p class="toca"><span lang="pt">Reviewer, só leitura</span></p><p class="oque"><span lang="pt">O reviewer confere o diff contra a SPEC, com evidência arquivo:linha. Só os donos dos gaps refazem a própria parte.</span></p></div></li>
+    <li><span class="num">V</span><div><h3><span lang="pt">E2E</span></h3><p class="toca"><span lang="pt">Tester, com Playwright</span></p><p class="oque"><span lang="pt">O hub sobe o seu app e o tester executa cada critério de aceite num navegador de verdade.</span></p></div></li>
+    <li><span class="num">VI</span><div><h3><span lang="pt">Document</span></h3><p class="toca"><span lang="pt">Document</span></p><p class="oque"><span lang="pt">Progresso, decisões e bugs saem da evidência. O cronograma é gerado dos eventos, não da memória.</span></p></div></li>
+    <li><span class="num">VII</span><div><h3><span lang="pt">Aprovar</span></h3><p class="toca"><span lang="pt">Claude</span></p><p class="oque"><span lang="pt">O Claude lê o diff, roda o verify, testa um caso que o tester não cobriu e aprova ou devolve. Push e merge esperam por você.</span></p></div><span class="selo"><span lang="pt">Seu OK para o push</span></span></li>
+  </ol>
+</section>
+
+<section aria-labelledby="planta-t">
+  <h2 id="planta-t"><span lang="pt">Quem fica onde</span></h2>
+  <p class="intro"><span lang="pt">Três camadas. Cada uma só consegue fazer a própria parte.</span></p>
+  <div class="planta">
+    <div><p class="onde"><span lang="pt">No pódio</span></p><h3>Claude Code</h3><p><span lang="pt">A persona do orquestrador, comandos, skills e hooks. Nunca escreve código do produto: um hook impede.</span></p></div>
+    <div><p class="onde"><span lang="pt">Na coxia</span></p><h3>Hub</h3><p><span lang="pt">Node puro, sem dependências. Abre um agente por papel, responde cada pedido de permissão por papel e caminho, vigia travamentos, relança e retoma.</span></p></div>
+    <div><p class="onde"><span lang="pt">Nos naipes</span></p><h3><span lang="pt">Agentes</span></h3><p><span lang="pt">Antigravity CLI (Gemini) ou OpenCode, escolhido por papel: dev, reviewer, tester, document. Push, merge, reset e apagar são sempre negados.</span></p></div>
+  </div>
+</section>
+
+<section class="fecho">
+  <h2><span lang="pt">Pronto para o primeiro ensaio?</span></h2>
+  <div class="ctas"><a class="btn" href="install"><span lang="pt">Instalar o plugin</span></a><a class="link" href="features"><span lang="pt">Ver os recursos</span></a></div>
+</section>
+</div>
+</main>
+<footer class="rodape-site">
+  <p><span lang="pt">Licença MIT. Issues e pull requests ficam abertos a colaboradores autorizados, e o mantenedor revisa toda mudança. Forks são bem-vindos.</span></p>
+  <nav aria-label="Project"><a href="https://github.com/giovani-junior-dev/batuta">GitHub</a><a href="contributing"><span lang="pt">Como contribuir</span></a><a href="security"><span lang="pt">Segurança</span></a><a href="license"><span lang="pt">Licença</span></a></nav>
+  <p class="aviso"><span lang="pt">Sem vínculo com a Anthropic ou o Google. Claude, Claude Code, Antigravity e Gemini são marcas dos seus donos.</span></p>
+</footer>
+<script src="../app.js" defer></script>
+</body>
+</html>

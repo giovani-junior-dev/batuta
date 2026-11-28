@@ -44,7 +44,7 @@ export function doctor({ fix = false } = {}) {
   add('agent-desktop (computer use)', ad.ok, ad.ok ? ad.saida.slice(0, 120) : 'ausente', false, ad.ok ? null : 'npm install -g agent-desktop (ou doctor --fix)');
 
   const estudio = join(AQUI, '..', '..', 'estudio');
-  const temEstudio = () => ['@lydell/node-pty', 'ws', '@dicebear/core'].every((d) => existsSync(join(estudio, 'node_modules', ...d.split('/'))));
+  const temEstudio = () => ['@lydell/node-pty', 'ws'].every((d) => existsSync(join(estudio, 'node_modules', ...d.split('/'))));
   if (!temEstudio() && fix) spawnSync('npm', ['install', '--no-audit', '--no-fund'], { cwd: estudio, encoding: 'utf8', timeout: 300000, shell: process.platform === 'win32', windowsHide: true });
   add('Estúdio (node-pty, ws, xterm)', temEstudio(), temEstudio() ? 'dependências instaladas' : 'ausentes', false, temEstudio() ? null : `npm install em ${estudio} (ou doctor --fix)`);
 
