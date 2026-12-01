@@ -18,6 +18,7 @@ Key facts:
 - [Batuta](https://batuta.vibecodado.com/): Batuta is an open-source Claude Code plugin. Claude plans and approves; AI agents on Antigravity CLI and OpenCode code, review, test in a browser and document.
 - [How it works](https://batuta.vibecodado.com/how-it-works): How Batuta turns a request into a reviewed delivery: intent, plan, build in parallel, review, e2e in a browser, document and approve.
 - [Features](https://batuta.vibecodado.com/features): Batuta features: the Studio, away mode, quota fallback, take over, checks, engines per role, permission policy, metrics and the portal.
+- [Studio tour](https://batuta.vibecodado.com/studio): A tour of the Batuta Studio: the team on one screen, away mode, demands, the inspector, team setup, trust metrics, the machine monitor and the pipeline.
 - [Install](https://batuta.vibecodado.com/install): Install Batuta (the agy-sdlc plugin for Claude Code): requirements, marketplace commands, setup and project adoption.
 - [Roadmap](https://batuta.vibecodado.com/roadmap): Batuta roadmap: what shipped in phase 1 and what is planned for phase 2.
 - [Changelog](https://batuta.vibecodado.com/changelog): Batuta changelog: every tagged version and what changed.
@@ -30,6 +31,7 @@ Key facts:
 - [Batuta](https://batuta.vibecodado.com/pt/): Batuta é um plugin open source do Claude Code. O Claude planeja e aprova; agentes no Antigravity CLI e no OpenCode programam, revisam, testam no navegador e documentam.
 - [Como funciona](https://batuta.vibecodado.com/pt/how-it-works): Como o Batuta transforma um pedido em entrega revisada: intent, plano, build em paralelo, review, e2e no navegador, documentação e aprovação.
 - [Recursos](https://batuta.vibecodado.com/pt/features): Recursos do Batuta: o Estúdio, modo ausente, reserva de cota, assumir um agente, checagens, motor por papel, política de permissão, métricas e o portal.
+- [Tour do Estúdio](https://batuta.vibecodado.com/pt/studio): Tour do Estúdio do Batuta: o time numa tela, modo ausente, demandas, o inspetor, configurar o time, métricas de confiança, monitor da máquina e o pipeline.
 - [Instalar](https://batuta.vibecodado.com/pt/install): Instale o Batuta (plugin agy-sdlc do Claude Code): requisitos, comandos do marketplace, setup e adoção do projeto.
 - [Roadmap](https://batuta.vibecodado.com/pt/roadmap): Roadmap do Batuta: o que saiu na fase 1 e o que está planejado para a fase 2.
 - [Changelog](https://batuta.vibecodado.com/pt/changelog): Changelog do Batuta: cada versão com tag e o que mudou nela.

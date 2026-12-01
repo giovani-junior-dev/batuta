@@ -12,6 +12,35 @@ Nothing ships without review. Batuta puts a team of agents to work: they code, r
 
 See how it works Install the plugin
 
+### See the Studio
+
+The control room in your browser. Below is a sample request, sped up: a to-do list going from plan to your OK, with one wrong bar on the way.
+
+Batuta
+Project todo-app
+/
+Demand todo-list
+plan
+Waiting for you
+
+live
+
+- orchestrator
+
+- dev-1agy
+
+- dev-2agy
+
+- reviewerOpenCode
+
+- testeragy + Playwright
+
+- documentOpenCode
+
+1/7 Claude plans, a team of agents builds, reviews, tests and documents, and nothing ships without your OK.
+
+Take the full Studio tour
+
 ba·tu·ta noun, Portuguese
 
 The conductor's baton. It makes no sound of its own: it sets the tempo, brings each section in and stops the orchestra when a note is wrong.
@@ -226,6 +255,8 @@ The conductor's room
 
 A control room in the browser for each project. The orchestrator runs in a real terminal, every agent has a live card, and the wires between them light up as work moves. You do not need to know the terminal.
 
+Take the Studio tour
+
 #### Away mode
 
 Leave the screen and the team keeps going: no questions, decisions logged, and a merge into your integration branch only after every gate. If it pauses, it wakes itself up.
@@ -261,6 +292,56 @@ Run every project on a Linux VPS behind Cloudflare Access, each with its own mem
 ### See the whole piece, bar by bar.
 
 How it works Install the plugin
+
+---
+
+# Studio tour
+
+URL: https://batuta.vibecodado.com/studio
+
+## A tour of the Studio
+
+The control room each project gets in your browser, screen by screen, and what each part is for.
+
+These are real screens from a project built with Batuta.
+
+### The whole team on one screen
+
+Each session is a card with its live terminal: the orchestrator on Claude Code, the hub and every agent. The wires follow the pipeline, and a message in transit lights its wire up. Drag a card by its title, zoom, fit everything in view or show the sessions that already finished. Demands and sessions sit on the left; the inspector opens on the right.
+
+### The top bar and away mode
+
+Project, demand and its state at a glance, with the orchestrator's latest activity next to them. The moon button turns on away mode: the team keeps going without asking you anything, logs every decision and merges only into your integration branch after every gate. Machine monitor, metrics, team, sound and the connection status live here too.
+
+### Demands
+
+Every request in the project, with its state, date and number of sessions. Filter by name and click one to see its pipeline and its cards. Below them, the sessions of the open demand, each with its engine.
+
+### The inspector
+
+Click a session to open it on the right. Terminal shows each step; Permissions lists every request the hub allowed or denied; Result is the report the agent delivered (here, the reviewer approving with file:line evidence); Task is what it was asked to do.
+
+The buttons below act on that session: nudge it, relaunch it, take over and drive it yourself, or switch it to another engine.
+
+### Configure the team
+
+Pick the engine (Antigravity CLI or OpenCode), the model and the reasoning effort for each role: devs, reviewer, tester and document. Choose the backup engine for when an agent's quota runs out, and a backup model for the orchestrator. Changes apply from the next session; nothing running is interrupted.
+
+### Trust metrics
+
+Speed only counts if quality holds. The panel reads every pipeline and the history of the base branch: approvals on the first try, builds per demand, median hours from request to delivery and how much was reverted. Below, each demand with its builds, rejections and hours.
+
+### Machine monitor
+
+CPU per core, memory, disk and the heaviest processes, without leaving the Studio. Use it to decide whether the machine can take one more dev in parallel.
+
+### The pipeline
+
+The footer follows the demand through build, review, e2e, document and approval, with the start time, how long it has run, how many times work went back and the branch it lives on.
+
+### Open your own Studio.
+
+Install the plugin How it works
 
 ---
 

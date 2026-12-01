@@ -26,6 +26,10 @@ const PAGINAS = [
     { en: 'Batuta features: Studio, away mode, quota fallback and checks', pt: 'Recursos do Batuta: Estúdio, modo ausente e reserva de cota' },
     { en: 'Batuta features: the Studio, away mode, quota fallback, take over, checks, engines per role, permission policy, metrics and the portal.',
       pt: 'Recursos do Batuta: o Estúdio, modo ausente, reserva de cota, assumir um agente, checagens, motor por papel, política de permissão, métricas e o portal.' }],
+  ['studio', { en: 'Studio tour', pt: 'Tour do Estúdio' },
+    { en: 'Batuta Studio tour: every screen and what it is for', pt: 'Tour do Estúdio do Batuta: cada tela e para que serve' },
+    { en: 'A tour of the Batuta Studio: the team on one screen, away mode, demands, the inspector, team setup, trust metrics, the machine monitor and the pipeline.',
+      pt: 'Tour do Estúdio do Batuta: o time numa tela, modo ausente, demandas, o inspetor, configurar o time, métricas de confiança, monitor da máquina e o pipeline.' }],
   ['install', { en: 'Install', pt: 'Instalar' },
     { en: 'Install Batuta: Claude Code plugin setup in four steps', pt: 'Instalar o Batuta: plugin do Claude Code em quatro passos' },
     { en: 'Install Batuta (the agy-sdlc plugin for Claude Code): requirements, marketplace commands, setup and project adoption.',
@@ -164,7 +168,7 @@ function trocarCabecalho(html, novo) {
 }
 // Links internos sem .html: o Cloudflare Pages serve /install e redireciona /install.html.
 const limparLinks = (html) => html.replace(new RegExp(`href="(${SLUGS.join('|')})\\.html(#[^"]*)?"`, 'g'), (_, s, h = '') => `href="${s === 'index' ? './' : s}${h}"`);
-const ATIVOS = /(href|src)="(styles\.css|app\.js|palco\.js|palco-pixel\.js|favicon\.svg|img\/[^"]*)"/g;
+const ATIVOS = /(href|src)="(styles\.css|app\.js|palco\.js|palco-pixel\.js|estudio-demo\.js|favicon\.svg|img\/[^"]*)"/g;
 
 // ---------- páginas ----------
 mkdirSync(SITE + 'pt', { recursive: true });
