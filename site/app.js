@@ -63,7 +63,7 @@
     return li;
   }
   const mais = document.getElementById('mais-versoes');
-  fetch(new URL('changelog.json', base)).then((r) => r.json()).then((versoes) => {
+  fetch(new URL(idioma === 'pt' ? 'changelog.json' : 'changelog-en.json', base)).then((r) => r.json()).then((versoes) => {
     caixa.textContent = '';
     versoes.forEach((v, n) => {
       const art = document.createElement('article'); art.className = 'versao'; art.id = `v${v.versao}`;
@@ -76,5 +76,5 @@
       art.append(cab, corpo); caixa.append(art);
     });
     if (versoes.length > 6) { mais.hidden = false; mais.addEventListener('click', () => { caixa.querySelectorAll('.versao[hidden]').forEach((a) => { a.hidden = false; }); mais.hidden = true; }); }
-  }).catch(() => { caixa.textContent = ''; const p = document.createElement('p'); p.className = 'carregando'; const a = document.createElement('a'); a.href = 'https://github.com/giovani-junior-dev/batuta/blob/main/CHANGELOG.md'; a.textContent = 'CHANGELOG.md'; p.append(a); caixa.append(p); });
+  }).catch(() => { caixa.textContent = ''; const p = document.createElement('p'); p.className = 'carregando'; const a = document.createElement('a'); a.href = 'https://github.com/giovani-junior-dev/batuta/blob/main/' + (idioma === 'pt' ? 'CHANGELOG.md' : 'CHANGELOG.en.md'); a.textContent = idioma === 'pt' ? 'CHANGELOG.md' : 'CHANGELOG.en.md'; p.append(a); caixa.append(p); });
 })();

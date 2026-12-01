@@ -245,6 +245,10 @@ html[data-lang="en"] [lang="pt"],html[data-lang="pt"] [lang="en"]{display:none!i
 .rodape-site nav{display:flex;flex-wrap:wrap;gap:8px 22px;align-content:start}
 .rodape-site a{text-underline-offset:4px;text-decoration-color:rgba(243,236,224,.3);transition:color 150ms ease}
 .rodape-site .aviso{grid-column:1/-1;font-size:13px;color:rgba(243,236,224,.56)}
+.rodape-site .credito{grid-column:1/-1;display:flex;align-items:center;gap:6px;font-size:14px;color:var(--suave)}
+.credito .coracao{fill:#ff5f7e;flex:none}
+.rodape-site .credito a{color:#5fe3a1;font-weight:600;text-decoration:none}
+.rodape-site .credito a:hover{color:#8ff0c0}
 
 /* ---------- telas pequenas ---------- */
 @media (max-width:900px){

@@ -1,4 +1,5 @@
-// Gera site/changelog.json a partir do CHANGELOG.md (a página mostra as versões sem duplicar o texto).
+// Gera site/changelog.json (CHANGELOG.md, português) e site/changelog-en.json (CHANGELOG.en.md, inglês).
+// A página mostra as versões no idioma dela, sem duplicar o texto.
 // Uso: node scripts/site-changelog.mjs
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -24,7 +25,9 @@ export function lerChangelog(md) {
 }
 
 if (process.argv[1]?.endsWith('site-changelog.mjs')) {
-  const versoes = lerChangelog(readFileSync(join(raiz, 'CHANGELOG.md'), 'utf8'));
-  writeFileSync(join(raiz, 'site', 'changelog.json'), JSON.stringify(versoes));
-  console.log(`site/changelog.json: ${versoes.length} versões`);
+  for (const [fonte, saida] of [['CHANGELOG.md', 'changelog.json'], ['CHANGELOG.en.md', 'changelog-en.json']]) {
+    const versoes = lerChangelog(readFileSync(join(raiz, fonte), 'utf8'));
+    writeFileSync(join(raiz, 'site', saida), JSON.stringify(versoes));
+    console.log(`site/${saida}: ${versoes.length} versões`);
+  }
 }
