@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batuta Studio tour: every screen and what it is for</title>
+<meta name="description" content="A tour of the Batuta Studio: the team on one screen, away mode, demands, the inspector, team setup, trust metrics, the machine monitor and the pipeline.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+<link rel="canonical" href="https://batuta.vibecodado.com/studio">
+<link rel="alternate" hreflang="en" href="https://batuta.vibecodado.com/studio">
+<link rel="alternate" hreflang="pt-BR" href="https://batuta.vibecodado.com/pt/studio">
+<link rel="alternate" hreflang="x-default" href="https://batuta.vibecodado.com/studio">
+<meta property="og:site_name" content="Batuta">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Batuta Studio tour: every screen and what it is for">
+<meta property="og:description" content="A tour of the Batuta Studio: the team on one screen, away mode, demands, the inspector, team setup, trust metrics, the machine monitor and the pipeline.">
+<meta property="og:url" content="https://batuta.vibecodado.com/studio">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="pt_BR">
+<meta property="og:image" content="https://batuta.vibecodado.com/img/og.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A pixel-art orchestra of AI agents on stage, conducted by Claude. Title: Claude conducts. The agents play.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Batuta Studio tour: every screen and what it is for">
+<meta name="twitter:description" content="A tour of the Batuta Studio: the team on one screen, away mode, demands, the inspector, team setup, trust metrics, the machine monitor and the pipeline.">
+<meta name="twitter:image" content="https://batuta.vibecodado.com/img/og.jpg">
+<meta name="twitter:image:alt" content="A pixel-art orchestra of AI agents on stage, conducted by Claude. Title: Claude conducts. The agents play.">
+<link rel="alternate" type="text/plain" href="https://batuta.vibecodado.com/llms.txt" title="llms.txt">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://batuta.vibecodado.com/#site","url":"https://batuta.vibecodado.com/","name":"Batuta","inLanguage":["en","pt-BR"],"publisher":{"@id":"https://batuta.vibecodado.com/#projeto"}},{"@type":"Organization","@id":"https://batuta.vibecodado.com/#projeto","name":"Batuta","url":"https://batuta.vibecodado.com/","logo":"https://batuta.vibecodado.com/favicon.svg","sameAs":["https://github.com/giovani-junior-dev/batuta"]},{"@type":"WebPage","@id":"https://batuta.vibecodado.com/studio#pagina","url":"https://batuta.vibecodado.com/studio","name":"Batuta Studio tour: every screen and what it is for","description":"A tour of the Batuta Studio: the team on one screen, away mode, demands, the inspector, team setup, trust metrics, the machine monitor and the pipeline.","inLanguage":"en","isPartOf":{"@id":"https://batuta.vibecodado.com/#site"},"primaryImageOfPage":"https://batuta.vibecodado.com/img/og.jpg"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Batuta","item":"https://batuta.vibecodado.com/"},{"@type":"ListItem","position":2,"name":"Studio tour","item":"https://batuta.vibecodado.com/studio"}]}]}</script>
+<meta name="theme-color" content="#1c070b">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,300..600&family=Hanken+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="pular" href="#conteudo"><span lang="en">Skip to content</span><span lang="pt">Pular para o conteúdo</span></a>
+<header class="nav" id="nav">
+  <a class="marca" href="./" aria-label="Batuta"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><line x1="4" y1="20" x2="19" y2="5" stroke="#f3ece0" stroke-width="1.6" stroke-linecap="round"/><line x1="4" y1="20" x2="7.5" y2="16.5" stroke="#d4a24c" stroke-width="3.4" stroke-linecap="round"/></svg>batuta</a>
+  <nav class="links" id="links" aria-label="Main"><a href="how-it-works"><span lang="en">How it works</span><span lang="pt">Como funciona</span></a><a href="features"><span lang="en">Features</span><span lang="pt">Recursos</span></a><a href="install"><span lang="en">Install</span><span lang="pt">Instalar</span></a><a href="roadmap"><span lang="en">Roadmap</span><span lang="pt">Roadmap</span></a><a href="changelog"><span lang="en">Changelog</span><span lang="pt">Changelog</span></a><a class="so-estreito" href="https://github.com/giovani-junior-dev/batuta">GitHub</a></nav>
+  <div class="fim">
+    
+    <div class="idioma" role="group" aria-label="Language / Idioma"><button type="button" data-set-lang="en" aria-pressed="true">EN</button><button type="button" data-set-lang="pt" aria-pressed="false">PT</button></div>
+    <a class="pilula so-largo" href="https://github.com/giovani-junior-dev/batuta">GitHub</a>
+    <button type="button" class="pilula abre-menu" id="abre-menu" aria-expanded="false" aria-controls="links">Menu</button>
+  </div>
+</header>
+<main id="conteudo">
+<header class="abertura">
+  <h1 style="--a:60ms;--dist:16px"><span lang="en">A tour of the Studio</span><span lang="pt">Tour do Estúdio</span></h1>
+  <p style="--a:170ms"><span lang="en">The control room each project gets in your browser, screen by screen, and what each part is for.</span><span lang="pt">A sala de controle que cada projeto ganha no seu navegador, tela por tela, e para que serve cada parte.</span></p>
+</header>
+<div class="corpo">
+<p class="intro tour-nota"><span lang="en">These are real screens from a project built with Batuta.</span><span lang="pt">Estas são telas reais de um projeto feito com o Batuta.</span></p>
+
+<section class="tour" aria-label="Studio tour">
+  <article class="tour-largo">
+    <div class="tour-txt"><h2><span lang="en">The whole team on one screen</span><span lang="pt">O time inteiro numa tela</span></h2>
+      <p><span lang="en">Each session is a card with its live terminal: the orchestrator on Claude Code, the hub and every agent. The wires follow the pipeline, and a message in transit lights its wire up. Drag a card by its title, zoom, fit everything in view or show the sessions that already finished. Demands and sessions sit on the left; the inspector opens on the right.</span><span lang="pt">Cada sessão é um card com o terminal ao vivo: o orquestrador no Claude Code, o hub e cada agente. Os fios seguem o pipeline, e uma mensagem em trânsito acende o fio dela. Arraste um card pelo título, dê zoom, ajuste tudo na tela ou mostre as sessões que já terminaram. Demandas e sessões ficam à esquerda; o inspetor abre à direita.</span></p></div>
+    <img src="img/estudio/geral.webp" width="1568" height="744" loading="lazy" alt="Batuta Studio: session list on the left, the orchestrator terminal and agent cards in the centre, the inspector on the right and the pipeline at the bottom.">
+  </article>
+
+  <article class="tour-largo">
+    <div class="tour-txt"><h2><span lang="en">The top bar and away mode</span><span lang="pt">A barra do topo e o modo ausente</span></h2>
+      <p><span lang="en">Project, demand and its state at a glance, with the orchestrator's latest activity next to them. The moon button turns on away mode: the team keeps going without asking you anything, logs every decision and merges only into your integration branch after every gate. Machine monitor, metrics, team, sound and the connection status live here too.</span><span lang="pt">Projeto, demanda e o estado dela de relance, com a última atividade do orquestrador ao lado. O botão da lua liga o modo ausente: o time segue sem perguntar nada, registra cada decisão e só faz merge na sua branch de integração depois de passar por todos os gates. Monitor da máquina, métricas, time, som e o estado da conexão também ficam aqui.</span></p></div>
+    <img src="img/estudio/topo.webp" width="1568" height="58" loading="lazy" alt="Studio top bar: project, demand, state chip, monitor, metrics and team buttons, away mode on, sound and live connection.">
+  </article>
+
+  <article>
+    <img src="img/estudio/demandas.webp" width="492" height="500" loading="lazy" alt="All demands panel with a filter box and the list of finished demands with their dates.">
+    <div class="tour-txt"><h2><span lang="en">Demands</span><span lang="pt">Demandas</span></h2>
+      <p><span lang="en">Every request in the project, with its state, date and number of sessions. Filter by name and click one to see its pipeline and its cards. Below them, the sessions of the open demand, each with its engine.</span><span lang="pt">Cada pedido do projeto, com estado, data e número de sessões. Filtre pelo nome e clique para ver o pipeline e os cards dele. Abaixo, as sessões da demanda aberta, cada uma com o seu motor.</span></p></div>
+  </article>
+
+  <article>
+    <div class="tour-txt"><h2><span lang="en">The inspector</span><span lang="pt">O inspetor</span></h2>
+      <p><span lang="en">Click a session to open it on the right. Terminal shows each step; Permissions lists every request the hub allowed or denied; Result is the report the agent delivered (here, the reviewer approving with file:line evidence); Task is what it was asked to do.</span><span lang="pt">Clique numa sessão para abrir à direita. Terminal mostra cada passo; Permissões lista cada pedido que o hub liberou ou negou; Resultado é o relatório que o agente entregou (aqui, o revisor aprovando com evidência arquivo:linha); Tarefa é o que pediram a ele.</span></p>
+      <p><span lang="en">The buttons below act on that session: nudge it, relaunch it, take over and drive it yourself, or switch it to another engine.</span><span lang="pt">Os botões abaixo agem nessa sessão: cutucar, relançar, assumir e conduzir você mesmo, ou trocar o motor.</span></p></div>
+    <img src="img/estudio/inspetor.webp" width="335" height="684" loading="lazy" alt="Inspector for the reviewer session, Result tab, showing the JSON verdict approved, and the Nudge, Relaunch, Take over and Switch engine actions.">
+  </article>
+
+  <article>
+    <img src="img/estudio/time.webp" width="588" height="462" loading="lazy" alt="Team dialog: engine, model and effort for the default role, devs, reviewer, tester and document, plus backup engine and backup orchestrator.">
+    <div class="tour-txt"><h2><span lang="en">Configure the team</span><span lang="pt">Configurar o time</span></h2>
+      <p><span lang="en">Pick the engine (Antigravity CLI or OpenCode), the model and the reasoning effort for each role: devs, reviewer, tester and document. Choose the backup engine for when an agent's quota runs out, and a backup model for the orchestrator. Changes apply from the next session; nothing running is interrupted.</span><span lang="pt">Escolha o motor (Antigravity CLI ou OpenCode), o modelo e o esforço de raciocínio de cada papel: devs, revisor, tester e document. Defina o motor reserva para quando a cota de um agente acabar e um modelo reserva para o orquestrador. Vale a partir da próxima sessão; nada que está rodando é interrompido.</span></p></div>
+  </article>
+
+  <article>
+    <div class="tour-txt"><h2><span lang="en">Trust metrics</span><span lang="pt">Métricas de confiança</span></h2>
+      <p><span lang="en">Speed only counts if quality holds. The panel reads every pipeline and the history of the base branch: approvals on the first try, builds per demand, median hours from request to delivery and how much was reverted. Below, each demand with its builds, rejections and hours.</span><span lang="pt">Velocidade só vale se a qualidade se mantém. O painel lê cada pipeline e o histórico da branch base: aprovadas de primeira, builds por demanda, mediana de horas do pedido à entrega e quanto foi revertido. Abaixo, cada demanda com builds, reprovações e horas.</span></p></div>
+    <img src="img/estudio/metricas.webp" width="588" height="716" loading="lazy" alt="Trust in the team panel: first-pass approval rate, builds per demand, median hours, reverted share and delivered count, with a table per demand.">
+  </article>
+
+  <article>
+    <img src="img/estudio/monitor.webp" width="622" height="370" loading="lazy" alt="Machine monitor: CPU per core, memory and disk bars and the processes using the most CPU.">
+    <div class="tour-txt"><h2><span lang="en">Machine monitor</span><span lang="pt">Monitor da máquina</span></h2>
+      <p><span lang="en">CPU per core, memory, disk and the heaviest processes, without leaving the Studio. Use it to decide whether the machine can take one more dev in parallel.</span><span lang="pt">CPU por núcleo, memória, disco e os processos mais pesados, sem sair do Estúdio. Serve para decidir se a máquina aguenta mais um dev em paralelo.</span></p></div>
+  </article>
+
+  <article class="tour-largo">
+    <div class="tour-txt"><h2><span lang="en">The pipeline</span><span lang="pt">O pipeline</span></h2>
+      <p><span lang="en">The footer follows the demand through build, review, e2e, document and approval, with the start time, how long it has run, how many times work went back and the branch it lives on.</span><span lang="pt">O rodapé acompanha a demanda por build, review, e2e, document e aprovação, com a hora de início, quanto tempo já rodou, quantas vezes o trabalho voltou e a branch em que ela está.</span></p></div>
+    <img src="img/estudio/pipeline.webp" width="1010" height="40" loading="lazy" alt="Pipeline footer: build, review, e2e, document and approve all checked, with start time, duration, returns and branch.">
+  </article>
+</section>
+
+<section class="fecho">
+  <h2><span lang="en">Open your own Studio.</span><span lang="pt">Abra o seu Estúdio.</span></h2>
+  <div class="ctas"><a class="btn" href="install"><span lang="en">Install the plugin</span><span lang="pt">Instalar o plugin</span></a><a class="link" href="how-it-works"><span lang="en">How it works</span><span lang="pt">Como funciona</span></a></div>
+</section>
+</div>
+</main>
+<footer class="rodape-site">
+  <p><span lang="en">MIT license. Issues and pull requests are open to authorized collaborators, and the maintainer reviews every change. Forks are welcome.</span><span lang="pt">Licença MIT. Issues e pull requests ficam abertos a colaboradores autorizados, e o mantenedor revisa toda mudança. Forks são bem-vindos.</span></p>
+  <nav aria-label="Project"><a href="https://github.com/giovani-junior-dev/batuta">GitHub</a><a href="contributing"><span lang="en">Contributing</span><span lang="pt">Como contribuir</span></a><a href="security"><span lang="en">Security</span><span lang="pt">Segurança</span></a><a href="license"><span lang="en">License</span><span lang="pt">Licença</span></a></nav>
+  <p class="aviso"><span lang="en">Not affiliated with Anthropic, Google or OpenCode. Claude, Claude Code, Antigravity, Gemini and OpenCode are trademarks of their owners.</span><span lang="pt">Sem vínculo com a Anthropic, o Google ou o OpenCode. Claude, Claude Code, Antigravity, Gemini e OpenCode são marcas dos seus donos.</span></p>
+  <p class="credito"><span lang="en">Made with</span><span lang="pt">Feito com</span> <svg class="coracao" viewBox="0 0 24 24" width="15" height="15" role="img" aria-label="love"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.5 2.6l.8 1.2.8-1.2c.9-1.4 2.4-2.6 4.5-2.6 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg> <span lang="en">by</span><span lang="pt">pela</span> <a href="https://script7.com.br" rel="noopener">Script7</a></p>
+</footer>
+<script src="app.js" defer></script>
+</body>
+</html>

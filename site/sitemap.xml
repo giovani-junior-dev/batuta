@@ -43,6 +43,20 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://batuta.vibecodado.com/features"/>
   </url>
   <url>
+    <loc>https://batuta.vibecodado.com/studio</loc>
+    <lastmod>2026-12-01</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://batuta.vibecodado.com/studio"/>
+    <xhtml:link rel="alternate" hreflang="pt-BR" href="https://batuta.vibecodado.com/pt/studio"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://batuta.vibecodado.com/studio"/>
+  </url>
+  <url>
+    <loc>https://batuta.vibecodado.com/pt/studio</loc>
+    <lastmod>2026-12-01</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://batuta.vibecodado.com/studio"/>
+    <xhtml:link rel="alternate" hreflang="pt-BR" href="https://batuta.vibecodado.com/pt/studio"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://batuta.vibecodado.com/studio"/>
+  </url>
+  <url>
     <loc>https://batuta.vibecodado.com/install</loc>
     <lastmod>2026-12-01</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://batuta.vibecodado.com/install"/>

@@ -91,6 +91,40 @@
 </section>
 
 <div class="corpo">
+  <section class="demo" aria-labelledby="demo-t">
+    <h2 id="demo-t"><span lang="pt">Veja o Estúdio</span></h2>
+    <p class="intro"><span lang="pt">A sala de controle no seu navegador. Abaixo, uma demanda de exemplo acelerada: uma lista de tarefas indo do plano até o seu OK, com um compasso errado no caminho.</span></p>
+    <figure class="estudio-demo" id="estudio-demo">
+      <div class="ed-janela" aria-hidden="true">
+        <div class="ed-topo">
+          <span class="ed-marca"><img src="../favicon.svg" alt="" width="20" height="20">Batuta</span>
+          <span class="ed-campo"><small><span lang="pt">Projeto</span></small>todo-app</span>
+          <span class="ed-sep">/</span>
+          <span class="ed-campo"><small><span lang="pt">Demanda</span></small><b>todo-list</b></span>
+          <span class="ed-chip">plan</span>
+          <span class="ed-vez" hidden><i></i><span lang="pt">Sua vez</span></span>
+          <span class="ed-cresce"></span>
+          <span class="ed-vivo"><i></i><span lang="pt">ao vivo</span></span>
+        </div>
+        <div class="ed-palco">
+          <div class="ed-mundo">
+            <svg class="ed-fios" viewBox="0 0 960 500"></svg>
+            <ul class="ed-cards">
+              <li class="ed-card m-claude" data-card="orq" style="left:20px;top:191px"><div class="ed-tc"><canvas data-retrato="regente" width="112" height="88"></canvas><b>orchestrator</b><span class="ed-status"></span></div><div class="ed-tela"></div></li>
+              <li class="ed-card m-agy" data-card="dev1" style="left:270px;top:60px"><div class="ed-tc"><canvas data-retrato="dev" width="112" height="88"></canvas><b>dev-1</b><span class="ed-sub">agy</span><span class="ed-status"></span></div><div class="ed-tela"></div></li>
+              <li class="ed-card m-agy" data-card="dev2" style="left:270px;top:322px"><div class="ed-tc"><canvas data-retrato="dev" width="112" height="88"></canvas><b>dev-2</b><span class="ed-sub">agy</span><span class="ed-status"></span></div><div class="ed-tela"></div></li>
+              <li class="ed-card m-oc" data-card="rev" style="left:520px;top:191px"><div class="ed-tc"><canvas data-retrato="revisor" width="112" height="88"></canvas><b>reviewer</b><span class="ed-sub">OpenCode</span><span class="ed-status"></span></div><div class="ed-tela"></div></li>
+              <li class="ed-card m-agy" data-card="tes" style="left:740px;top:60px"><div class="ed-tc"><canvas data-retrato="tester" width="112" height="88"></canvas><b>tester</b><span class="ed-sub">agy + Playwright</span><span class="ed-status"></span></div><div class="ed-tela"></div></li>
+              <li class="ed-card m-oc" data-card="doc" style="left:740px;top:322px"><div class="ed-tc"><canvas data-retrato="doc" width="112" height="88"></canvas><b>document</b><span class="ed-sub">OpenCode</span><span class="ed-status"></span></div><div class="ed-tela"></div></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <figcaption class="ed-legenda"><span class="ed-passo">1/7</span><span class="ed-texto"><span lang="pt">O Claude planeja, um time de agentes constrói, revisa, testa e documenta, e nada sai sem o seu OK.</span></span></figcaption>
+    </figure>
+    <p class="tour-link"><a class="link" href="studio"><span lang="pt">Ver o tour completo do Estúdio</span></a></p>
+  </section>
+
   <section class="verbete" aria-labelledby="nome-t">
     <p><span class="palavra" id="nome-t">ba<i>·</i>tu<i>·</i>ta</span><span class="classe"><span lang="pt">substantivo feminino</span></span></p>
     <div class="def">
@@ -152,5 +186,6 @@
 <script src="../app.js" defer></script>
 <script src="../palco.js" defer></script>
 <script src="../palco-pixel.js" defer></script>
+<script src="../estudio-demo.js" defer></script>
 </body>
 </html>
