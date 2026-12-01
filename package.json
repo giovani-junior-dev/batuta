@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node tests/rodar.mjs tests/fabrica.test.mjs tests/hub.test.mjs tests/hooks.test.mjs tests/estudio.test.mjs tests/atividade.test.mjs tests/ausente.test.mjs tests/worktrees.test.mjs tests/detectar.test.mjs tests/processos.test.mjs tests/alertas.test.mjs tests/confianca.test.mjs tests/versao.test.mjs tests/motores.test.mjs tests/perfis.test.mjs tests/portal.test.mjs tests/seguranca.test.mjs tests/confiados.test.mjs tests/painel-orq.test.mjs",
+    "test": "node tests/rodar.mjs tests/fabrica.test.mjs tests/hub.test.mjs tests/hooks.test.mjs tests/estudio.test.mjs tests/atividade.test.mjs tests/ausente.test.mjs tests/worktrees.test.mjs tests/detectar.test.mjs tests/processos.test.mjs tests/alertas.test.mjs tests/confianca.test.mjs tests/versao.test.mjs tests/changelog-en.test.mjs tests/motores.test.mjs tests/perfis.test.mjs tests/portal.test.mjs tests/seguranca.test.mjs tests/confiados.test.mjs tests/painel-orq.test.mjs",
     "doctor": "node plugin/hub/agy-hub.mjs doctor",
     "validate:agy": "agy plugin validate plugin/agy-plugin --strict",
     "versao": "node scripts/versao.mjs",

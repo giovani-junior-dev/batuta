@@ -151,6 +151,8 @@ function cabecalho(slug, nome, titulo, desc, l, htmlHome) {
     `<meta name="twitter:image:alt" content="${esc(ALT[l])}">`,
     `<link rel="alternate" type="text/plain" href="${ORIGEM}/llms.txt" title="llms.txt">`,
     `<script type="application/ld+json">${dados(slug, nome, titulo, desc, l, htmlHome)}</script>`,
+    // Verificação do Google Search Console (propriedade https://batuta.vibecodado.com/). Não remover.
+    ...(slug === 'index' && l === 'en' ? ['<meta name="google-site-verification" content="9KIUKYxXaUq7kjySUkG97mYp3V0K3n_x7UFA9Uu4xgQ">'] : []),
   ].join('\n') + '\n';
 }
 const VIEWPORT = '<meta name="viewport" content="width=device-width, initial-scale=1">\n';
