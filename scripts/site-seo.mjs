@@ -121,6 +121,14 @@ function dados(slug, nome, titulo, desc, l, htmlHome) {
     grafo.push({ '@type': 'TechArticle', headline: titulo[l], description: desc[l], inLanguage: lingua, mainEntityOfPage: { '@id': `${url(slug, l)}#pagina` },
       author: { '@id': `${ORIGEM}/#projeto` }, publisher: { '@id': `${ORIGEM}/#projeto` }, image: `${ORIGEM}/img/${l === 'pt' ? 'og-pt' : 'og'}.jpg` });
   }
+  if (slug === 'studio') {
+    // Tour: um TechArticle com cada print do Estúdio como ImageObject (legenda = alt da imagem).
+    const imagens = [...ler('studio.html').matchAll(/<img src="(img\/estudio\/[^"]+)" width="(\d+)" height="(\d+)"[^>]*alt="([^"]+)"/g)]
+      .map(([, src, w, h, alt]) => ({ '@type': 'ImageObject', contentUrl: `${ORIGEM}/${src}`, width: Number(w), height: Number(h), caption: alt }));
+    pagina.primaryImageOfPage = imagens[0]?.contentUrl || pagina.primaryImageOfPage;
+    grafo.push({ '@type': 'TechArticle', headline: titulo[l], description: desc[l], inLanguage: lingua, mainEntityOfPage: { '@id': `${url(slug, l)}#pagina` },
+      author: { '@id': `${ORIGEM}/#projeto` }, publisher: { '@id': `${ORIGEM}/#projeto` }, about: { '@id': `${ORIGEM}/#software` }, image: imagens });
+  }
   return JSON.stringify({ '@context': 'https://schema.org', '@graph': grafo }).replace(/</g, '\\u003c');
 }
 
