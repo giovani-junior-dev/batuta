@@ -250,6 +250,15 @@ html[data-lang="en"] [lang="pt"],html[data-lang="pt"] [lang="en"]{display:none!i
 .rodape-site .credito a{color:#5fe3a1;font-weight:600;text-decoration:none}
 .rodape-site .credito a:hover{color:#8ff0c0}
 
+/* ---------- notas da rolagem ---------- */
+.nota-rolagem{position:fixed;right:6px;z-index:30;pointer-events:none;font-family:var(--serif);font-size:22px;line-height:1;color:var(--luz);font-size:26px;text-shadow:0 0 12px rgba(246,223,174,.45);animation:nota-sobe 1100ms var(--ease-out) forwards}
+.nota-rolagem.codigo{font-family:var(--mono);font-size:16px;font-weight:600;color:#5fe3a1;text-shadow:0 0 10px rgba(95,227,161,.4)}
+@keyframes nota-sobe{
+  0%{opacity:0;transform:translate(0,0) scale(.7) rotate(0)}
+  18%{opacity:1}
+  100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(1.05) rotate(var(--giro))}
+}
+
 /* ---------- telas pequenas ---------- */
 @media (max-width:900px){
   .nav{gap:12px;padding:12px var(--g)}

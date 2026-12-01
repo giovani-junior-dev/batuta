@@ -38,6 +38,29 @@
     b._t = setTimeout(() => { b.classList.remove('copiado'); trocar('Copy', 'Copiar'); }, 1600);
   }));
 
+  // Rolagem: notas musicais e símbolos de código saem do lado da barra, na altura dela. Só enfeite (aria-hidden).
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const SIMBOLOS = ['♪', '♫', '♩', '♬', '{ }', '</>', '=>', '( )', ';', '[ ]'];
+    let ultimoY = scrollY, ultimoT = 0, vivas = 0;
+    addEventListener('scroll', () => {
+      const agora = performance.now(), dy = scrollY - ultimoY;
+      if (agora - ultimoT < 90 || Math.abs(dy) < 28 || vivas > 14) return;
+      ultimoT = agora; ultimoY = scrollY;
+      const max = document.documentElement.scrollHeight - innerHeight;
+      if (max <= 0) return;
+      const n = document.createElement('span');
+      n.className = 'nota-rolagem'; n.setAttribute('aria-hidden', 'true');
+      const s = SIMBOLOS[Math.floor(Math.random() * SIMBOLOS.length)];
+      n.textContent = s; if (s.length > 1) n.classList.add('codigo');
+      n.style.top = `${Math.min(innerHeight - 40, Math.max(20, (scrollY / max) * innerHeight))}px`;
+      n.style.setProperty('--dx', `${-40 - Math.random() * 70}px`);
+      n.style.setProperty('--dy', `${(dy > 0 ? -1 : 1) * (20 + Math.random() * 50)}px`);
+      n.style.setProperty('--giro', `${-25 + Math.random() * 50}deg`);
+      vivas++; document.body.append(n);
+      n.addEventListener('animationend', () => { n.remove(); vivas--; }, { once: true });
+    }, { passive: true });
+  }
+
   // Changelog: markdown mínimo (negrito, código, links, sublistas), sempre por nós de texto, nunca innerHTML do texto cru.
   const caixa = document.getElementById('versoes');
   if (!caixa) return;
