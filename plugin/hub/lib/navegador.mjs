@@ -62,23 +62,37 @@ export function gravarMcpOrquestrador(repo) {
 }
 
 /** Binário do Chrome: AGY_SDLC_CHROME, o Chromium do Playwright mais novo, ou chromium/google-chrome do PATH. */
-export function acharChrome({ env = process.env, home = homedir() } = {}) {
+/** Google Chrome oficial (pacote google-chrome-stable): sem a faixa "Chrome for Testing" e mais aceito por login de Google e sites. */
+export const CHROME_OFICIAL = ['/usr/bin/google-chrome-stable', '/opt/google/chrome/chrome', '/usr/bin/google-chrome'];
+
+/** Ordem: AGY_SDLC_CHROME, Chrome oficial, Chromium do Playwright, Chromium do sistema. */
+export function acharChrome({ env = process.env, home = homedir(), oficiais = CHROME_OFICIAL } = {}) {
   if (env.AGY_SDLC_CHROME) return env.AGY_SDLC_CHROME;
+  for (const c of oficiais) if (existsSync(c)) return c;
   const cache = join(home, '.cache', 'ms-playwright');
   if (existsSync(cache)) {
     const versoes = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
     for (const v of versoes) for (const sub of ['chrome-linux64', 'chrome-linux']) { const c = join(cache, v, sub, 'chrome'); if (existsSync(c)) return c; }
   }
-  for (const c of ['google-chrome', 'chromium', 'chromium-browser']) if (spawnSync('which', [c], { windowsHide: true }).status === 0) return c;
+  for (const c of ['chromium', 'chromium-browser']) if (spawnSync('which', [c], { windowsHide: true }).status === 0) return c;
   return null;
 }
 
 /** Argumentos de cada processo (puros, testáveis). */
 export function argsXvfb(display, auth) { return [`:${display}`, '-screen', '0', `${RES}x24`, '-nolisten', 'tcp', '-auth', auth]; }
-export function argsChrome({ perfil, cdp, sandbox = true }) {
+/** Idioma e fuso do navegador (team.json → estudio.navegador.idioma/fuso). A VPS fica fora do Brasil: sem isso, os sites respondem no idioma do país do IP. */
+export function localDoNavegador(cfg = {}) {
+  const idioma = /^[a-z]{2,3}(-[A-Z]{2})?$/.test(cfg.idioma || '') ? cfg.idioma : 'pt-BR';
+  const fuso = /^[A-Za-z_]+(\/[A-Za-z_+-]+){1,2}$/.test(cfg.fuso || '') ? cfg.fuso : 'America/Sao_Paulo';
+  return { idioma, fuso };
+}
+export function argsChrome({ perfil, cdp, sandbox = true, idioma = 'pt-BR' }) {
   const [w, h] = RES.split('x');
+  const base = idioma.split('-')[0];
+  const linguas = [...new Set([idioma, base, 'en-US', 'en'])].join(',');
   return [`--user-data-dir=${perfil}`, '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${cdp}`,
     '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--password-store=basic',
+    `--lang=${idioma}`, `--accept-lang=${linguas}`,
     `--window-size=${w},${h}`, '--window-position=0,0', '--start-maximized', ...(sandbox ? [] : ['--no-sandbox']), 'about:blank'];
 }
 export function argsVnc(display, sock) { return ['-display', `:${display}`, '-rfbport', '0', '-unixsock', sock, '-forever', '-shared', '-nopw', '-quiet', '-noxdamage']; }
@@ -100,7 +114,7 @@ export async function estado(repo) {
  * Sobe o navegador do projeto (idempotente: se já está de pé, devolve o estado).
  * `nome`: nome do projeto (pasta do perfil). `sandbox`: false só onde o AppArmor bloqueia o sandbox do Chrome.
  */
-export async function subir(repo, nome, { sandbox = true, bins = {}, esperarMs = 15000 } = {}) {
+export async function subir(repo, nome, { sandbox = true, bins = {}, esperarMs = 15000, idioma = 'pt-BR', fuso = 'America/Sao_Paulo' } = {}) {
   if (process.platform === 'win32') throw new Error('o navegador do projeto é para Linux sem tela (VPS); no desktop use o seu Chrome');
   const atual = await estado(repo);
   if (atual.ligado) return atual;
@@ -125,7 +139,9 @@ export async function subir(repo, nome, { sandbox = true, bins = {}, esperarMs =
   const t0 = Date.now();
   while (!existsSync(`/tmp/.X11-unix/X${display}`) && Date.now() - t0 < 5000 && !bins.semEspera) await new Promise((ok) => setTimeout(ok, 100));
   pids.openbox = sub(bins.openbox || 'openbox', []);
-  pids.chrome = sub(chrome, argsChrome({ perfil, cdp, sandbox }));
+  // Fuso e idioma só no Chrome: relógio de Brasília e páginas em português por padrão.
+  const envChrome = { ...env, TZ: fuso, LANGUAGE: idioma.replace('-', '_') };
+  { const p = spawn(chrome, argsChrome({ perfil, cdp, sandbox, idioma }), { env: envChrome, detached: true, stdio: 'ignore', windowsHide: true }); p.unref(); pids.chrome = p.pid; }
   pids.vnc = sub(bins.x11vnc || 'x11vnc', argsVnc(display, sock));
   gravarJson(arqEstado(repo), { nome, display, cdp, vnc: sock, sandbox, pids, desde: new Date().toISOString() });
   const limite = Date.now() + esperarMs;

@@ -2,6 +2,17 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.34.0] - 2026-12-02
+
+### Alterado
+- **Navegador do projeto com o Google Chrome oficial.** Quando o pacote `google-chrome-stable` está instalado, o Estúdio usa ele no lugar do Chromium do Playwright: some a faixa "Chrome for Testing", e o login do Google e os sites aceitam melhor. O pacote se atualiza pelo `apt` e traz o perfil AppArmor do Ubuntu. O doctor avisa quando falta, e a seção 1b do `docs/instalacao-vps.md` mostra a instalação. Os perfis existentes continuam com os logins.
+
+## [0.33.3] - 2026-12-02
+
+### Corrigido
+- **Copiar e colar no Navegador do projeto.** Com você no controle (Assumir), Ctrl+V (ou Cmd+V) cola no Chrome do projeto o texto do seu computador, e o que você copia lá chega à sua área de transferência. Se o navegador não deixar ler a área de transferência, o botão **Colar texto** abre um campo oculto para colar e tecle Enter (bom para chaves de API).
+- **Navegador do projeto em alemão.** A VPS fica fora do Brasil e os sites respondiam no idioma do país do IP. O Chrome do projeto agora sobe em português do Brasil e no fuso de Brasília (`team.json → estudio.navegador.idioma` e `.fuso` trocam). Vale ao religar o navegador. O IP continua o da VPS, então avisos de cookies europeus podem aparecer.
+
 ## [0.33.2] - 2026-12-02
 
 ### Corrigido

@@ -529,7 +529,7 @@ const comandos = {
     if (flags.pedir) { const p = nav.pedirControle(repo, flags.pedir === true ? '' : flags.pedir); return saida({ ok: true, pedido: p.id, ...(await nav.esperarDevolucao(repo, p.id, { ms })) }); }
     if (flags.aguardar) { const p = nav.lerPedido(repo); if (!p) return saida({ ok: true, devolvido: true, semPedido: true }); return saida({ ok: true, pedido: p.id, ...(await nav.esperarDevolucao(repo, p.id, { ms })) }); }
     if (flags.cancelar) return saida({ ok: true, ...nav.atenderPedido(repo) });
-    if (flags.subir) return saida({ ok: true, ...(await nav.subir(repo, nomeDoProjeto(repo), { sandbox: cfg.sandbox !== false })) });
+    if (flags.subir) return saida({ ok: true, ...(await nav.subir(repo, nomeDoProjeto(repo), { sandbox: cfg.sandbox !== false, ...nav.localDoNavegador(cfg) })) });
     return saida({ ok: true, ...(await nav.estado(repo)) });
   },
 

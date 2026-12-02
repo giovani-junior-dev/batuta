@@ -1475,6 +1475,7 @@
   const navStatus = (txt) => { $('#nav-status').textContent = txt; };
   const navBotoes = (ligado) => {
     $('#nav-ligar').hidden = ligado; $('#nav-desligar').hidden = !ligado; $('#nav-assumir').hidden = !ligado; $('#nav-cheia').hidden = !ligado;
+    $('#nav-colar').hidden = !(ligado && nav.controle); if (!nav.controle) $('#nav-colar-caixa').hidden = true;
     $('#nav-assumir').textContent = t(nav.controle ? 'nav.devolver' : 'nav.assumir');
   };
   const navDesconectar = () => { try { nav.rfb?.disconnect(); } catch { /* já caiu */ } nav.rfb = null; nav.controle = false; $('#nav-tela').classList.remove('controle'); };
@@ -1486,6 +1487,11 @@
     const rfb = new RFB(tela, url, { wsProtocols: ['binary'] });
     rfb.viewOnly = true; rfb.scaleViewport = true; rfb.resizeSession = false; rfb.focusOnClick = true;
     rfb.addEventListener('connect', () => navStatus(t('nav.assistindo')));
+    // Copiar no Chrome do projeto (com você no controle) chega à sua área de transferência.
+    rfb.addEventListener('clipboard', (e) => {
+      if (nav.rfb !== rfb || !nav.controle || !e.detail?.text) return;
+      window.AreaTransferencia.copiar(e.detail.text).then((ok) => { if (ok) navStatus(t('nav.copiado')); });
+    });
     // Queda da conexão (rede, proxy) com o diálogo aberto: tenta de novo em 2 s se o navegador continua ligado.
     rfb.addEventListener('disconnect', () => {
       if (nav.rfb !== rfb) return;
@@ -1530,6 +1536,37 @@
       try { await api('api/navegador/devolver', { method: 'POST', body: JSON.stringify({ id }) }); nav.pedido = null; navRenderPedido(); navStatus(t('nav.devolvido')); }
       catch (err) { navStatus(err.message); }
     }
+  });
+  // Colar: o texto vai para a área de transferência do X (x11vnc) e o Ctrl+V é enviado ao Chrome do projeto.
+  const XK_CONTROL_L = 0xffe3, XK_V = 0x0076;
+  async function navColar(texto) {
+    if (!nav.rfb || !nav.controle || !texto) return;
+    nav.rfb.clipboardPasteFrom(texto);
+    await new Promise((ok) => setTimeout(ok, 150));
+    nav.rfb.sendKey(XK_CONTROL_L, 'ControlLeft', true); nav.rfb.sendKey(XK_V, 'KeyV', true);
+    nav.rfb.sendKey(XK_V, 'KeyV', false); nav.rfb.sendKey(XK_CONTROL_L, 'ControlLeft', false);
+    nav.rfb.focus(); navStatus(t('nav.colado'));
+  }
+  function navCampoColar() {
+    $('#nav-colar-caixa').hidden = false; const c = $('#nav-colar-texto'); c.value = ''; c.focus();
+  }
+  async function navColarDaArea() {
+    try { const txt = await navigator.clipboard.readText(); if (txt) { await navColar(txt); return; } } catch { /* sem permissão */ }
+    navStatus(t('nav.colarSemPermissao')); navCampoColar();
+  }
+  // Ctrl+V (ou Cmd+V) com você no controle: o noVNC mandaria só a tecla, sem o texto do seu computador.
+  $('#nav-tela')?.addEventListener('keydown', (e) => {
+    if (!nav.controle || e.altKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'v') return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    navColarDaArea();
+  }, true);
+  $('#nav-colar')?.addEventListener('click', navColarDaArea);
+  $('#nav-colar-texto')?.addEventListener('keydown', async (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); $('#nav-colar-caixa').hidden = true; nav.rfb?.focus(); return; }
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); // dentro do <form method="dialog">: Enter fecharia o diálogo
+    const txt = e.target.value; e.target.value = ''; $('#nav-colar-caixa').hidden = true;
+    await navColar(txt);
   });
   // N1: borda âmbar enquanto o orquestrador age. N3: faixa do pedido de controle.
   function navRenderAgindo() {

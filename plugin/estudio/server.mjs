@@ -698,7 +698,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
       }
       if (url.pathname === '/api/navegador/subir' && req.method === 'POST') {
         if (!navegadorDisponivel(lerTeam(repo))) return json(res, 400, { erro: 'navegador do projeto só no Linux (VPS)' });
-        try { return json(res, 200, await navegador.subir(repo, nomeDoProjeto(repo), { sandbox: lerTeam(repo).estudio?.navegador?.sandbox !== false })); }
+        try { return json(res, 200, await navegador.subir(repo, nomeDoProjeto(repo), { sandbox: lerTeam(repo).estudio?.navegador?.sandbox !== false, ...navegador.localDoNavegador(lerTeam(repo).estudio?.navegador) })); }
         catch (e) { return json(res, 500, { erro: e.message }); }
       }
       if (url.pathname === '/api/navegador/parar' && req.method === 'POST') return json(res, 200, await navegador.parar(repo));

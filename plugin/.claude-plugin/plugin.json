@@ -1,6 +1,6 @@
 {
   "name": "agy-sdlc",
-  "version": "0.33.2",
+  "version": "0.34.0",
   "description": "Claude é o orquestrador autônomo (planeja, delega, monitora, aprova) e um time de agentes Antigravity CLI (agy, conta Google/Gemini) executa: dev em worktrees paralelos, reviewer, tester-e2e com Playwright e document. Comandos /agy-sdlc:setup, :adopt, :intent, :plan, :run, :status, :painel. Requer agy (Antigravity CLI), Node 20+, git; agent-desktop recomendado.",
   "author": { "name": "giovani-junior-dev", "url": "https://github.com/giovani-junior-dev" }
 }

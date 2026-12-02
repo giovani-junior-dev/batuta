@@ -26,10 +26,12 @@ test('navegador: display livre pula lock e socket existentes', () => {
   assert.equal(displayLivre(90, { tmp }), 92);
 });
 
-test('navegador: Chrome do Playwright mais novo, ou o do ambiente', () => {
+test('navegador: Chrome oficial primeiro, depois o do Playwright mais novo, ou o do ambiente', () => {
   const home = mkdtempSync(join(tmpdir(), 'agy-h-'));
   for (const v of ['chromium-1200', 'chromium-1255']) { const d = join(home, '.cache', 'ms-playwright', v, 'chrome-linux64'); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'chrome'), ''); }
-  assert.match(acharChrome({ env: {}, home }), /chromium-1255/);
+  assert.match(acharChrome({ env: {}, home, oficiais: [] }), /chromium-1255/);
+  const oficial = join(home, 'google-chrome-stable'); writeFileSync(oficial, '');
+  assert.equal(acharChrome({ env: {}, home, oficiais: ['/nao/existe', oficial] }), oficial, 'Chrome oficial antes do Playwright');
   assert.equal(acharChrome({ env: { AGY_SDLC_CHROME: '/x/chrome' }, home }), '/x/chrome');
 });
 
@@ -112,4 +114,13 @@ test('navegador: pedido de controle espera o Devolver e não vale para outro ped
   setTimeout(() => atenderPedido(repo, p.id), 30);
   assert.deepEqual(await esperarDevolucao(repo, p.id, { ms: 2000, intervaloMs: 10 }), { devolvido: true });
   assert.equal(lerPedido(repo), null);
+});
+
+test('navegador: português e fuso de Brasília por padrão; team.json troca; valor estranho volta ao padrão', async () => {
+  const { localDoNavegador, argsChrome } = await import('../plugin/hub/lib/navegador.mjs');
+  assert.deepEqual(localDoNavegador(), { idioma: 'pt-BR', fuso: 'America/Sao_Paulo' });
+  assert.deepEqual(localDoNavegador({ idioma: 'en-US', fuso: 'America/New_York' }), { idioma: 'en-US', fuso: 'America/New_York' });
+  assert.deepEqual(localDoNavegador({ idioma: 'x; rm', fuso: '../../etc' }), { idioma: 'pt-BR', fuso: 'America/Sao_Paulo' });
+  const a = argsChrome({ perfil: '/p', cdp: 1 });
+  assert.ok(a.includes('--lang=pt-BR') && a.includes('--accept-lang=pt-BR,pt,en-US,en'));
 });

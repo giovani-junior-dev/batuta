@@ -40,7 +40,14 @@ O botão **Navegador** do Estúdio abre um Chrome do projeto, que o orquestrador
 apt-get install -y xvfb openbox x11vnc xauth
 ```
 
-O Ubuntu 23.10+ bloqueia o sandbox do Chrome (namespaces de usuário). Em vez de desligar o sandbox, libere só o Chromium do Playwright do usuário `agy`:
+Instale o Google Chrome oficial. O Estúdio prefere ele ao Chromium do Playwright: some a faixa "Chrome for Testing", o login do Google e os sites aceitam melhor, e o pacote traz o perfil AppArmor do Ubuntu (o sandbox funciona sem ajuste). O pacote também cadastra o repositório do Google, então o `apt upgrade` mantém o Chrome atualizado:
+
+```bash
+curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+apt-get install -y /tmp/chrome.deb && rm /tmp/chrome.deb
+```
+
+Sem o Chrome oficial, o Estúdio usa o Chromium do Playwright. Nesse caso, no Ubuntu 23.10+ (que bloqueia o sandbox do Chrome por namespaces de usuário), libere só esse Chromium do usuário `agy` em vez de desligar o sandbox:
 
 ```bash
 cat > /etc/apparmor.d/agy-chrome <<'EOT'
@@ -54,6 +61,7 @@ EOT
 apparmor_parser -r /etc/apparmor.d/agy-chrome
 ```
 
+- O Chrome sobe em português do Brasil e no fuso de Brasília. Para trocar: `team.json → "estudio": { "navegador": { "idioma": "en-US", "fuso": "America/New_York" } }`. O IP continua o da VPS.
 - O perfil do Chrome (contas logadas) fica em `~/.agy-sdlc/navegadores/<projeto>` (700), fora do repositório.
 - O VNC usa um socket unix e o CDP escuta só em 127.0.0.1. De fora, só pelo Estúdio, com token e Cloudflare Access.
 - Gasta cerca de 500 MB por projeto com o navegador ligado. Desligue pelo botão quando não usar.
