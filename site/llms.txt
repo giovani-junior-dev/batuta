@@ -1,6 +1,6 @@
 # Batuta
 
-> Batuta is an open-source plugin for Claude Code (plugin id: agy-sdlc) that runs a team of AI coding agents. Claude plans and approves; agents on Antigravity CLI (Gemini) or OpenCode write the code, review it, test it in a real browser with Playwright and document it. Nothing ships without review. MIT license, version 0.33.2.
+> Batuta is an open-source plugin for Claude Code (plugin id: agy-sdlc) that runs a team of AI coding agents. Claude plans and approves; agents on Antigravity CLI (Gemini) or OpenCode write the code, review it, test it in a real browser with Playwright and document it. Nothing ships without review. MIT license, version 0.34.0.
 
 Key facts:
 

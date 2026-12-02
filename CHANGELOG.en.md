@@ -2,6 +2,17 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.34.0] - 2026-12-02
+
+### Changed
+- **Project browser on official Google Chrome.** When the `google-chrome-stable` package is installed, the Studio uses it instead of the Playwright Chromium: the "Chrome for Testing" banner goes away, and Google sign-in and sites accept it better. The package updates through `apt` and ships the Ubuntu AppArmor profile. The doctor warns when it is missing, and section 1b of `docs/instalacao-vps.md` shows how to install it. Existing profiles keep their logins.
+
+## [0.33.3] - 2026-12-02
+
+### Fixed
+- **Copy and paste in the project Browser.** While you are in control (Take over), Ctrl+V (or Cmd+V) pastes text from your computer into the project Chrome, and what you copy there reaches your clipboard. If the browser does not allow reading the clipboard, the **Paste text** button opens a hidden field: paste and press Enter (handy for API keys).
+- **Project browser in German.** The VPS is outside Brazil and sites answered in the language of the IP country. The project Chrome now starts in Brazilian Portuguese with the Brasília time zone (`team.json → estudio.navegador.idioma` and `.fuso` change it). It applies when the browser restarts. The IP is still the VPS one, so European cookie notices may still show.
+
 ## [0.33.2] - 2026-12-02
 
 ### Fixed

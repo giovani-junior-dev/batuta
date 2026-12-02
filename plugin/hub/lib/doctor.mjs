@@ -46,7 +46,10 @@ export function doctor({ fix = false } = {}) {
   if (process.platform === 'linux') {
     const faltam = ['Xvfb', 'openbox', 'x11vnc', 'xauth'].filter((b) => !roda('which', [b]).ok);
     add('navegador do projeto (Xvfb, openbox, x11vnc, xauth)', !faltam.length, faltam.length ? `faltam: ${faltam.join(', ')}` : 'ok', false,
-      faltam.length ? 'sudo apt-get install -y xvfb openbox x11vnc xauth (e o perfil AppArmor do Chrome: docs/instalacao-vps.md, seção 1b)' : null);
+      faltam.length ? 'sudo apt-get install -y xvfb openbox x11vnc xauth (e o Google Chrome oficial: docs/instalacao-vps.md, seção 1b)' : null);
+    const oficial = ['/usr/bin/google-chrome-stable', '/opt/google/chrome/chrome', '/usr/bin/google-chrome'].some((c) => existsSync(c));
+    add('Google Chrome oficial (navegador do projeto)', oficial, oficial ? 'instalado' : 'ausente: usa o Chromium do Playwright ("Chrome for Testing")', false,
+      oficial ? null : 'instale o pacote google-chrome-stable: docs/instalacao-vps.md, seção 1b');
   }
 
   const estudio = join(AQUI, '..', '..', 'estudio');
