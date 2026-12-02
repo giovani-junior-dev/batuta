@@ -15,7 +15,7 @@ import { criarIntentRascunho, slugDe } from '../plugin/hub/lib/gatilhos.mjs';
 
 const novoRepo = () => {
   const r = mkdtempSync(join(tmpdir(), 'agy-fab-'));
-  const g = (...a) => execFileSync('git', a, { cwd: r, encoding: 'utf8' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: r, encoding: 'utf8' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(r, 'app.js'), 'export const a = 1;\n');
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -133,7 +133,7 @@ test('build: dev que deixa TODO é reprovado com o arquivo:linha; na tentativa s
   writeFileSync(join(repo, 'specs', 'x', 'tarefas', 'dev-1.md'), '# dev-1\n');
   writeFileSync(join(repo, 'cenario.json'), JSON.stringify({ todo_dev: true }));
   const env = { ...process.env, AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: join(repo, 'estado-fake.json'), AGY_SDLC_ESTUDIO_AUTO: '0' };
-  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop());
+  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop());
   hub('init', 'x', '--adw', 'hotfix');
   assert.ok(JSON.parse(readFileSync(join(repo, 'specs', 'x', 'pipeline.json'), 'utf8')).commit_inicial, 'init grava o commit inicial');
   const b1 = hub('stage', 'x');

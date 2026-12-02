@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.28.2] - 2026-12-01
+
+### Fixed
+- **Terminal window opening every 60 s on Windows.** The Studio runs without a console and called git and taskkill without hiding the window; every child process call now uses `windowsHide`, and a test fails if one appears without it.
+
 ## [0.28.1] - 2026-11-28
 
 ### Changed

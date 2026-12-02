@@ -50,6 +50,31 @@ Inside your project (a git repository):
 
 Running on a Linux server: see `docs/instalacao-vps.md` (Portuguese).
 
+## Commands
+
+Run them in a Claude Code session inside your project. In the Studio you can also just ask the orchestrator in plain words.
+
+| Command | What it does | When | Arguments |
+|---|---|---|---|
+| `/agy-sdlc:setup` | Checks and installs agy and its sign-in, Node, git, npx, agent-desktop, the agent personas and the Playwright MCP. | Before the first use, after updating, whenever the hub fails. | none |
+| `/agy-sdlc:adopt` | Detects verify, run (e2e), the base branch and how to prepare each worktree. Creates `.agy-sdlc/team.json`, `intent/TEMPLATE.md` and `docs/`. Never touches your code. | Once per project. | `--base <branch>`; `--ignorar-local` for a project in progress (plugin files ignored through `.git/info/exclude`) |
+| `/agy-sdlc:intent` | Interviews you and writes `intent/<slug>.md`. You approve it. | To start a request. | `<slug> [description]` |
+| `/agy-sdlc:plan` | Writes `specs/<slug>/SPEC.md` and one task per dev. You approve it. | After the intent is approved. | `<slug>` |
+| `/agy-sdlc:run` | Build in parallel, review, e2e, document and approval; ends asking your OK for push/PR. | After the SPEC is approved. | `<slug>` |
+| `/agy-sdlc:status` | Stage, attempt and blockers of each request; with a slug, the full pipeline. | Any time. | `[slug]` |
+| `/agy-sdlc:estudio` | Opens the project's Studio and gives you the link. It also starts by itself with each session. | When the link did not come, or to stop it. | `--abrir` opens the browser; `--parar` stops the whole Studio (server, orchestrator, agents, apps); `--atalho` creates a Windows desktop shortcut; `--port N` |
+| `/agy-sdlc:painel` | Read-only live panel: stage, one card per agent and the timeline. | To watch without the Studio. | `--port 4700` |
+| `/agy-sdlc:ausente` | Away mode: the orchestrator keeps going without asking and merges into the base after every gate, never `main`. Same as the Studio's "Away mode" button. | When you leave the screen. | `--sem-merge`; `--permitir-main` |
+| `/agy-sdlc:presente` | Turns away mode off and summarizes what the team did. | When you are back. | none |
+
+### Closing a project without leaving sessions open
+
+1. `/agy-sdlc:presente`, if away mode is on. Otherwise the orchestrator starts working on its own the next time the Studio comes up.
+2. `/agy-sdlc:estudio --parar`, or Stop on the project's card in the portal. It ends the server, the orchestrator's Claude, the agents and the apps. Run it from a session outside the Studio to see the confirmation; from inside the orchestrator's card it works too, but the card freezes on "Running…" because it ends that session as well. Close the tab.
+3. Opening Claude Code in the project folder brings the Studio back, in the same conversation. To start it only on request: `"estudio": { "auto": false }` in `.agy-sdlc/team.json`.
+
+The portal also stops a Studio idle for 60 minutes (no open page, nothing running or awaiting approval, away mode off). To remove the worktrees of a delivered request: `agy-hub limpar <slug>`.
+
 ## Highlights
 
 - **Studio:** a browser control room per project, with the orchestrator in a real terminal and a live card per agent.

@@ -15,7 +15,7 @@ process.env.AGY_SDLC_AGY_BIN ||= `${process.execPath}|${FAKE}`; // Estúdio nest
 
 function projeto(cenario) {
   const repo = mkdtempSync(join(tmpdir(), 'agy-alerta-'));
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: repo, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/\nspecs/*/runs/\nspecs/*/.lock\ncenario.json\nfake-estado.json\n');
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -28,7 +28,7 @@ function projeto(cenario) {
   writeFileSync(join(repo, 'specs', 'x', 'tarefas', 'dev-2.md'), '# dev-2\n');
   writeFileSync(join(repo, 'cenario.json'), JSON.stringify(cenario));
   const env = { ...process.env, AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: join(repo, 'fake-estado.json'), AGY_SDLC_ESTUDIO_AUTO: '0' };
-  const hub = (...a) => { try { return JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop()); } catch (e) { return JSON.parse(String(e.stdout).trim().split('\n').pop()); } };
+  const hub = (...a) => { try { return JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop()); } catch (e) { return JSON.parse(String(e.stdout).trim().split('\n').pop()); } };
   return { repo, hub, env };
 }
 
@@ -56,7 +56,7 @@ test('alertas: dev bloqueado vira alerta com a ação; controle mostra o agente'
 test('parar: encerra o estágio em andamento e a demanda fica pronta para retomar', { timeout: 120000 }, async () => {
   const { repo, hub, env } = projeto({ demora_dev_ms: 60000 });
   hub('init', 'x');
-  const proc = spawn(process.execPath, [HUB, 'stage', 'x'], { cwd: repo, env, stdio: 'ignore' });
+  const proc = spawn(process.execPath, [HUB, 'stage', 'x'], { windowsHide: true, cwd: repo, env, stdio: 'ignore' });
   const lock = join(repo, 'specs', 'x', '.lock');
   for (let i = 0; i < 100 && !existsSync(lock); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(existsSync(lock), 'estágio rodando');

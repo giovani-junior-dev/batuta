@@ -8,8 +8,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HUB = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugin', 'hub', 'agy-hub.mjs');
-const hub = (repo, ...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, encoding: 'utf8', env: { ...process.env, AGY_SDLC_ESTUDIO_AUTO: '0' } }).trim().split('\n').pop());
-const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: 'ignore' });
+const hub = (repo, ...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, encoding: 'utf8', env: { ...process.env, AGY_SDLC_ESTUDIO_AUTO: '0' } }).trim().split('\n').pop());
+const git = (cwd, ...a) => execFileSync('git', a, { windowsHide: true, cwd, stdio: 'ignore' });
 const commit = (cwd, m) => { git(cwd, 'add', '.'); git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', m); };
 
 // Projeto em andamento parecido com o Prumo: Next + Prisma (SQLite) + tsconfig que varre tudo, com uma
@@ -74,7 +74,7 @@ test('adopt de verdade: grava a detecção no team.json e, com --ignorar-local, 
   assert.equal(readFileSync(join(repo, '.gitignore'), 'utf8'), antes, '.gitignore intacto');
   assert.match(readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8'), /\.agy-sdlc\/wt\//);
   // Nada do plugin fica pendente no git status, e os docs não são criados (o document cria e commita na demanda).
-  assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }).trim(), '', 'git status limpo depois do adopt');
+  assert.equal(execFileSync('git', ['status', '--porcelain'], { windowsHide: true, cwd: repo, encoding: 'utf8' }).trim(), '', 'git status limpo depois do adopt');
   assert.ok(!r.criados.some((f) => /^docs[\\/]/.test(f)), JSON.stringify(r.criados));
   // Rodar de novo não sobrescreve o team.json; a sugestão só aparece na saída.
   const de_novo = hub(repo, 'adopt', '--ignorar-local');

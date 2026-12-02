@@ -53,7 +53,7 @@ test('perfis: mensagem de cota do Claude Code é reconhecida; texto comum não',
 test('perfis: rotas do Estúdio listam perfis sem chave e gravam a reserva do orquestrador', { timeout: 60000 }, async () => {
   kit();
   const repo = mkdtempSync(join(tmpdir(), 'agy-perfis-'));
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { windowsHide: true, cwd: repo });
   mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ pr_base: 'main', verify: { cmd: '' } }));
   const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');

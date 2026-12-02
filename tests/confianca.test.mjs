@@ -18,7 +18,7 @@ test('confiança: devs em paralelo não apagam a pasta um do outro', { timeout: 
   const pastas = Array.from({ length: 6 }, (_, i) => `C:\\Meus Projetos\\wt-agy\\demanda\\dev-${i + 1}`);
   const codigo = `import(${JSON.stringify(WORKER)}).then((m) => m.confiarPasta(process.argv[1]))`;
   await Promise.all(pastas.map((p) => new Promise((ok, erro) => {
-    const c = spawn(process.execPath, ['-e', codigo, p], { env: { ...process.env, USERPROFILE: casa, HOME: casa }, stdio: 'ignore' });
+    const c = spawn(process.execPath, ['-e', codigo, p], { windowsHide: true, env: { ...process.env, USERPROFILE: casa, HOME: casa }, stdio: 'ignore' });
     c.on('exit', (cod) => (cod === 0 ? ok() : erro(new Error(`saiu com ${cod}`))));
   })));
   const lista = JSON.parse(readFileSync(arq, 'utf8')).trustedWorkspaces;

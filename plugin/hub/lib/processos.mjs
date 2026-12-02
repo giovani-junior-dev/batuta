@@ -43,7 +43,7 @@ function listarProcessos() {
     try { lista = JSON.parse(saida); } catch { return []; }
     return Array.isArray(lista) ? lista : [lista];
   }
-  const r = spawnSync('ps', ['-eo', 'pid=,ppid=,comm=,args='], { encoding: 'utf8', timeout: 15000 });
+  const r = spawnSync('ps', ['-eo', 'pid=,ppid=,comm=,args='], { windowsHide: true, encoding: 'utf8', timeout: 15000 });
   return String(r.stdout || '').split('\n').map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
     .map((m) => ({ ProcessId: Number(m[1]), ParentProcessId: Number(m[2]), Name: m[3].split('/').pop(), CommandLine: m[4] }));
 }

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pt-BR" data-lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comandos do Batuta: o que faz cada comando do plugin</title>
+<meta name="description" content="Referência de cada comando do Batuta (plugin agy-sdlc): setup, adopt, intent, plan, run, status, estudio, painel, ausente e presente, e como encerrar um projeto sem deixar sessão aberta.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+<link rel="canonical" href="https://batuta.vibecodado.com/pt/commands">
+<link rel="alternate" hreflang="en" href="https://batuta.vibecodado.com/commands">
+<link rel="alternate" hreflang="pt-BR" href="https://batuta.vibecodado.com/pt/commands">
+<link rel="alternate" hreflang="x-default" href="https://batuta.vibecodado.com/commands">
+<meta property="og:site_name" content="Batuta">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Comandos do Batuta: o que faz cada comando do plugin">
+<meta property="og:description" content="Referência de cada comando do Batuta (plugin agy-sdlc): setup, adopt, intent, plan, run, status, estudio, painel, ausente e presente, e como encerrar um projeto sem deixar sessão aberta.">
+<meta property="og:url" content="https://batuta.vibecodado.com/pt/commands">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:image" content="https://batuta.vibecodado.com/img/og-pt.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uma orquestra de agentes de IA em pixel art no palco, regida pelo Claude. Título: O Claude rege. Os agentes tocam.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Comandos do Batuta: o que faz cada comando do plugin">
+<meta name="twitter:description" content="Referência de cada comando do Batuta (plugin agy-sdlc): setup, adopt, intent, plan, run, status, estudio, painel, ausente e presente, e como encerrar um projeto sem deixar sessão aberta.">
+<meta name="twitter:image" content="https://batuta.vibecodado.com/img/og-pt.jpg">
+<meta name="twitter:image:alt" content="Uma orquestra de agentes de IA em pixel art no palco, regida pelo Claude. Título: O Claude rege. Os agentes tocam.">
+<link rel="alternate" type="text/plain" href="https://batuta.vibecodado.com/llms.txt" title="llms.txt">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://batuta.vibecodado.com/#site","url":"https://batuta.vibecodado.com/","name":"Batuta","inLanguage":["en","pt-BR"],"publisher":{"@id":"https://batuta.vibecodado.com/#projeto"}},{"@type":"Organization","@id":"https://batuta.vibecodado.com/#projeto","name":"Batuta","url":"https://batuta.vibecodado.com/","logo":"https://batuta.vibecodado.com/favicon.svg","sameAs":["https://github.com/giovani-junior-dev/batuta"]},{"@type":"WebPage","@id":"https://batuta.vibecodado.com/pt/commands#pagina","url":"https://batuta.vibecodado.com/pt/commands","name":"Comandos do Batuta: o que faz cada comando do plugin","description":"Referência de cada comando do Batuta (plugin agy-sdlc): setup, adopt, intent, plan, run, status, estudio, painel, ausente e presente, e como encerrar um projeto sem deixar sessão aberta.","inLanguage":"pt-BR","isPartOf":{"@id":"https://batuta.vibecodado.com/#site"},"primaryImageOfPage":"https://batuta.vibecodado.com/img/og-pt.jpg"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Batuta","item":"https://batuta.vibecodado.com/pt/"},{"@type":"ListItem","position":2,"name":"Comandos","item":"https://batuta.vibecodado.com/pt/commands"}]}]}</script>
+<meta name="theme-color" content="#1c070b">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,300..600&family=Hanken+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<a class="pular" href="#conteudo"><span lang="pt">Pular para o conteúdo</span></a>
+<header class="nav" id="nav">
+  <a class="marca" href="./" aria-label="Batuta"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><line x1="4" y1="20" x2="19" y2="5" stroke="#f3ece0" stroke-width="1.6" stroke-linecap="round"/><line x1="4" y1="20" x2="7.5" y2="16.5" stroke="#d4a24c" stroke-width="3.4" stroke-linecap="round"/></svg>batuta</a>
+  <nav class="links" id="links" aria-label="Main"><a href="how-it-works"><span lang="pt">Como funciona</span></a><a href="features"><span lang="pt">Recursos</span></a><a href="install"><span lang="pt">Instalar</span></a><a href="commands" aria-current="page"><span lang="pt">Comandos</span></a><a href="roadmap"><span lang="pt">Roadmap</span></a><a href="changelog"><span lang="pt">Changelog</span></a><a class="so-estreito" href="https://github.com/giovani-junior-dev/batuta">GitHub</a></nav>
+  <div class="fim">
+    
+    <div class="idioma" role="group" aria-label="Language / Idioma"><button type="button" data-set-lang="en" aria-pressed="false">EN</button><button type="button" data-set-lang="pt" aria-pressed="true">PT</button></div>
+    <a class="pilula so-largo" href="https://github.com/giovani-junior-dev/batuta">GitHub</a>
+    <button type="button" class="pilula abre-menu" id="abre-menu" aria-expanded="false" aria-controls="links">Menu</button>
+  </div>
+</header>
+<main id="conteudo">
+<header class="abertura">
+  <h1 style="--a:60ms;--dist:16px"><span lang="pt">Comandos</span></h1>
+  <p style="--a:170ms"><span lang="pt">Cada comando do plugin, o que faz, quando usar e os argumentos. Rode numa sessão do Claude Code dentro do seu projeto.</span></p>
+</header>
+<div class="corpo">
+
+<section class="cmd-grupo" aria-labelledby="g-maquina">
+  <h2 id="g-maquina"><span lang="pt">Uma vez por máquina</span></h2>
+  <article class="cmd">
+    <h3><code>/agy-sdlc:setup</code></h3>
+    <div><p><span lang="pt">Confere e instala o que o plugin precisa: o agy e o login, Node, git, npx, agent-desktop, as personas dos agentes do lado agy e o MCP do Playwright.</span></p>
+      <p class="cmd-quando"><span lang="pt">Quando: antes do primeiro uso, depois de atualizar o plugin e sempre que o hub falhar.</span></p></div>
+  </article>
+</section>
+
+<section class="cmd-grupo" aria-labelledby="g-projeto">
+  <h2 id="g-projeto"><span lang="pt">Uma vez por projeto</span></h2>
+  <article class="cmd">
+    <h3><code>/agy-sdlc:adopt</code></h3>
+    <div><p><span lang="pt">Detecta o verify, o run (e2e) e a branch base do projeto, e como preparar cada worktree. Cria <code>.agy-sdlc/team.json</code>, <code>intent/TEMPLATE.md</code> e <code>docs/</code>. Não mexe no seu código.</span></p>
+      <p class="cmd-quando"><span lang="pt">Quando: uma vez, em projeto novo ou já em andamento.</span></p>
+      <ul>
+        <li><code>--base &lt;branch&gt;</code>: <span lang="pt">a branch onde as entregas entram (por exemplo <code>dev</code>).</span></li>
+        <li><code>--ignorar-local</code>: <span lang="pt">para projeto em andamento; os arquivos do plugin ficam ignorados pelo <code>.git/info/exclude</code> e nenhum arquivo versionado muda.</span></li>
+      </ul></div>
+  </article>
+</section>
+
+<section class="cmd-grupo" aria-labelledby="g-demanda">
+  <h2 id="g-demanda"><span lang="pt">Cada demanda</span></h2>
+  <p class="intro prosa"><span lang="pt">No Estúdio, você pode só pedir ao orquestrador em linguagem normal; ele roda estes três estágios por você.</span></p>
+  <article class="cmd">
+    <h3><code>/agy-sdlc:intent</code></h3>
+    <div><p><span lang="pt">Entrevista você e grava <code>intent/&lt;slug&gt;.md</code>: problema, resultado, fora do escopo, restrições e critério de pronto. Nunca planeja nem programa.</span></p>
+      <p class="cmd-quando"><span lang="pt">Quando: para começar uma demanda. Você aprova o intent.</span></p>
+      <ul><li><code>&lt;slug&gt; [description]</code>: <span lang="pt">o nome da demanda e, se quiser, o pedido em texto livre.</span></li></ul></div>
+  </article>
+  <article class="cmd">
+    <h3><code>/agy-sdlc:plan</code></h3>
+    <div><p><span lang="pt">Transforma o intent aprovado em <code>specs/&lt;slug&gt;/SPEC.md</code> (contrato exato, um dono por arquivo, critérios de aceite numerados, verify) e uma tarefa por dev.</span></p>
+      <p class="cmd-quando"><span lang="pt">Quando: depois do intent aprovado. Você aprova a SPEC.</span></p>
+      <ul><li><code>&lt;slug&gt;</code></li></ul></div>
+  </article>
+  <article class="cmd">
+    <h3><code>/agy-sdlc:run</code></h3>
+    <div><p><span lang="pt">O laço autônomo: build em paralelo, review, e2e no navegador, documentação e aprovação do orquestrador. Termina pedindo o seu OK para push e PR.</span></p>
+      <p class="cmd-quando"><span lang="pt">Quando: depois da SPEC aprovada.</span></p>
+      <ul><li><code>&lt;slug&gt;</code></li></ul></div>
+  </article>
+  <article class="cmd">
+    <h3><code>/agy-sdlc:status</code></h3>
+    <div><p><span lang="pt">O estado de cada demanda: estágio, tentativa e bloqueios. Com o slug, o pipeline completo.</span></p>
+      <p class="cmd-quando"><span lang="pt">Quando: a qualquer momento, fora do Estúdio.</span></p>
+      <ul><li><code>[slug]</code></li></ul></div>
+  </article>
+</section>
+
+<section class="cmd-grupo" aria-labelledby="g-estudio">
+  <h2 id="g-estudio"><span lang="pt">O Estúdio</span></h2>
+  <article class="cmd">
+    <h3><code>/agy-sdlc:estudio</code></h3>
+    <div><p><span lang="pt">Abre o Estúdio do projeto e entrega o link. Ele sobe sozinho quando você abre o Claude Code num projeto adotado; o comando serve quando o link não veio, ou para parar.</span></p>
+      <ul>
+        <li><code>--abrir</code>: <span lang="pt">também abre o navegador.</span></li>
+        <li><code>--parar</code>: <span lang="pt">encerra o Estúdio inteiro: o servidor, o Claude do orquestrador, os agentes e os apps que ele subiu.</span></li>
+        <li><code>--atalho</code>: <span lang="pt">cria um atalho na Área de Trabalho do Windows que abre o Estúdio com um duplo clique. Rode de novo depois de atualizar o plugin.</span></li>
+        <li><code>--port N</code>: <span lang="pt">uma porta específica (o padrão é a primeira livre a partir de 4710).</span></li>
+      </ul></div>
+  </article>
+  <article class="cmd">
+    <h3><code>/agy-sdlc:painel</code></h3>
+    <div><p><span lang="pt">Um painel ao vivo só de leitura: o estágio de cada demanda, um cartão por agente com passos, permissões e últimas falas, e o cronograma.</span></p>
+      <p class="cmd-quando"><span lang="pt">Quando: para acompanhar sem o Estúdio.</span></p>
+      <ul><li><code>--port 4700</code></li></ul></div>
+  </article>
+</section>
+
+<section class="cmd-grupo" aria-labelledby="g-ausente">
+  <h2 id="g-ausente"><span lang="pt">Modo ausente</span></h2>
+  <article class="cmd">
+    <h3><code>/agy-sdlc:ausente</code></h3>
+    <div><p><span lang="pt">Você vai sair da tela. O orquestrador segue sem perguntar, registra cada decisão em <code>docs/decisions.md</code> e faz o merge na base quando a demanda passa em todos os gates, nunca na <code>main</code>. O botão "Away mode" do Estúdio faz o mesmo.</span></p>
+      <ul>
+        <li><code>--sem-merge</code>: <span lang="pt">segue, mas não faz merge.</span></li>
+        <li><code>--permitir-main</code>: <span lang="pt">permite o merge na <code>main</code>/<code>master</code>.</span></li>
+      </ul></div>
+  </article>
+  <article class="cmd">
+    <h3><code>/agy-sdlc:presente</code></h3>
+    <div><p><span lang="pt">Você voltou. Desliga o modo ausente e resume o que o time fez: demandas que avançaram, entregas, decisões e o que precisa de você agora.</span></p></div>
+  </article>
+</section>
+
+<section class="cmd-grupo" aria-labelledby="g-encerrar">
+  <h2 id="g-encerrar"><span lang="pt">Encerrar um projeto sem deixar sessão aberta</span></h2>
+  <ol class="passos">
+    <li><div><h3><span lang="pt">Desligue o modo ausente</span></h3>
+      <p><span lang="pt">Rode <code>/agy-sdlc:presente</code>. Se pular, o orquestrador volta a trabalhar sozinho na próxima vez que o Estúdio subir.</span></p></div></li>
+    <li><div><h3><span lang="pt">Pare o Estúdio</span></h3>
+      <p><span lang="pt">Rode <code>/agy-sdlc:estudio --parar</code>, ou use Parar no card do projeto no portal. Rode numa sessão fora do Estúdio para ver a confirmação. De dentro do card do orquestrador também funciona, mas o card congela em "Running…", porque o comando encerra essa sessão junto; é só fechar a aba.</span></p></div></li>
+    <li><div><h3><span lang="pt">Decida como ele volta</span></h3>
+      <p><span lang="pt">Abrir o Claude Code na pasta do projeto sobe o Estúdio de novo, na mesma conversa. Para ele só subir quando você pedir, ponha <code>"estudio": { "auto": false }</code> no <code>.agy-sdlc/team.json</code>.</span></p></div></li>
+  </ol>
+  <p class="nota prosa"><span lang="pt">O portal também para um Estúdio ocioso há 60 minutos: sem página aberta, sem demanda rodando ou aguardando aprovação, sem modo ausente e sem saída nos terminais. Para apagar os worktrees de uma demanda entregue, rode <code>agy-hub limpar &lt;slug&gt;</code>; não apague as pastas à mão.</span></p>
+</section>
+
+<section class="fecho">
+  <h2><span lang="pt">Ainda não instalou?</span></h2>
+  <div class="ctas"><a class="btn" href="install"><span lang="pt">Instalar o plugin</span></a><a class="link" href="how-it-works"><span lang="pt">Como funciona</span></a></div>
+</section>
+</div>
+</main>
+<footer class="rodape-site">
+  <p><span lang="pt">Licença MIT. Issues e pull requests ficam abertos a colaboradores autorizados, e o mantenedor revisa toda mudança. Forks são bem-vindos.</span></p>
+  <nav aria-label="Project"><a href="https://github.com/giovani-junior-dev/batuta">GitHub</a><a href="contributing"><span lang="pt">Como contribuir</span></a><a href="security"><span lang="pt">Segurança</span></a><a href="license"><span lang="pt">Licença</span></a></nav>
+  <p class="aviso"><span lang="pt">Sem vínculo com a Anthropic, o Google ou o OpenCode. Claude, Claude Code, Antigravity, Gemini e OpenCode são marcas dos seus donos.</span></p>
+  <p class="credito"><span lang="pt">Feito com</span> <svg class="coracao" viewBox="0 0 24 24" width="15" height="15" role="img" aria-label="love"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.5 2.6l.8 1.2.8-1.2c.9-1.4 2.4-2.6 4.5-2.6 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg> <span lang="pt">pela</span> <a href="https://script7.com.br" rel="noopener">Script7</a></p>
+</footer>
+<script src="../app.js" defer></script>
+</body>
+</html>

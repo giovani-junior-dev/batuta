@@ -12,7 +12,7 @@ function repoAdotado(nomePasta, team = {}) {
   const base = mkdtempSync(join(tmpdir(), 'agy-portal-'));
   const repo = join(base, nomePasta);
   mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { windowsHide: true, cwd: repo });
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ pr_base: 'main', ...team }));
   return repo;
 }
@@ -138,9 +138,9 @@ test('portal: "Novo projeto" vazio cria, adota, commita e liga o Estúdio; ocios
     assert.equal(j.etapa, 'pronto'); assert.equal(j.base, 'dev');
     assert.ok(j.projeto.vivo); assert.match(j.projeto.abrir, /^\/app-vazio\/\?t=[0-9a-f]{48}$/);
     const repo = join(raiz, 'app-vazio');
-    const log = execFileSync('git', ['log', '--oneline', 'dev'], { cwd: repo, encoding: 'utf8' });
+    const log = execFileSync('git', ['log', '--oneline', 'dev'], { windowsHide: true, cwd: repo, encoding: 'utf8' });
     assert.match(log, /chore: adota o agy-sdlc/); assert.match(log, /chore: início do projeto/);
-    assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: repo, encoding: 'utf8' }).trim(), 'dev');
+    assert.equal(execFileSync('git', ['branch', '--show-current'], { windowsHide: true, cwd: repo, encoding: 'utf8' }).trim(), 'dev');
     const { readFileSync } = await import('node:fs');
     assert.equal(JSON.parse(readFileSync(join(repo, '.agy-sdlc', 'team.json'), 'utf8')).pr_base, 'dev');
     assert.equal((await api('api/novo', { nome: 'app-vazio', origem: 'vazio' })).status, 400, 'nome repetido');

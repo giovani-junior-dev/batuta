@@ -26,7 +26,7 @@ test('motores: padrão agy; formato antigo de modelos vale para o agy; OpenCode 
 
 test('motores: reviewer no OpenCode — o hub abre o motor certo, com permissões em "perguntar" e a persona na tarefa', { timeout: 120000 }, () => {
   const repo = mkdtempSync(join(tmpdir(), 'agy-motor-'));
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: repo, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/\nspecs/*/runs/\nspecs/*/.lock\ncenario.json\nestado*.json\n');
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -40,7 +40,7 @@ test('motores: reviewer no OpenCode — o hub abre o motor certo, com permissõe
   const estado = join(repo, 'estado-fake.json');
   // Os dois motores apontam para o agy falso; ele conta quando é aberto como OpenCode.
   const env = { ...process.env, AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, AGY_SDLC_OPENCODE_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: estado, AGY_SDLC_ESTUDIO_AUTO: '0' };
-  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop());
+  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop());
   hub('init', 'x');
   assert.equal(hub('stage', 'x').resultado, 'pass', 'build (agy)');
   const r = hub('stage', 'x');
@@ -98,7 +98,7 @@ test('motores: OpenCode do time sem instruções pessoais, com servidor protegid
 
 test('motores: cota/API do agy esgotada → a tarefa refaz no motor reserva e o próximo agente já abre nele', { timeout: 180000 }, () => {
   const repo = mkdtempSync(join(tmpdir(), 'agy-reserva-'));
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: repo, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/\nspecs/*/runs/\nspecs/*/.lock\ncenario.json\nestado*.json\n');
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -111,7 +111,7 @@ test('motores: cota/API do agy esgotada → a tarefa refaz no motor reserva e o 
   writeFileSync(join(repo, 'cenario.json'), JSON.stringify({ api_erro: 2 })); // as 2 primeiras respostas: erro de API
   const estado = join(repo, 'estado-fake.json');
   const env = { ...process.env, AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, AGY_SDLC_OPENCODE_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: estado, AGY_SDLC_ESTUDIO_AUTO: '0', AGY_SDLC_ESPERA_API: '0' };
-  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop());
+  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop());
   hub('init', 'x', '--adw', 'hotfix');
   const b = hub('stage', 'x');
   assert.equal(b.resultado, 'pass', JSON.stringify(b));
@@ -165,7 +165,7 @@ test('esforço: nível mais próximo que o modelo aceita, empate vai para o meno
 test('esforço: agy troca o sufixo do modelo; OpenCode recebe set_config_option effort ajustado', { timeout: 120000 }, () => {
   const BR = String.fromCharCode(10);
   const repo = mkdtempSync(join(tmpdir(), 'agy-esforco-'));
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: repo, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/' + BR + 'specs/*/runs/' + BR + 'specs/*/.lock' + BR + 'cenario.json' + BR + 'estado*.json' + BR);
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -178,7 +178,7 @@ test('esforço: agy troca o sufixo do modelo; OpenCode recebe set_config_option 
   writeFileSync(join(repo, 'cenario.json'), '{}');
   const estado = join(repo, 'estado-fake.json');
   const env = { ...process.env, AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, AGY_SDLC_OPENCODE_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: estado, AGY_SDLC_ESTUDIO_AUTO: '0' };
-  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, env, encoding: 'utf8' }).trim().split(BR).pop());
+  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env, encoding: 'utf8' }).trim().split(BR).pop());
   hub('init', 'x');
   assert.equal(hub('stage', 'x').resultado, 'pass', 'build (agy)');
   assert.equal(hub('stage', 'x').resultado, 'pass', 'review (OpenCode)');
@@ -226,7 +226,7 @@ test('cota esgotada: reconhece o aviso, lê o reset e pausa o motor até ele', (
 
 test('motores: cota do agy acabou → sem repetir, a tarefa vai ao reserva e o agy fica fora até o reset', { timeout: 180000 }, () => {
   const repo = mkdtempSync(join(tmpdir(), 'agy-cota-'));
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: repo, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/\nspecs/*/runs/\nspecs/*/.lock\ncenario.json\nestado*.json\n');
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -239,7 +239,7 @@ test('motores: cota do agy acabou → sem repetir, a tarefa vai ao reserva e o a
   writeFileSync(join(repo, 'cenario.json'), JSON.stringify({ cota_agy: true }));
   const estado = join(repo, 'estado-fake.json');
   const env = { ...process.env, AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, AGY_SDLC_OPENCODE_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: estado, AGY_SDLC_ESTUDIO_AUTO: '0', AGY_SDLC_ESPERA_API: '0' };
-  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop());
+  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop());
   hub('init', 'x', '--adw', 'hotfix');
   const b = hub('stage', 'x');
   assert.equal(b.resultado, 'pass', JSON.stringify(b));
@@ -254,7 +254,7 @@ test('motores: cota do agy acabou → sem repetir, a tarefa vai ao reserva e o a
 test('motores: o dono troca o motor de um agente no meio da tarefa → recomeça no escolhido', { timeout: 180000 }, async () => {
   const { spawn } = await import('node:child_process');
   const repo = mkdtempSync(join(tmpdir(), 'agy-troca-'));
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: repo, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/\nspecs/*/runs/\nspecs/*/.lock\ncenario.json\nestado*.json\n');
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -266,9 +266,9 @@ test('motores: o dono troca o motor de um agente no meio da tarefa → recomeça
   writeFileSync(join(repo, 'specs', 'x', 'tarefas', 'dev-1.md'), '# dev-1\n');
   writeFileSync(join(repo, 'cenario.json'), JSON.stringify({ demora_dev_ms: 6000 }));
   const env = { ...process.env, AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, AGY_SDLC_OPENCODE_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: join(repo, 'estado-fake.json'), AGY_SDLC_ESTUDIO_AUTO: '0' };
-  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop());
+  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop());
   hub('init', 'x', '--adw', 'hotfix');
-  assert.throws(() => execFileSync(process.execPath, [HUB, 'controle', 'x', 'dev-1', 'trocar', '--motor', 'xyz'], { cwd: repo, env, stdio: 'pipe' }), 'motor inválido');
+  assert.throws(() => execFileSync(process.execPath, [HUB, 'controle', 'x', 'dev-1', 'trocar', '--motor', 'xyz'], { windowsHide: true, cwd: repo, env, stdio: 'pipe' }), 'motor inválido');
   const p = spawn(process.execPath, [HUB, 'stage', 'x'], { cwd: repo, env, stdio: ['ignore', 'pipe', 'ignore'] });
   let out = ''; p.stdout.on('data', (d) => { out += d; });
   const fim = new Promise((ok) => p.on('exit', ok));
@@ -288,7 +288,7 @@ test('motores: o dono troca o motor de um agente no meio da tarefa → recomeça
 test('assumir: com o dono no controle o hub não cutuca nem cobra; o resultado gravado fecha o estágio', { timeout: 180000 }, async () => {
   const { spawn } = await import('node:child_process');
   const repo = mkdtempSync(join(tmpdir(), 'agy-assumir-'));
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: repo, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/\nspecs/*/runs/\nspecs/*/.lock\ncenario.json\nestado*.json\n');
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -301,7 +301,7 @@ test('assumir: com o dono no controle o hub não cutuca nem cobra; o resultado g
   writeFileSync(join(repo, 'specs', 'x', 'tarefas', 'dev-1.md'), '# dev-1\n');
   writeFileSync(join(repo, 'cenario.json'), JSON.stringify({ mudo_dev: true, demora_dev_ms: 3000 }));
   const env = { ...process.env, AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: join(repo, 'estado-fake.json'), AGY_SDLC_ESTUDIO_AUTO: '0' };
-  execFileSync(process.execPath, [HUB, 'init', 'x', '--adw', 'hotfix'], { cwd: repo, env, stdio: 'ignore' });
+  execFileSync(process.execPath, [HUB, 'init', 'x', '--adw', 'hotfix'], { windowsHide: true, cwd: repo, env, stdio: 'ignore' });
   const run = join(repo, 'specs', 'x', 'runs', 'build-1', 'dev-1');
   const p = spawn(process.execPath, [HUB, 'stage', 'x'], { cwd: repo, env, stdio: ['ignore', 'pipe', 'ignore'] });
   let out = ''; p.stdout.on('data', (d) => { out += d; });

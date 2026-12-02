@@ -18,14 +18,14 @@ function envSystemd() {
   if (!env.XDG_RUNTIME_DIR && uid() !== null && existsSync(`/run/user/${uid()}`)) env.XDG_RUNTIME_DIR = `/run/user/${uid()}`;
   return env;
 }
-const systemctl = (...args) => spawnSync('systemctl', ['--user', ...args], { encoding: 'utf8', env: envSystemd(), timeout: 20000 });
+const systemctl = (...args) => spawnSync('systemctl', ['--user', ...args], { windowsHide: true, encoding: 'utf8', env: envSystemd(), timeout: 20000 });
 
 let temSystemd = null;
 /** Usa unidade quando: Linux, systemd do usuário respondendo, fora dos testes e sem AGY_SDLC_SYSTEMD=0. */
 export function usaUnidade() {
   if (process.platform !== 'linux' || process.env.NODE_TEST_CONTEXT || process.env.AGY_SDLC_SYSTEMD === '0') return false;
   if (temSystemd === null) {
-    const r = spawnSync('systemd-run', ['--version'], { encoding: 'utf8', timeout: 5000 });
+    const r = spawnSync('systemd-run', ['--version'], { windowsHide: true, encoding: 'utf8', timeout: 5000 });
     temSystemd = r.status === 0 && systemctl('is-system-running').stdout.trim() !== '';
   }
   return temSystemd;
@@ -60,7 +60,7 @@ export function subirEmUnidade(repo, hubArq, porta, { novoToken = false } = {}) 
     `--working-directory=${repo}`, '-p', `MemoryMax=${lim.MemoryMax}`, '-p', `CPUQuota=${lim.CPUQuota}`, '-p', `TasksMax=${lim.TasksMax}`,
     '-p', 'KillMode=control-group', '-p', 'TimeoutStopSec=15', ...env,
     process.execPath, hubArq, 'estudio', '--repo', repo, '--port', String(porta), ...(novoToken ? ['--novo-token'] : [])],
-  { encoding: 'utf8', env: envSystemd(), timeout: 30000 });
+  { windowsHide: true, encoding: 'utf8', env: envSystemd(), timeout: 30000 });
   if (r.status !== 0) throw new Error(`systemd-run falhou: ${(r.stderr || r.stdout || '').trim().slice(-300)}`);
   return unit;
 }

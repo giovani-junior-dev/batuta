@@ -1,6 +1,6 @@
 # Batuta
 
-> Batuta is an open-source plugin for Claude Code (plugin id: agy-sdlc) that runs a team of AI coding agents. Claude plans and approves; agents on Antigravity CLI (Gemini) or OpenCode write the code, review it, test it in a real browser with Playwright and document it. Nothing ships without review. MIT license, version 0.28.1.
+> Batuta is an open-source plugin for Claude Code (plugin id: agy-sdlc) that runs a team of AI coding agents. Claude plans and approves; agents on Antigravity CLI (Gemini) or OpenCode write the code, review it, test it in a real browser with Playwright and document it. Nothing ships without review. MIT license, version 0.28.2.
 
 Key facts:
 
@@ -20,6 +20,7 @@ Key facts:
 - [Features](https://batuta.vibecodado.com/features): Batuta features: the Studio, away mode, quota fallback, take over, checks, engines per role, permission policy, metrics and the portal.
 - [Studio tour](https://batuta.vibecodado.com/studio): A tour of the Batuta Studio: the team on one screen, away mode, demands, the inspector, team setup, trust metrics, the machine monitor and the pipeline.
 - [Install](https://batuta.vibecodado.com/install): Install Batuta (the agy-sdlc plugin for Claude Code): requirements, marketplace commands, setup and project adoption.
+- [Commands](https://batuta.vibecodado.com/commands): Reference for every Batuta command (agy-sdlc plugin): setup, adopt, intent, plan, run, status, estudio, painel, ausente and presente, plus how to close a project without leaving sessions open.
 - [Roadmap](https://batuta.vibecodado.com/roadmap): Batuta roadmap: what shipped in phase 1 and what is planned for phase 2.
 - [Changelog](https://batuta.vibecodado.com/changelog): Batuta changelog: every tagged version and what changed.
 - [Contributing](https://batuta.vibecodado.com/contributing): How to contribute to Batuta: who can open issues and pull requests, and how to become a collaborator.
@@ -33,6 +34,7 @@ Key facts:
 - [Recursos](https://batuta.vibecodado.com/pt/features): Recursos do Batuta: o Estúdio, modo ausente, reserva de cota, assumir um agente, checagens, motor por papel, política de permissão, métricas e o portal.
 - [Tour do Estúdio](https://batuta.vibecodado.com/pt/studio): Tour do Estúdio do Batuta: o time numa tela, modo ausente, demandas, o inspetor, configurar o time, métricas de confiança, monitor da máquina e o pipeline.
 - [Instalar](https://batuta.vibecodado.com/pt/install): Instale o Batuta (plugin agy-sdlc do Claude Code): requisitos, comandos do marketplace, setup e adoção do projeto.
+- [Comandos](https://batuta.vibecodado.com/pt/commands): Referência de cada comando do Batuta (plugin agy-sdlc): setup, adopt, intent, plan, run, status, estudio, painel, ausente e presente, e como encerrar um projeto sem deixar sessão aberta.
 - [Roadmap](https://batuta.vibecodado.com/pt/roadmap): Roadmap do Batuta: o que saiu na fase 1 e o que está planejado para a fase 2.
 - [Changelog](https://batuta.vibecodado.com/pt/changelog): Changelog do Batuta: cada versão com tag e o que mudou nela.
 - [Como contribuir](https://batuta.vibecodado.com/pt/contributing): Como contribuir com o Batuta: quem pode abrir issues e pull requests e como virar colaborador.

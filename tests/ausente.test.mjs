@@ -15,7 +15,7 @@ const FAKE = join(AQUI, 'fake-agy.mjs');
 /** Projeto git com a base escolhida, adotado, com uma demanda "todo" de dois devs e o agy falso. */
 function projeto(base) {
   const repo = mkdtempSync(join(tmpdir(), 'agy-ausente-'));
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: repo, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/wt/\n.agy-sdlc/ausente.json\n.agy-sdlc/eventos.jsonl\nspecs/*/runs/\nspecs/*/.lock\ncenario.json\nfake-estado.json\nrubrica.md\n');
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -33,7 +33,7 @@ function projeto(base) {
   writeFileSync(join(repo, 'cenario.json'), '{}');
   const env = { ...process.env, AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: join(repo, 'fake-estado.json'), AGY_SDLC_ESTUDIO_AUTO: '0' };
   const hub = (...a) => {
-    try { return JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop()); } catch (e) { return JSON.parse(String(e.stdout).trim().split('\n').pop()); }
+    try { return JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop()); } catch (e) { return JSON.parse(String(e.stdout).trim().split('\n').pop()); }
   };
   return { repo, hub };
 }
@@ -46,7 +46,7 @@ function concluir({ hub, repo }) {
   assert.equal(a.estado, 'concluido', JSON.stringify(a));
 }
 
-const hook = (nome, entrada, env = {}) => execFileSync(process.execPath, [join(HOOKS, nome)], { input: JSON.stringify(entrada), encoding: 'utf8', env: { ...process.env, AGY_SDLC_ESTUDIO_AUTO: '0', AGY_SDLC_DENTRO_ESTUDIO: '1', ...env } });
+const hook = (nome, entrada, env = {}) => execFileSync(process.execPath, [join(HOOKS, nome)], { windowsHide: true, input: JSON.stringify(entrada), encoding: 'utf8', env: { ...process.env, AGY_SDLC_ESTUDIO_AUTO: '0', AGY_SDLC_DENTRO_ESTUDIO: '1', ...env } });
 
 test('entregar: sem autorização não faz merge; com o modo ausente faz merge local na base, sem tocar a main, e não repete', { timeout: 120000 }, () => {
   const p = projeto('dev');
@@ -60,10 +60,10 @@ test('entregar: sem autorização não faz merge; com o modo ausente faz merge l
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.entrega.via, 'local');
   assert.equal(r.entrega.base, 'dev');
-  const naDev = execFileSync('git', ['ls-tree', '-r', '--name-only', 'dev'], { cwd: p.repo, encoding: 'utf8' });
+  const naDev = execFileSync('git', ['ls-tree', '-r', '--name-only', 'dev'], { windowsHide: true, cwd: p.repo, encoding: 'utf8' });
   assert.match(naDev, /arquivo-dev-1\.txt/);
   assert.match(naDev, /arquivo-dev-2\.txt/);
-  const naMain = execFileSync('git', ['ls-tree', '-r', '--name-only', 'main'], { cwd: p.repo, encoding: 'utf8' });
+  const naMain = execFileSync('git', ['ls-tree', '-r', '--name-only', 'main'], { windowsHide: true, cwd: p.repo, encoding: 'utf8' });
   assert.doesNotMatch(naMain, /arquivo-dev-1/, 'main não foi tocada');
 
   const de_novo = p.hub('entregar', 'todo');
@@ -191,7 +191,7 @@ test('hook Stop: intent aprovado sem pipeline vira pendência (escrever/aprovar 
 
 test('autonomia do plano (dono presente): SPEC aprovada segue sem perguntar e entrega na base; rascunho e main ficam com o dono', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-plano-'));
-  execFileSync('git', ['init', '-q'], { cwd: dir });
+  execFileSync('git', ['init', '-q'], { windowsHide: true, cwd: dir });
   mkdirSync(join(dir, '.agy-sdlc'), { recursive: true });
   writeFileSync(join(dir, '.agy-sdlc', 'team.json'), '{}');
   mkdirSync(join(dir, 'intent'), { recursive: true });
@@ -216,7 +216,7 @@ test('autonomia do plano (dono presente): SPEC aprovada segue sem perguntar e en
 
   // Escalou ao dono: o hook deixa parar até o progresso mudar.
   writeFileSync(join(dir, 'specs', 'd5', 'pipeline.json'), JSON.stringify({ estado: 'bloqueado', estagio: 'build', tentativa_build: 2, base: 'integ/x' }));
-  execFileSync(process.execPath, [HUB, 'autonomia', '--parar', '--motivo', 'falta credencial'], { cwd: dir, encoding: 'utf8' });
+  execFileSync(process.execPath, [HUB, 'autonomia', '--parar', '--motivo', 'falta credencial'], { windowsHide: true, cwd: dir, encoding: 'utf8' });
   assert.equal(parar(), '');
   writeFileSync(join(dir, 'specs', 'd5', 'pipeline.json'), JSON.stringify({ estado: 'rodando', estagio: 'build', tentativa_build: 3, base: 'integ/x' }));
   assert.match(JSON.parse(parar()).reason, /stage d5/, 'progresso mudou: volta a valer');
@@ -270,13 +270,13 @@ test('ausente parado: acorda na hora marcada, quando o projeto anda ou a cada 30
   const dir = mkdtempSync(join(tmpdir(), 'agy-acorda-'));
   mkdirSync(join(dir, '.agy-sdlc'), { recursive: true });
   writeFileSync(join(dir, '.agy-sdlc', 'team.json'), '{}');
-  execFileSync('git', ['init', '-q'], { cwd: dir });
+  execFileSync('git', ['init', '-q'], { windowsHide: true, cwd: dir });
   mkdirSync(join(dir, 'specs', 'x'), { recursive: true });
   const pipe = (estado) => writeFileSync(join(dir, 'specs', 'x', 'pipeline.json'), JSON.stringify({ estado, estagio: 'build', tentativa_build: 1, motivo: 'cota' }));
   pipe('bloqueado');
-  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop());
+  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: dir, encoding: 'utf8' }).trim().split('\n').pop());
   hub('ausente');
-  assert.throws(() => execFileSync(process.execPath, [HUB, 'ausente', '--parar', '--motivo', 'x', '--retomar-em', 'logo'], { cwd: dir, stdio: 'pipe' }));
+  assert.throws(() => execFileSync(process.execPath, [HUB, 'ausente', '--parar', '--motivo', 'x', '--retomar-em', 'logo'], { windowsHide: true, cwd: dir, stdio: 'pipe' }));
   hub('ausente', '--parar', '--motivo', 'cota do agy', '--retomar-em', '+60m');
   const a = lerAusente(dir);
   assert.ok(a.parado.retomar_em && a.parado.assinatura, 'grava a hora e a assinatura');

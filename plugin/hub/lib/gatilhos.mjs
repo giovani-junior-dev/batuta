@@ -118,7 +118,7 @@ export function agendar({ minutos = 15, home, plataforma = process.platform } = 
   mkdirSync(unidades, { recursive: true });
   writeFileSync(join(unidades, 'agy-gatilhos.service'), `[Unit]\nDescription=agy-sdlc: issues do GitHub viram intent em rascunho\n\n[Service]\nType=oneshot\nExecStart=/bin/bash -lc 'exec "${node}" "${entrada}"'\n`);
   writeFileSync(join(unidades, 'agy-gatilhos.timer'), `[Unit]\nDescription=agy-sdlc: gatilhos a cada ${minutos} min\n\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=${minutos}min\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n`);
-  execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'pipe' });
-  execFileSync('systemctl', ['--user', 'enable', '--now', 'agy-gatilhos.timer'], { stdio: 'pipe' });
+  execFileSync('systemctl', ['--user', 'daemon-reload'], { windowsHide: true, stdio: 'pipe' });
+  execFileSync('systemctl', ['--user', 'enable', '--now', 'agy-gatilhos.timer'], { windowsHide: true, stdio: 'pipe' });
   return { onde: 'systemd --user: agy-gatilhos.timer', entrada, minutos };
 }

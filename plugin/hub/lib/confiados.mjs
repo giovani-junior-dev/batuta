@@ -38,5 +38,5 @@ export function confiado(repo) {
  * se está, veio de outra máquina pelo repositório e não vale aqui.
  */
 export function versionado(repo, rel) {
-  try { execFileSync('git', ['ls-files', '--error-unmatch', '--', rel], { cwd: repo, stdio: 'ignore', timeout: 5000 }); return true; } catch { return false; }
+  try { execFileSync('git', ['ls-files', '--error-unmatch', '--', rel], { windowsHide: true, cwd: repo, stdio: 'ignore', timeout: 5000 }); return true; } catch { return false; }
 }

@@ -42,9 +42,9 @@ test('processos esquecidos no worktree são encerrados; os de fora ficam', { tim
   writeFileSync(join(fora, 'servidor.js'), servidor);
   // Lançado por um processo "agy-hub.mjs", como na vida real (o hub abre os agentes, que abrem os servidores).
   const hubFalso = join(base, 'agy-hub.mjs');
-  writeFileSync(hubFalso, 'import { spawn } from "node:child_process"; spawn(process.execPath, process.argv.slice(2), { stdio: "ignore" }); setInterval(() => {}, 1000);');
-  const time = spawn(process.execPath, [hubFalso, join(wt, 'servidor.js'), join(wt, 'smoke.log')], { stdio: 'ignore', detached: true });
-  const outro = spawn(process.execPath, [hubFalso, join(fora, 'servidor.js'), join(fora, 'x.log')], { stdio: 'ignore', detached: true });
+  writeFileSync(hubFalso, 'import { spawn } from "node:child_process"; spawn(process.execPath, process.argv.slice(2), { windowsHide: true, stdio: "ignore" }); setInterval(() => {}, 1000);');
+  const time = spawn(process.execPath, [hubFalso, join(wt, 'servidor.js'), join(wt, 'smoke.log')], { windowsHide: true, stdio: 'ignore', detached: true });
+  const outro = spawn(process.execPath, [hubFalso, join(fora, 'servidor.js'), join(fora, 'x.log')], { windowsHide: true, stdio: 'ignore', detached: true });
   try {
     let esquecido = null;
     assert.ok(await esperar(() => { esquecido = processosEm(wt).find((p) => /servidor\.js/.test(p.cmd)); return !!esquecido; }), 'acha o processo pela pasta (caminho com espaço)');

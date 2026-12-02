@@ -11,7 +11,7 @@ import { painelOrquestrador } from '../plugin/estudio/painel-orq.mjs';
 function projeto() {
   const repo = join(mkdtempSync(join(tmpdir(), 'agy-painel-orq-')), 'app');
   for (const d of ['.agy-sdlc', 'intent', 'specs/feita', 'specs/so-spec', 'docs']) mkdirSync(join(repo, d), { recursive: true });
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { windowsHide: true, cwd: repo });
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), '{}');
   // Intent em rascunho vindo de issue: é a vez do dono.
   writeFileSync(join(repo, 'intent', 'pedido.md'), '# Intent: Exportar CSV\n\nStatus: draft\nOrigem: github #12\n');
