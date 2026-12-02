@@ -1,0 +1,80 @@
+import './home-temp.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { acharChrome, argsChrome, argsVnc, argsXvfb, displayLivre, estado, mcpConfig, parar, portaCdp, subir } from '../plugin/hub/lib/navegador.mjs';
+
+const repoTemp = () => { const r = mkdtempSync(join(tmpdir(), 'agy-nav-')); mkdirSync(join(r, '.agy-sdlc')); return r; };
+
+test('navegador: argumentos só em 127.0.0.1, VNC por socket unix, X sem tcp e com cookie', () => {
+  const c = argsChrome({ perfil: '/p', cdp: 9333 });
+  assert.ok(c.includes('--remote-debugging-address=127.0.0.1') && c.includes('--remote-debugging-port=9333') && c.includes('--user-data-dir=/p'));
+  assert.ok(!c.includes('--no-sandbox'), 'sandbox ligado por padrão');
+  assert.ok(argsChrome({ perfil: '/p', cdp: 1, sandbox: false }).includes('--no-sandbox'));
+  const v = argsVnc(91, '/r/vnc.sock');
+  assert.deepEqual(v.slice(0, 6), ['-display', ':91', '-rfbport', '0', '-unixsock', '/r/vnc.sock']);
+  const x = argsXvfb(91, '/r/Xauthority');
+  assert.ok(x.includes('-nolisten') && x[x.indexOf('-nolisten') + 1] === 'tcp' && x.includes('-auth'));
+});
+
+test('navegador: display livre pula lock e socket existentes', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-x-'));
+  mkdirSync(join(tmp, '.X11-unix'));
+  writeFileSync(join(tmp, '.X90-lock'), ''); writeFileSync(join(tmp, '.X11-unix', 'X91'), '');
+  assert.equal(displayLivre(90, { tmp }), 92);
+});
+
+test('navegador: Chrome do Playwright mais novo, ou o do ambiente', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-h-'));
+  for (const v of ['chromium-1200', 'chromium-1255']) { const d = join(home, '.cache', 'ms-playwright', v, 'chrome-linux64'); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'chrome'), ''); }
+  assert.match(acharChrome({ env: {}, home }), /chromium-1255/);
+  assert.equal(acharChrome({ env: { AGY_SDLC_CHROME: '/x/chrome' }, home }), '/x/chrome');
+});
+
+test('navegador: porta CDP fixa por projeto e estado sem registro', async () => {
+  const repo = repoTemp();
+  const a = await portaCdp(repo); const b = await portaCdp(repo);
+  assert.equal(a, b, 'a mesma porta entre chamadas');
+  assert.deepEqual(await estado(repo), { ligado: false });
+  assert.deepEqual(await parar(repo), { parado: false });
+});
+
+test('navegador: MCP do orquestrador aponta para o CDP do projeto', () => {
+  const m = mcpConfig('http://127.0.0.1:9333');
+  assert.deepEqual(m.mcpServers.navegador.args.slice(-2), ['--cdp-endpoint', 'http://127.0.0.1:9333']);
+});
+
+test('navegador: no Windows recusa com mensagem clara; binários falsos que caem não deixam registro', { skip: process.platform !== 'win32' && 'só Windows' }, async () => {
+  await assert.rejects(subir(repoTemp(), 'x'), /Linux sem tela/);
+});
+
+test('navegador: processo que cai dá erro claro e limpa o registro', { skip: process.platform === 'win32' && 'só Linux' }, async () => {
+  const repo = repoTemp();
+  const bin = mkdtempSync(join(tmpdir(), 'agy-bin-'));
+  const falso = join(bin, 'falso'); writeFileSync(falso, '#!/bin/sh\nexit 1\n'); chmodSync(falso, 0o755);
+  process.env.AGY_SDLC_NAVEGADORES = mkdtempSync(join(tmpdir(), 'agy-perfis-'));
+  await assert.rejects(subir(repo, 'teste', { bins: { chrome: falso, xvfb: falso, openbox: falso, x11vnc: falso, xauth: falso, semEspera: true }, esperarMs: 1500 }), /não subiu/);
+  assert.deepEqual(await estado(repo), { ligado: false });
+});
+
+test('Estúdio: só serve módulos .js do core/vendor do noVNC; navegador só no Linux e desligável', async () => {
+  const { arquivoNovnc, navegadorDisponivel } = await import('../plugin/estudio/server.mjs');
+  assert.match(arquivoNovnc('/vendor/novnc/core/rfb.js'), /novnc.core.rfb\.js$/);
+  assert.equal(arquivoNovnc('/vendor/novnc/core/../package.json'), null);
+  assert.equal(arquivoNovnc('/vendor/novnc/docs/API.md'), null);
+  assert.equal(arquivoNovnc('/vendor/novnc/core/../../server.mjs'), null);
+  assert.equal(navegadorDisponivel({ estudio: { navegador: false } }), false);
+  assert.equal(navegadorDisponivel({}), process.platform === 'linux');
+});
+
+test('navegador: porta fixa síncrona e o MCP do orquestrador gravado no projeto', async () => {
+  const { portaFixa, gravarMcpOrquestrador } = await import('../plugin/hub/lib/navegador.mjs');
+  const { readFileSync } = await import('node:fs');
+  const repo = repoTemp();
+  const p = portaFixa(repo);
+  assert.ok(p >= 9300 && p < 9700); assert.equal(portaFixa(repo), p);
+  const m = JSON.parse(readFileSync(gravarMcpOrquestrador(repo), 'utf8'));
+  assert.ok(m.mcpServers.navegador.args.includes(`http://127.0.0.1:${p}`));
+});

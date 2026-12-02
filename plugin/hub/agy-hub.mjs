@@ -93,7 +93,7 @@ const comandos = {
     const { mkdirSync: mk } = await import('node:fs');
     mk(dn(gi), { recursive: true });
     const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
-    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
+    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
     if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
     saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, evidencias: det.evidencias, avisos: det.avisos, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
@@ -301,15 +301,22 @@ const comandos = {
     // Cria um projeto na pasta de projetos (AGY_SDLC_PROJETOS ou ~/projetos), adota e commita a adoção.
     //   novo --nome x --vazio            repo novo (main + dev)
     //   novo --nome x --continuar        clona o GitHub pendente (chave do projeto já colada em Deploy keys)
-    const { clonarGithub, criarVazio, pendentes } = await import('./lib/novo-projeto.mjs');
+    //        [--base <branch>] [--andamento]   base escolhida; em andamento adota com --ignorar-local, sem commit
+    //   novo --nome x --branches         branches do GitHub pendente e a sugestão de base
+    const { branchesGithub, clonarGithub, criarVazio, pendentes } = await import('./lib/novo-projeto.mjs');
     const nome = String(flags.nome || '');
     if (flags.vazio) return saida({ ok: true, ...criarVazio(nome) });
     if (flags.continuar) {
       const gh = pendentes()[nome]?.github;
       if (!gh) throw new Error(`nenhum projeto pendente "${nome}" (gere a chave pelo portal primeiro)`);
-      return saida({ ok: true, ...clonarGithub(nome, gh) });
+      return saida({ ok: true, ...clonarGithub(nome, gh, { base: flags.base ? String(flags.base) : undefined, andamento: !!flags.andamento }) });
     }
-    throw new Error('use: novo --nome <nome> --vazio | --continuar');
+    if (flags.branches) {
+      const gh = pendentes()[nome]?.github;
+      if (!gh) throw new Error(`nenhum projeto pendente "${nome}" (gere a chave pelo portal primeiro)`);
+      return saida({ ok: true, ...branchesGithub(nome, gh) });
+    }
+    throw new Error('use: novo --nome <nome> --vazio | --continuar [--base b] [--andamento] | --branches');
   },
 
   async portal() {
@@ -508,6 +515,36 @@ const comandos = {
   },
 
   // Apaga os worktrees da demanda (desfazendo antes os links do preparo). Só depois de entregue, ou com --forcar.
+  async navegador() {
+    // Navegador visível do projeto (Linux sem tela): o orquestrador opera pelo CDP; o dono assiste no card do Estúdio.
+    //   navegador --subir | --parar | --estado      (team.json → estudio.navegador.sandbox: false só se o AppArmor barrar)
+    const repo = repoAdotado();
+    const nav = await import('./lib/navegador.mjs');
+    const { nomeDoProjeto } = await import('./lib/projetos.mjs');
+    const cfg = lerTeam(repo).estudio?.navegador || {};
+    if (flags.parar) return saida({ ok: true, ...(await nav.parar(repo)) });
+    if (flags.subir) return saida({ ok: true, ...(await nav.subir(repo, nomeDoProjeto(repo), { sandbox: cfg.sandbox !== false })) });
+    return saida({ ok: true, ...(await nav.estado(repo)) });
+  },
+
+  async mcp() {
+    // MCPs dos três motores (menu Apps do Estúdio). Segredos nunca saem: a listagem só tem os nomes das chaves.
+    //   mcp --listar | mcp --adicionar '<json>' [--motores claude,agy,opencode] | mcp --remover <nome> [--motores ...]
+    //   mcp --saude | mcp --papeis <nome> --lista dev,reviewer,tester,document (vazio tira de todos)
+    const m = await import('./lib/mcps.mjs');
+    const motores = flags.motores ? String(flags.motores).split(',').filter((x) => m.MOTORES_MCP.includes(x)) : m.MOTORES_MCP;
+    if (flags.adicionar) { let d; try { d = JSON.parse(String(flags.adicionar)); } catch { throw new Error('--adicionar espera um JSON'); } return saida({ ok: true, resultado: m.adicionar(d, motores) }); }
+    if (flags.remover) return saida({ ok: true, resultado: m.remover(String(flags.remover), motores) });
+    // Fase 2: conexão/login de cada MCP (lento) e liberar um MCP para papéis do time (team.json → mcp).
+    if (flags.saude) return saida({ ok: true, saude: m.saude() });
+    if (flags.papeis) {
+      const repo = repoAdotado();
+      const lista = flags.lista === true || !flags.lista ? [] : String(flags.lista).split(',').filter(Boolean);
+      return saida({ ok: true, mcp: m.liberarParaPapeis(join(repo, '.agy-sdlc', 'team.json'), String(flags.papeis), lista) });
+    }
+    return saida({ ok: true, ...m.listar() });
+  },
+
   async limpar() {
     const repo = repoAdotado();
     const slug = exigirSlug(pos[0]);

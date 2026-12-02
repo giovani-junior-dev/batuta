@@ -32,6 +32,33 @@ navegador ──HTTPS──► Cloudflare Access (só o e-mail liberado) ──�
 8. Instalar Node 22, Docker com compose e cloudflared (pacote oficial).
 9. Usuário de serviço: `adduser --disabled-password agy`, `usermod -aG docker agy`, `loginctl enable-linger agy` (os serviços de usuário seguem vivos sem sessão aberta). Opcional: `agy.slice` com `MemoryMax` em 90% da RAM.
 
+## 1b. Navegador do projeto (opcional, como root)
+
+O botão **Navegador** do Estúdio abre um Chrome do projeto, que o orquestrador opera e você assiste e assume (senha e 2FA são seus). Ele precisa de tela virtual e VNC:
+
+```bash
+apt-get install -y xvfb openbox x11vnc xauth
+```
+
+O Ubuntu 23.10+ bloqueia o sandbox do Chrome (namespaces de usuário). Em vez de desligar o sandbox, libere só o Chromium do Playwright do usuário `agy`:
+
+```bash
+cat > /etc/apparmor.d/agy-chrome <<'EOT'
+abi <abi/4.0>,
+include <tunables/global>
+profile agy-chrome /home/agy/.cache/ms-playwright/chromium-*/chrome-linux*/chrome flags=(unconfined) {
+  userns,
+  include if exists <local/agy-chrome>
+}
+EOT
+apparmor_parser -r /etc/apparmor.d/agy-chrome
+```
+
+- O perfil do Chrome (contas logadas) fica em `~/.agy-sdlc/navegadores/<projeto>` (700), fora do repositório.
+- O VNC usa um socket unix e o CDP escuta só em 127.0.0.1. De fora, só pelo Estúdio, com token e Cloudflare Access.
+- Gasta cerca de 500 MB por projeto com o navegador ligado. Desligue pelo botão quando não usar.
+- Para desligar o recurso num projeto: `team.json → "estudio": { "navegador": false }`.
+
 ## 2. Ferramentas no usuário agy (`sudo -iu agy`)
 
 1. Claude Code: `curl -fsSL https://claude.ai/install.sh | bash`.

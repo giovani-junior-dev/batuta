@@ -577,3 +577,28 @@ body::before { display: none; }
 .avatar canvas { display: block; width: 44px; height: 44px; image-rendering: pixelated; }
 .fios path.ativo { stroke-dasharray: 2 10; stroke-linecap: round; stroke-opacity: .55; animation-duration: 1.1s; }
 .fios .nota-fio { font: 600 17px/1 "IBM Plex Sans", system-ui, sans-serif; fill: var(--laranja-claro); paint-order: stroke; stroke: #0d1117; stroke-width: 3px; stroke-linejoin: round; }
+
+/* Navegador do projeto (noVNC) */
+.nav-dialogo { width: min(1240px, calc(100vw - 32px)); }
+.nav-topo { display: flex; align-items: baseline; gap: 12px; }
+.nav-status { font-size: 12px; color: var(--mut, #8b95a5); }
+.nav-tela { height: min(68vh, 780px); background: #05070a; border-radius: 10px; overflow: hidden; display: grid; place-items: center; color: #8b95a5; font-size: 13px; }
+.nav-tela.controle { outline: 2px solid #d97757; outline-offset: -2px; }
+.nav-tela:fullscreen { height: 100vh; border-radius: 0; }
+
+/* Apps (MCPs) */
+.apps-dialogo { width: min(860px, calc(100vw - 32px)); }
+.apps-dialogo td.ok { color: #5fe3a1; } .apps-dialogo td.nao { color: #6b7685; } .apps-dialogo td.off { color: #e0b252; }
+.apps-dialogo td .alvo { display: block; color: #8b95a5; font-size: 11px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apps-novo summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.apps-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin-top: 12px; }
+.apps-campos label { display: grid; gap: 4px; font-size: 12px; color: #aab3c0; }
+.apps-campos .largo { grid-column: 1 / -1; }
+.apps-campos input, .apps-campos select, .apps-campos textarea { font: 12.5px "JetBrains Mono", monospace; padding: 7px 9px; border-radius: 8px; border: 1px solid rgba(255,255,255,.14); background: #0a0e14; color: #e6e9ee; }
+.apps-motores { display: flex; gap: 16px; } .apps-motores label { display: flex; gap: 6px; align-items: center; }
+@media (max-width: 640px) { .apps-campos { grid-template-columns: 1fr; } }
+.apps-acoes { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.apps-dialogo td.login { color: #e0b252; font-weight: 600; }
+.apps-papeis { display: flex; gap: 6px; flex-wrap: wrap; }
+.apps-papeis label { display: inline-flex; gap: 3px; align-items: center; font-size: 11px; color: #aab3c0; }
+#apps-login code { font: 12px "JetBrains Mono", monospace; background: rgba(255,255,255,.06); padding: 1px 5px; border-radius: 4px; }

@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
+import { definicaoAcp } from './mcps.mjs';
 
 export function agyBin() {
   // AGY_SDLC_AGY_BIN permite trocar o binário (testes usam o agy falso em Node).
@@ -145,5 +146,8 @@ export function mcpServer(nome, { saida, origens } = {}) {
   // de permissão do MCP vem sem a URL, então a trava fica no próprio MCP).
   if (nome === 'playwright') return { name: 'playwright', command: 'npx', args: ['-y', '@playwright/mcp@latest', '--isolated', '--headless', '--caps', 'devtools', ...argsNavegador(), ...(saida ? ['--output-dir', saida] : []), ...(origens?.length ? ['--allowed-origins', origens.join(';')] : [])], env: [] };
   if (nome === 'agent-desktop') return { name: 'agent-desktop', command: 'agent-desktop', args: ['mcp'], env: [] };
-  throw new Error(`MCP desconhecido: ${nome}`);
+  // Qualquer outro: a definição que um dos motores já tem (menu Apps → liberar para o papel).
+  const d = definicaoAcp(nome);
+  if (d) return d;
+  throw new Error(`MCP desconhecido: ${nome} (adicione no menu Apps do Estúdio)`);
 }

@@ -24,6 +24,9 @@ import { deveAcordar, estagioRodando, lerAusente, pendencias, retomarAusente } f
 import { textoAlerta } from '../hub/lib/alertas.mjs';
 import { raizWorktrees } from '../hub/lib/worktrees.mjs';
 import { confiarPasta } from '../hub/lib/worker-tui.mjs';
+import * as navegador from '../hub/lib/navegador.mjs';
+import { nomeDoProjeto } from '../hub/lib/projetos.mjs';
+import { connect as conectarSocket } from 'node:net';
 import { execFile, execFileSync } from 'node:child_process';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
@@ -37,6 +40,7 @@ const ESTATICOS = {
   '/estudio.css': join(AQUI, 'public', 'estudio.css'),
   '/i18n.js': join(AQUI, 'public', 'i18n.js'),
   '/monitor.js': join(AQUI, 'public', 'monitor.js'),
+  '/area-transferencia.js': join(AQUI, 'public', 'area-transferencia.js'),
   '/marcas/batuta.svg': join(AQUI, 'public', 'marcas', 'batuta.svg'),
   '/marcas/claude.svg': join(AQUI, 'public', 'marcas', 'claude.svg'),
   '/marcas/antigravity.svg': join(AQUI, 'public', 'marcas', 'antigravity.svg'),
@@ -45,6 +49,24 @@ const ESTATICOS = {
   '/vendor/xterm.css': join(AQUI, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'),
   '/vendor/addon-fit.js': join(AQUI, 'node_modules', '@xterm', 'addon-fit', 'lib', 'addon-fit.js'),
 };
+const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'";
+// Módulos ES do noVNC (card Navegador): só core/ e vendor/ do pacote, só .js.
+const NOVNC = join(AQUI, 'node_modules', '@novnc', 'novnc');
+export function arquivoNovnc(caminho) {
+  const rel = caminho.slice('/vendor/novnc/'.length);
+  if (!/^(core|vendor)\/[\w./-]+\.js$/.test(rel) || rel.split('/').includes('..')) return null;
+  return join(NOVNC, rel);
+}
+/** Roda `agy-hub mcp ...` em outro processo (o `agy mcp list` demora e não pode travar os terminais). */
+function hubMcp(repo, args) {
+  return new Promise((ok) => execFile(process.execPath, [join(AQUI, '..', 'hub', 'agy-hub.mjs'), 'mcp', ...args], { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 180000, maxBuffer: 8 * 1024 * 1024 }, (erro, stdout, stderr) => {
+    try { ok(JSON.parse(String(stdout).trim().split(/\r?\n/).pop())); } catch { ok({ ok: false, erro: String(stderr || erro?.message || 'falhou').trim().split(/\r?\n/).pop().slice(-300) }); }
+  }));
+}
+const MOTORES_APPS = ['claude', 'agy', 'opencode'];
+const motoresDe = (lista) => (Array.isArray(lista) ? lista : MOTORES_APPS).filter((m) => MOTORES_APPS.includes(m));
+/** Navegador visível só no Linux (VPS); team.json → estudio.navegador: false desliga. */
+export const navegadorDisponivel = (team) => process.platform === 'linux' && team?.estudio?.navegador !== false;
 const NOME = /^[A-Za-z0-9][\w.-]{0,80}$/;
 const ID_PTY = /^[A-Za-z0-9][\w.:-]{0,120}$/;
 
@@ -371,7 +393,9 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
   const regOrq = join(repo, '.agy-sdlc', 'orquestrador.json');
   const montarCmdOrq = (gravar = true, nova = false) => {
     if (team.estudio?.orquestrador_cmd) return team.estudio.orquestrador_cmd;
-    const base = `claude --dangerously-skip-permissions -n orquestrador-${nomeProj}${pluginInstalado() ? '' : ` --plugin-dir "${pluginDir}"`}`;
+    // Navegador do projeto (VPS): só o orquestrador recebe o MCP "navegador", ligado ao CDP do Chrome do projeto.
+    const mcpNav = navegadorDisponivel(team) ? ` --mcp-config "${navegador.gravarMcpOrquestrador(repo)}"` : '';
+    const base = `claude --dangerously-skip-permissions -n orquestrador-${nomeProj}${pluginInstalado() ? '' : ` --plugin-dir "${pluginDir}"`}${mcpNav}`;
     const r = lerJson(regOrq, {});
     if (!nova && r.sessionId && sessaoClaudeExiste(r.sessionId)) return `${base} -r ${r.sessionId}`;
     const id = randomUUID();
@@ -638,11 +662,50 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
         res.writeHead(200, { 'content-type': TIPOS[extname(arq)] || 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'" });
         return res.end(readFileSync(arq));
       }
+      if (req.method === 'GET' && url.pathname.startsWith('/vendor/novnc/')) {
+        const arq = arquivoNovnc(url.pathname);
+        if (!arq || !existsSync(arq)) return json(res, 404, { erro: 'nao encontrado' });
+        res.writeHead(200, { 'content-type': TIPOS['.js'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': CSP });
+        return res.end(readFileSync(arq));
+      }
       if (!url.pathname.startsWith('/api/')) return json(res, 404, { erro: 'nao encontrado' });
       if (!autorizado(req, url)) return json(res, 403, { erro: 'token ou origem inválidos' });
       if (url.pathname === '/api/ocioso') return json(res, 200, ociosidade());
       if (url.pathname === '/api/vez') return json(res, 200, vezAgora());
       if (url.pathname === '/api/sistema') return json(res, 200, await sistema({ raiz: repo }));
+      if (url.pathname === '/api/navegador' && req.method === 'GET') {
+        return json(res, 200, { disponivel: navegadorDisponivel(lerTeam(repo)), ...(await navegador.estado(repo)) });
+      }
+      if (url.pathname === '/api/navegador/subir' && req.method === 'POST') {
+        if (!navegadorDisponivel(lerTeam(repo))) return json(res, 400, { erro: 'navegador do projeto só no Linux (VPS)' });
+        try { return json(res, 200, await navegador.subir(repo, nomeDoProjeto(repo), { sandbox: lerTeam(repo).estudio?.navegador?.sandbox !== false })); }
+        catch (e) { return json(res, 500, { erro: e.message }); }
+      }
+      if (url.pathname === '/api/navegador/parar' && req.method === 'POST') return json(res, 200, await navegador.parar(repo));
+      // Menu Apps: MCPs dos três motores. Valores de env/header entram aqui e nunca voltam.
+      if (url.pathname === '/api/mcps' && req.method === 'GET') {
+        const r = await hubMcp(repo, ['--listar']);
+        if (!r.ok) return json(res, 500, r);
+        const saude = url.searchParams.get('saude') === '1' ? (await hubMcp(repo, ['--saude'])).saude || null : null;
+        return json(res, 200, { ...r, papeis: lerTeam(repo).mcp || {}, saude });
+      }
+      if (url.pathname === '/api/mcps/papeis' && req.method === 'POST') {
+        const b = await lerCorpo(req);
+        if (!/^[a-z0-9][a-z0-9_-]{0,40}$/.test(String(b.nome || '')) || !Array.isArray(b.papeis)) return json(res, 400, { erro: 'pedido inválido' });
+        const r = await hubMcp(repo, ['--papeis', String(b.nome), '--lista', b.papeis.join(',') || '']);
+        return json(res, r.ok ? 200 : 400, r);
+      }
+      if (url.pathname === '/api/mcps' && req.method === 'POST') {
+        const b = await lerCorpo(req);
+        const r = await hubMcp(repo, ['--adicionar', JSON.stringify(b.def || {}), '--motores', motoresDe(b.motores).join(',')]);
+        return json(res, r.ok ? 200 : 400, r);
+      }
+      if (url.pathname === '/api/mcps/remover' && req.method === 'POST') {
+        const b = await lerCorpo(req);
+        if (!/^[a-z0-9][a-z0-9_-]{0,40}$/.test(String(b.nome || ''))) return json(res, 400, { erro: 'nome inválido' });
+        const r = await hubMcp(repo, ['--remover', String(b.nome), '--motores', motoresDe(b.motores).join(',')]);
+        return json(res, r.ok ? 200 : 400, r);
+      }
       ultimoUso = Date.now();
 
       if (url.pathname === '/api/demandas') return json(res, 200, { repo, demandas: demandas(repo) });
@@ -924,6 +987,19 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
   srv.on('upgrade', (req, socket, head) => {
     const url = urlDoPedido(req, porta);
     if (!url) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
+    if (url.pathname === '/api/navegador') {
+      // Ponte noVNC → socket unix do x11vnc (nenhuma porta de rede; mesmo token e origem do terminal).
+      const reg = lerJson(navegador.arqEstado(repo), null);
+      if (!autorizado(req, url) || !reg?.vnc) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        const vnc = conectarSocket(reg.vnc);
+        vnc.on('data', (d) => { if (ws.readyState === 1) ws.send(d); });
+        ws.on('message', (d) => vnc.write(d));
+        const fechar = () => { vnc.destroy(); try { ws.close(); } catch { /* já fechou */ } };
+        vnc.on('error', fechar); vnc.on('close', fechar); ws.on('close', fechar); ws.on('error', fechar);
+      });
+      return;
+    }
     const term = terminalDe(url.searchParams.get('id') || 'orq');
     if (url.pathname !== '/api/terminal' || !autorizado(req, url) || !term) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, (ws) => term.anexar(ws));

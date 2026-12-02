@@ -106,32 +106,87 @@ export function criarVazio(nome) {
   return { repo: dest, base: 'dev' };
 }
 
-/** Clona pelo alias da chave do projeto. Base: dev ou develop do remoto, se houver; senão cria dev. */
-export function clonarGithub(nome, github) {
-  const erro = validarNome(nome);
-  if (erro) throw new Error(erro);
-  const url = `git@${alias(nome)}:${github}.git`;
-  const ls = git(raizProjetos(), 'ls-remote', '--heads', url);
+/** Branches do remoto e a padrão (HEAD). `url`: alias SSH do projeto ou caminho local (testes). */
+export function branchesDe(url, cwd = raizProjetos()) {
+  mkdirSync(cwd, { recursive: true });
+  const ls = git(cwd, 'ls-remote', '--symref', url, 'HEAD', 'refs/heads/*');
   if (!ls.ok) {
     if (/Permission denied|publickey|not found|Repository not found/i.test(ls.saida)) throw new Error('o GitHub ainda não aceitou a chave: confira se ela está em Deploy keys do repositório certo');
-    throw new Error(`não consegui acessar ${github}: ${ls.saida.slice(-300)}`);
+    throw new Error(`não consegui acessar o repositório: ${ls.saida.slice(-300)}`);
+  }
+  const linhas = ls.saida.split(/\r?\n/);
+  const branches = [...new Set(linhas.map((l) => (/\trefs\/heads\/(.+)$/.exec(l) || [])[1]).filter(Boolean))].sort();
+  const padrao = (/^ref: refs\/heads\/(\S+)\s+HEAD/m.exec(ls.saida) || [])[1] || null;
+  return { branches, padrao };
+}
+
+/** dev/develop no remoto → base de integração com commit da adoção. Remoto com histórico sem elas → projeto em
+ *  andamento na branch padrão (adopt --ignorar-local, nada commitado). Remoto vazio → nasce com dev. */
+export function sugerirBase({ branches = [], padrao = null } = {}) {
+  const integ = ['dev', 'develop'].find((b) => branches.includes(b));
+  if (integ) return { base: integ, andamento: false };
+  if (!branches.length) return { base: 'dev', andamento: false };
+  return { base: padrao && branches.includes(padrao) ? padrao : branches[0], andamento: true };
+}
+
+const urlGithub = (nome, github) => `git@${alias(nome)}:${github}.git`;
+export const BRANCH = /^(?!-)[A-Za-z0-9._/-]{1,100}$/;
+
+/** Branches e sugestão do repositório pendente do portal (a chave já precisa estar em Deploy keys). */
+export function branchesGithub(nome, github) {
+  const b = branchesDe(urlGithub(nome, github));
+  return { ...b, sugestao: sugerirBase(b) };
+}
+
+function adotarLocal(dest, base) {
+  const a = rodar(process.execPath, [HUB, 'adopt', '--repo', dest, '--base', base, '--ignorar-local'], { cwd: dest });
+  let j = null;
+  try { j = JSON.parse(a.saida.split(/\r?\n/).pop()); } catch { /* sem json */ }
+  if (!j?.ok) throw new Error(`adopt falhou: ${(j?.erro || a.saida).slice(-400)}`);
+  return j;
+}
+
+/**
+ * Clona e adota. Sem opções: base dev/develop do remoto (ou cria dev) e commita a adoção.
+ * `base`: branch escolhida (dev pode ser criada). `andamento`: projeto em andamento; adota com --ignorar-local
+ * na base, que precisa existir no remoto, e não commita nada.
+ */
+export function clonarDe(nome, url, { base, andamento = false } = {}) {
+  const erro = validarNome(nome);
+  if (erro) throw new Error(erro);
+  if (base && !BRANCH.test(base)) throw new Error('nome de branch inválido');
+  if (andamento && !base) throw new Error('projeto em andamento precisa da base');
+  const { branches: remotas } = branchesDe(url);
+  if (base && !remotas.includes(base) && (andamento || base !== 'dev')) {
+    throw new Error(`a branch "${base}" não existe no remoto (${remotas.join(', ') || 'repositório vazio'})`);
   }
   mkdirSync(raizProjetos(), { recursive: true });
   const dest = join(raizProjetos(), nome);
   const cl = git(raizProjetos(), 'clone', '-q', url, dest);
   if (!cl.ok) throw new Error(`clone falhou: ${cl.saida.slice(-300)}`);
-  const remotas = ls.saida.split('\n').map((l) => l.split('refs/heads/')[1]).filter(Boolean);
-  let base = ['dev', 'develop'].find((b) => remotas.includes(b));
-  if (base) git(dest, 'checkout', '-q', base);
+  if (andamento) {
+    const co = git(dest, 'checkout', '-q', base);
+    if (!co.ok) throw new Error(`checkout de ${base} falhou: ${co.saida.slice(-300)}`);
+    adotarLocal(dest, base);
+    return { repo: dest, base, andamento: true };
+  }
+  let b = base || ['dev', 'develop'].find((x) => remotas.includes(x));
+  if (b && remotas.includes(b)) git(dest, 'checkout', '-q', b);
   else if (!remotas.length) {
     // Repositório vazio no GitHub: nasce com main + dev localmente.
     writeFileSync(join(dest, 'README.md'), `# ${nome}\n`);
     git(dest, 'checkout', '-q', '-b', 'main');
     git(dest, 'add', 'README.md');
     git(dest, 'commit', '-q', '-m', 'chore: início do projeto');
-    base = 'dev'; git(dest, 'checkout', '-q', '-b', 'dev');
-  } else { base = 'dev'; git(dest, 'checkout', '-q', '-b', 'dev'); }
-  adotarECommitar(dest, base);
+    b = 'dev'; git(dest, 'checkout', '-q', '-b', 'dev');
+  } else { b = 'dev'; git(dest, 'checkout', '-q', '-b', 'dev'); }
+  adotarECommitar(dest, b);
+  return { repo: dest, base: b };
+}
+
+/** Clona o GitHub pendente pelo alias da chave do projeto. */
+export function clonarGithub(nome, github, opcoes = {}) {
+  const r = clonarDe(nome, urlGithub(nome, github), opcoes);
   tirarPendente(nome);
-  return { repo: dest, base };
+  return r;
 }

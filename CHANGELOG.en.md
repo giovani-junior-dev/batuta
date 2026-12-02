@@ -2,6 +2,39 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.32.0] - 2026-12-02
+
+### Added
+- **Apps, phase 2: OAuth login and MCP per team role.**
+  - **Check connections** tests each server in Claude Code and OpenCode, flags the ones that need a login and shows how to authenticate in each engine; the token stays in the engine.
+  - The **Team roles** column releases a server to dev, reviewer, tester or document (`team.json → mcp`). The hub now accepts any MCP an engine knows: it builds the definition with its values for the agent's session, and the permission policy still applies.
+  - CLI: `agy-hub mcp --saude` and `mcp --papeis <name> --lista dev,tester`.
+
+## [0.31.1] - 2026-12-02
+
+### Fixed
+- **Apps: adding to Claude Code with env or headers failed.** The `-e` and `-H` flags of `claude mcp add` take several values and swallowed the server name; the name now comes first. Removing a server Claude does not have counts as ok.
+
+## [0.31.0] - 2026-12-02
+
+### Added
+- **Apps (MCP) in the Studio.** A top-bar button opens a table of every MCP server in each engine (Claude Code, agy, OpenCode), showing when one is off. The form adds a stdio server (command, arguments and env) or an http server (URL and headers) to the checked engines, and Remove takes it out of all of them. Claude and agy are configured through their own CLIs, without a shell; OpenCode through the `mcp` key of `opencode.json`. Env and header values never come back to the page. CLI: `agy-hub mcp --listar | --adicionar '<json>' | --remover <name> [--motores ...]`.
+
+## [0.30.0] - 2026-12-02
+
+### Added
+- **Project browser on the VPS.** New Browser button in the Studio, shown only on Linux without a display. It starts a project Chrome with saved logins (Xvfb, openbox, x11vnc and a profile in `~/.agy-sdlc/navegadores/<project>`). You watch it live through noVNC, click **Take over** to type a password or 2FA and **Hand back** to return to view only. The orchestrator operates it through the `navegador` MCP (Playwright on the project's CDP); the team's agents do not get this browser. VNC uses a unix socket and CDP listens only on 127.0.0.1. CLI: `agy-hub navegador --subir|--parar|--estado`. `doctor` checks the dependencies, and the setup, with the AppArmor profile that keeps Chrome's sandbox on, is in `docs/instalacao-vps.md`.
+
+## [0.29.0] - 2026-12-02
+
+### Added
+- **Base and in-progress project in the portal's "New project".** After the key, the portal reads the repository's branches and you choose the base for requests. With no `dev`/`develop` in a repository with history, it suggests "In-progress project": it adopts on the default branch with `--ignorar-local` and commits nothing, instead of creating a local `dev`. Also from the CLI: `agy-hub novo --continuar --base <b> --andamento` and `--branches`.
+
+## [0.28.3] - 2026-12-02
+
+### Fixed
+- **Copy in the Studio terminal.** Claude Code turns on terminal mouse mode and copies its own selection through OSC 52, which the Studio terminal ignored; the text now reaches the clipboard. Right-clicking a selection (Shift+drag) also copies.
+
 ## [0.28.2] - 2026-12-01
 
 ### Fixed

@@ -124,7 +124,11 @@
   .dlg-rodape { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--borda); flex-wrap: wrap; }
   label.campo { display: grid; gap: 6px; font-weight: 600; font-size: 13px; }
   label.campo small { font-weight: 400; color: var(--mut); font-size: 12px; }
-  input.texto { height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--borda-forte); background: #0a0e14; color: var(--texto); font: 14px 'JetBrains Mono', monospace; }
+  input.texto, select.texto { height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--borda-forte); background: #0a0e14; color: var(--texto); font: 14px 'JetBrains Mono', monospace; }
+  select.texto { font-family: 'JetBrains Mono', monospace; }
+  .marcar { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 12px; border: 1px solid var(--borda-forte); background: rgba(255,255,255,.02); font-size: 13px; cursor: pointer; }
+  .marcar input { margin-top: 3px; accent-color: var(--azul); }
+  .marcar span small { display: block; color: var(--mut); font-size: 12px; margin-top: 2px; }
   input.texto:focus { outline: none; border-color: var(--azul); box-shadow: 0 0 0 3px rgba(110,168,254,.2); }
   .origens { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .origem { position: relative; display: grid; gap: 4px; padding: 12px; border-radius: 12px; border: 1px solid var(--borda-forte); background: rgba(255,255,255,.02); cursor: pointer; }
@@ -231,11 +235,19 @@
       </ol>
       <p class="mut" style="margin:0">A chave só abre este repositório. Nenhum token da sua conta fica no servidor.</p>
     </div>
+    <div class="dlg-corpo" id="novo-passo3" hidden>
+      <label class="campo">Base das demandas<small>A branch onde as entregas do time entram por PR.</small>
+        <select class="texto" id="novo-base"></select></label>
+      <label class="marcar"><input type="checkbox" id="novo-andamento"><span><b>Projeto em andamento</b><small>Não commita a adoção: os arquivos do Batuta ficam só nesta máquina (ignorados pelo git). Use em repositório que já tem histórico.</small></span></label>
+      <p class="mut" style="margin:0" id="novo-sugestao"></p>
+      <p class="mut" style="margin:0" id="novo-aviso-main" hidden>O modo ausente nunca faz merge em main/master; as PRs para ela continuam com o seu OK.</p>
+    </div>
     <div class="dlg-corpo" style="padding-top:0"><div class="aviso" id="aviso-novo" role="status"></div></div>
     <div class="dlg-rodape">
       <button class="btn fantasma" type="button" data-fechar>Cancelar</button>
       <button class="btn primario" type="submit" id="criar">Continuar</button>
-      <button class="btn primario" type="button" id="continuar" hidden>Já adicionei, criar o projeto</button>
+      <button class="btn primario" type="button" id="continuar" hidden>Já adicionei, continuar</button>
+      <button class="btn primario" type="button" id="criar-github" hidden>Criar o projeto</button>
     </div>
   </form>
 </dialog>
@@ -271,7 +283,7 @@
         <li>No passo da chave, clique em <b>Copiar chave</b> e em <b>Abrir Deploy keys</b>.</li>
         <li>No GitHub: <b>Add deploy key</b> → título (ex.: <code>agy-sdlc meu-app</code>) → cole em <b>Key</b>.</li>
         <li>Marque <b>Allow write access</b> (os agentes precisam enviar as branches) e clique em <b>Add key</b>. O GitHub pode pedir seu código de confirmação.</li>
-        <li>Volte e clique em <b>Já adicionei, criar o projeto</b>.</li>
+        <li>Volte e clique em <b>Já adicionei, continuar</b>. Escolha a base das demandas e, se o repositório já tem histórico, marque <b>Projeto em andamento</b> (nada é commitado).</li>
       </ol>
       <p>Caminho manual: repositório → <b>Settings</b> → <b>Deploy keys</b> → <b>Add deploy key</b>.</p></div>
     <div><h4>Ligar, parar e apagar</h4>
@@ -410,7 +422,7 @@
   let pendente = null;
   const origem = () => formNovo.querySelector('input[name=origem]:checked').value;
   const avisar = (txt, erro) => { avisoNovo.textContent = txt; avisoNovo.classList.toggle('erro', !!erro); };
-  const resetNovo = () => { formNovo.reset(); pendente = null; $('#novo-passo1').hidden = false; $('#novo-passo2').hidden = true; $('#criar').hidden = false; $('#continuar').hidden = true; $('#campo-github').hidden = false; avisar(''); };
+  const resetNovo = () => { formNovo.reset(); pendente = null; $('#novo-passo1').hidden = false; $('#novo-passo2').hidden = true; $('#novo-passo3').hidden = true; $('#criar').hidden = false; $('#continuar').hidden = true; $('#criar-github').hidden = true; $('#campo-github').hidden = false; avisar(''); };
   $('#btn-novo').onclick = () => { resetNovo(); dlgNovo.showModal(); $('#novo-nome').focus(); };
   formNovo.querySelectorAll('input[name=origem]').forEach((r) => r.addEventListener('change', () => { $('#campo-github').hidden = origem() !== 'github'; $('#criar').textContent = origem() === 'vazio' ? 'Criar projeto' : 'Continuar'; }));
   const pronto = (j) => { if (j.projeto?.abrir) { location.href = j.projeto.abrir; return; } avisar(j.erro || 'Projeto criado.', !!j.erro); carregar(); };
@@ -433,13 +445,34 @@
     try { await navigator.clipboard.writeText($('#chave-pub').textContent); toast('Chave copiada.'); }
     catch (e) { const r = document.createRange(); r.selectNodeContents($('#chave-pub')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Chave selecionada: Ctrl+C para copiar.'); }
   };
+  // Depois da chave: lê as branches do repositório e sugere a base (em andamento quando não há dev/develop).
+  const avisoMain = () => { $('#novo-aviso-main').hidden = !/^(main|master)$/.test($('#novo-base').value); };
+  $('#novo-base').onchange = avisoMain;
   $('#continuar').onclick = async () => {
     if (!pendente) return;
     $('#continuar').disabled = true;
-    avisar('Clonando, adotando o agy-sdlc e ligando o Estúdio… (pode levar alguns minutos)');
-    try { pronto(await api(`api/novo/${encodeURIComponent(pendente)}/continuar`, { method: 'POST', body: '{}' })); }
-    catch (err) { avisar(err.message, true); }
+    avisar('Lendo as branches do repositório…');
+    try {
+      const j = await api(`api/novo/${encodeURIComponent(pendente)}/branches`);
+      const sel = $('#novo-base'); sel.replaceChildren();
+      const opcoes = [...j.branches]; if (!opcoes.includes('dev')) opcoes.push('dev');
+      for (const b of opcoes) { const o = el('option'); o.value = b; o.textContent = j.branches.includes(b) ? b : `${b} (criar)`; sel.append(o); }
+      sel.value = j.sugestao.base; $('#novo-andamento').checked = !!j.sugestao.andamento; avisoMain();
+      $('#novo-sugestao').textContent = j.branches.length
+        ? `Branches no GitHub: ${j.branches.join(', ')}${j.padrao ? ` (padrão: ${j.padrao})` : ''}. ${j.sugestao.andamento ? 'Sem dev/develop: sugerido como projeto em andamento na branch padrão.' : 'Sugerido: integrar em ' + j.sugestao.base + '.'}`
+        : 'Repositório vazio: nasce com main e dev.';
+      $('#novo-passo2').hidden = true; $('#novo-passo3').hidden = false; $('#continuar').hidden = true; $('#criar-github').hidden = false; avisar('');
+    } catch (err) { avisar(err.message, true); }
     $('#continuar').disabled = false;
+  };
+  $('#criar-github').onclick = async () => {
+    if (!pendente) return;
+    const base = $('#novo-base').value; const andamento = $('#novo-andamento').checked;
+    $('#criar-github').disabled = true;
+    avisar('Clonando, adotando o agy-sdlc e ligando o Estúdio… (pode levar alguns minutos)');
+    try { pronto(await api(`api/novo/${encodeURIComponent(pendente)}/continuar`, { method: 'POST', body: JSON.stringify({ base, andamento }) })); }
+    catch (err) { avisar(err.message, true); }
+    $('#criar-github').disabled = false;
   };
 
   // Apagar
