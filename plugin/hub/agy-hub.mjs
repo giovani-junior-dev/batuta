@@ -93,7 +93,7 @@ const comandos = {
     const { mkdirSync: mk } = await import('node:fs');
     mk(dn(gi), { recursive: true });
     const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
-    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
+    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
     if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
     saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, evidencias: det.evidencias, avisos: det.avisos, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
@@ -518,11 +518,17 @@ const comandos = {
   async navegador() {
     // Navegador visível do projeto (Linux sem tela): o orquestrador opera pelo CDP; o dono assiste no card do Estúdio.
     //   navegador --subir | --parar | --estado      (team.json → estudio.navegador.sandbox: false só se o AppArmor barrar)
+    //   navegador --pedir "<motivo>" [--minutos 9]  chama o dono (senha, 2FA, captcha) e espera o Devolver no Estúdio
+    //   navegador --aguardar [--minutos 9] | --cancelar   continua esperando o pedido aberto / desiste dele
     const repo = repoAdotado();
     const nav = await import('./lib/navegador.mjs');
     const { nomeDoProjeto } = await import('./lib/projetos.mjs');
     const cfg = lerTeam(repo).estudio?.navegador || {};
     if (flags.parar) return saida({ ok: true, ...(await nav.parar(repo)) });
+    const ms = Math.min(Math.max(Number(flags.minutos) || 9, 0.05), 30) * 60000;
+    if (flags.pedir) { const p = nav.pedirControle(repo, flags.pedir === true ? '' : flags.pedir); return saida({ ok: true, pedido: p.id, ...(await nav.esperarDevolucao(repo, p.id, { ms })) }); }
+    if (flags.aguardar) { const p = nav.lerPedido(repo); if (!p) return saida({ ok: true, devolvido: true, semPedido: true }); return saida({ ok: true, pedido: p.id, ...(await nav.esperarDevolucao(repo, p.id, { ms })) }); }
+    if (flags.cancelar) return saida({ ok: true, ...nav.atenderPedido(repo) });
     if (flags.subir) return saida({ ok: true, ...(await nav.subir(repo, nomeDoProjeto(repo), { sandbox: cfg.sandbox !== false })) });
     return saida({ ok: true, ...(await nav.estado(repo)) });
   },

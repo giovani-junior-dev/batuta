@@ -218,7 +218,14 @@
     <form method="dialog">
       <header class="nav-topo"><h2 id="nav-titulo" data-i18n="nav.titulo">Project browser</h2><span class="nav-status" id="nav-status" role="status"></span></header>
       <p class="time-ajuda" data-i18n="nav.ajuda">The orchestrator operates this Chrome; logins stay saved.</p>
-      <div class="nav-tela" id="nav-tela"></div>
+      <div class="nav-pedido" id="nav-pedido" role="alert" hidden></div>
+      <div class="nav-corpo">
+        <div class="nav-tela" id="nav-tela"></div>
+        <aside class="nav-lateral" aria-labelledby="nav-acoes-titulo">
+          <h3 id="nav-acoes-titulo" data-i18n="nav.acoes">Orchestrator actions</h3>
+          <ol class="nav-acoes" id="nav-acoes"></ol>
+        </aside>
+      </div>
       <footer>
         <button type="button" class="botao pequeno" id="nav-ligar" data-i18n="nav.ligar">Start</button>
         <button type="button" class="botao pequeno" id="nav-assumir" data-i18n="nav.assumir" hidden>Take over</button>

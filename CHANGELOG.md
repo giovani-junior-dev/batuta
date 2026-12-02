@@ -2,6 +2,18 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.33.1] - 2026-12-02
+
+### Corrigido
+- **Navegador caía e ficava em "conexão perdida".** Com o diálogo aberto, a tela agora reconecta sozinha em 2 s se o navegador do projeto continua ligado.
+
+## [0.33.0] - 2026-12-02
+
+### Adicionado
+- **Navegador: borda enquanto o orquestrador age.** A tela do Navegador ganha uma borda âmbar quando o orquestrador está usando o Chrome, e o status passa a "Orquestrador agindo…". Assim você sabe quando não mexer.
+- **Navegador: histórico das ações.** Ao lado da tela, a lista do que o orquestrador fez (hora, ação, alvo), lida da conversa dele. Texto digitado, valores de formulário e scripts nunca aparecem, e as URLs saem sem query nem fragmento.
+- **Navegador: o orquestrador pede o controle.** `agy-hub navegador --pedir "<motivo>"` avisa você no Estúdio, abre o Navegador com a faixa do pedido e o botão Assumir em destaque, e espera até você clicar em Devolver. `--aguardar` continua esperando e `--cancelar` desiste. A regra 8 do orquestrador passou a usar isso para senha, 2FA e captcha.
+
 ## [0.32.0] - 2026-12-02
 
 ### Adicionado

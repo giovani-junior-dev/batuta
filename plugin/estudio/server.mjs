@@ -364,6 +364,26 @@ export function atividadeClaude(sessionId) {
   return res;
 }
 
+/** Ações do orquestrador no navegador do projeto (histórico + "agindo agora"), do fim da conversa. Cache pela data. */
+const cacheAcoesNav = new Map();
+export function acoesNavegador(sessionId) {
+  const vazio = { agindo: false, acoes: [] };
+  if (!/^[0-9a-f-]{36}$/i.test(sessionId || '')) return vazio;
+  const raiz = join(homedir(), '.claude', 'projects');
+  let arq = null;
+  try { for (const d of readdirSync(raiz)) { const f = join(raiz, d, `${sessionId}.jsonl`); if (existsSync(f)) { arq = f; break; } } } catch { return vazio; }
+  if (!arq) return vazio;
+  let mtime = 0; try { mtime = statSync(arq).mtimeMs; } catch { return vazio; }
+  const c = cacheAcoesNav.get(sessionId);
+  // "agindo" depende da hora: o cache vale por arquivo igual e no máximo 2 s.
+  if (c && c.mtime === mtime && Date.now() - c.em < 2000) return c.res;
+  let txt = '';
+  try { const fd = openSync(arq, 'r'); try { const tam = fstatSync(fd).size; const n = Math.min(tam, 1500000); const b = Buffer.alloc(n); readSync(fd, b, 0, n, tam - n); txt = b.toString('utf8'); } finally { closeSync(fd); } } catch { return vazio; }
+  const res = navegador.acoesNavegadorDe(txt);
+  cacheAcoesNav.set(sessionId, { mtime, em: Date.now(), res });
+  return res;
+}
+
 function envLimpo(extra = {}) {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (/^CLAUDE_?CODE|^CLAUDECODE$/.test(k)) delete env[k]; // sessão nova, não "aninhada"
@@ -682,6 +702,14 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
         catch (e) { return json(res, 500, { erro: e.message }); }
       }
       if (url.pathname === '/api/navegador/parar' && req.method === 'POST') return json(res, 200, await navegador.parar(repo));
+      if (url.pathname === '/api/navegador/atividade' && req.method === 'GET') {
+        return json(res, 200, { ...acoesNavegador(lerJson(regOrq, {}).sessionId), pedido: navegador.lerPedido(repo) });
+      }
+      // Devolver depois de um pedido do orquestrador: libera o `agy-hub navegador --pedir` que está esperando.
+      if (url.pathname === '/api/navegador/devolver' && req.method === 'POST') {
+        const b = await lerCorpo(req);
+        return json(res, 200, navegador.atenderPedido(repo, typeof b.id === 'string' ? b.id : undefined));
+      }
       // Menu Apps: MCPs dos três motores. Valores de env/header entram aqui e nunca voltam.
       if (url.pathname === '/api/mcps' && req.method === 'GET') {
         const r = await hubMcp(repo, ['--listar']);
@@ -744,13 +772,16 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
         const slugSse = url.searchParams.get('slug');
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
         let ultimo = '';
+        // Navegador (só Linux): pedido de controle aberto e se o orquestrador está agindo nele agora.
+        const comNav = navegadorDisponivel(lerTeam(repo));
+        const navSse = () => (comNav ? { pedido: navegador.lerPedido(repo), agindo: orq.vivo ? acoesNavegador(lerJson(regOrq, {}).sessionId).agindo : false } : null);
         const tick = () => {
           let s;
           try {
             const lista = demandas(repo);
             // Slug pedido que não existe neste projeto (ex.: lembrado de outro) → a demanda mais recente, ou nenhuma.
             const slug = lista.some((d) => d.slug === slugSse) ? slugSse : lista[0]?.slug;
-            s = JSON.stringify({ versao: VERSAO_ESTUDIO, repo, demandas: lista, ausente: lerAusente(repo), vez: vezAgora(), alertas: alertasRecentes.slice(-10), orq: { vivo: orq.vivo, ocupado: orqOcupado(), atividade: orq.vivo ? (atividadeClaude(lerJson(regOrq, {}).sessionId)?.texto || null) : null }, grafo: slug ? comTerminais(grafoDemanda(repo, slug)) : grafoVazio(repo) });
+            s = JSON.stringify({ versao: VERSAO_ESTUDIO, repo, demandas: lista, ausente: lerAusente(repo), vez: vezAgora(), alertas: alertasRecentes.slice(-10), orq: { vivo: orq.vivo, ocupado: orqOcupado(), atividade: orq.vivo ? (atividadeClaude(lerJson(regOrq, {}).sessionId)?.texto || null) : null }, nav: navSse(), grafo: slug ? comTerminais(grafoDemanda(repo, slug)) : grafoVazio(repo) });
           } catch (e) { s = JSON.stringify({ erro: e.message }); }
           if (s !== ultimo) { ultimo = s; res.write(`data: ${s}\n\n`); }
         };

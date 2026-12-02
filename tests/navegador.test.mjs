@@ -78,3 +78,38 @@ test('navegador: porta fixa síncrona e o MCP do orquestrador gravado no projeto
   const m = JSON.parse(readFileSync(gravarMcpOrquestrador(repo), 'utf8'));
   assert.ok(m.mcpServers.navegador.args.includes(`http://127.0.0.1:${p}`));
 });
+
+test('navegador: histórico das ações sem segredo e "agindo" pela ferramenta sem resposta', async () => {
+  const { acoesNavegadorDe } = await import('../plugin/hub/lib/navegador.mjs');
+  const uso = (id, name, input, t) => JSON.stringify({ type: 'assistant', timestamp: t, message: { content: [{ type: 'tool_use', id, name, input }] } });
+  const res = (id) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id }] } });
+  const agora = Date.parse('2026-12-02T12:00:00Z');
+  const linhas = [
+    uso('a', 'mcp__navegador__browser_navigate', { url: 'https://app.exemplo.com/reset?token=SEGREDO#x' }, '2026-12-02T11:58:00Z'), res('a'),
+    uso('b', 'mcp__navegador__browser_type', { element: 'Senha', ref: 'e3', text: 'minhaSenha123' }, '2026-12-02T11:58:10Z'), res('b'),
+    uso('c', 'Bash', { command: 'ls' }, '2026-12-02T11:58:20Z'), res('c'),
+    uso('d', 'mcp__navegador__browser_click', { element: 'Entrar', ref: 'e4' }, '2026-12-02T11:59:58Z'),
+  ];
+  const r = acoesNavegadorDe(linhas.join('\n'), { agora });
+  assert.deepEqual(r.acoes.map((a) => a.acao), ['click', 'type', 'navigate']);
+  assert.equal(r.acoes[2].alvo, 'https://app.exemplo.com/reset');
+  assert.match(r.acoes[1].alvo, /Senha \(texto oculto\)/);
+  assert.ok(!JSON.stringify(r).includes('SEGREDO') && !JSON.stringify(r).includes('minhaSenha123'), 'nada de segredo');
+  assert.equal(r.agindo, true, 'clique sem resposta = agindo');
+  const parado = acoesNavegadorDe([...linhas, res('d')].join('\n'), { agora: agora + 60000 });
+  assert.equal(parado.agindo, false, 'respondida e antiga = parado');
+  assert.equal(acoesNavegadorDe('', { agora }).agindo, false);
+});
+
+test('navegador: pedido de controle espera o Devolver e não vale para outro pedido', async () => {
+  const { pedirControle, lerPedido, atenderPedido, esperarDevolucao } = await import('../plugin/hub/lib/navegador.mjs');
+  const repo = repoTemp();
+  assert.throws(() => pedirControle(repo, '  '), /motivo/);
+  const p = pedirControle(repo, 'Digite o código 2FA do banco');
+  assert.equal(lerPedido(repo).motivo, 'Digite o código 2FA do banco');
+  assert.deepEqual(await esperarDevolucao(repo, p.id, { ms: 50, intervaloMs: 10 }), { devolvido: false, pendente: true, motivo: 'Digite o código 2FA do banco' });
+  assert.equal(atenderPedido(repo, 'outro').atendido, false, 'id errado não apaga');
+  setTimeout(() => atenderPedido(repo, p.id), 30);
+  assert.deepEqual(await esperarDevolucao(repo, p.id, { ms: 2000, intervaloMs: 10 }), { devolvido: true });
+  assert.equal(lerPedido(repo), null);
+});

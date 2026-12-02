@@ -84,7 +84,7 @@ The portal also stops a Studio idle for 60 minutes (no open page, nothing runnin
 - **Rules become checks:** new `TODO`/`FIXME` fails the build, the base is re-verified before merge, and two rejections in a row restart the approach from scratch.
 - **Permission policy:** the hub answers every agent permission request by role and path. Push, merge, reset and deletes are always denied.
 - **Portal:** many projects on one VPS behind Cloudflare Access, each with its own resource limits. When you add a GitHub repository, you pick the base branch; a repository with history and no `dev` can be adopted as a project in progress, with nothing committed.
-- **Project browser (VPS):** a Chrome per project with saved logins. The orchestrator drives it through the `navegador` MCP while you watch live; take over to type a password or 2FA code, then hand it back. Setup: `docs/instalacao-vps.md`, section 1b.
+- **Project browser (VPS):** a Chrome per project with saved logins. The orchestrator drives it through the `navegador` MCP while you watch live; take over to type a password or 2FA code, then hand it back. An amber border shows when the orchestrator is acting, its actions are listed beside the screen, and it can ask you for control (`agy-hub navegador --pedir "<reason>"`) and wait for you. Setup: `docs/instalacao-vps.md`, section 1b.
 - **Apps (MCP):** one table of every MCP server in Claude Code, agy and OpenCode. Add or remove a server in all three at once, check which ones need a login, and choose which team roles receive it. Secret values never come back to the page.
 
 ## Tests
