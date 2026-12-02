@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.33.2] - 2026-12-02
+
+### Fixed
+- **Deleting a project left its browser behind.** The portal now stops the project Chrome and deletes its profile, with the saved logins, together with the folder. The preview before deleting warns when the project has a browser.
+
 ## [0.33.1] - 2026-12-02
 
 ### Fixed

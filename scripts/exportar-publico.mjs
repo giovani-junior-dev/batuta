@@ -2,7 +2,7 @@
 // Uso: node scripts/exportar-publico.mjs <pasta-do-repo-publico>
 // Termos proibidos extras (um por linha, fora do repo): ~/.agy-sdlc/proibidos-publico.txt
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 
@@ -34,12 +34,24 @@ export function varrer(dir, termos = [], permitidos = []) {
   return achados;
 }
 
+/** Apaga tudo de uma pasta menos .git (na raiz) e node_modules (em qualquer nível); tira as pastas que ficarem vazias. */
+export function limpar(d, raiz = false) {
+  for (const nome of readdirSync(d)) {
+    if (nome === 'node_modules' || (raiz && nome === '.git')) continue;
+    const c = join(d, nome);
+    // lstat: um link para pasta é apagado como link, sem entrar nele (nunca apaga o destino).
+    if (lstatSync(c).isDirectory()) { limpar(c); if (!readdirSync(c).length) rmSync(c, { recursive: true, force: true }); }
+    else rmSync(c, { force: true });
+  }
+}
+
 function main() {
   const destino = process.argv[2];
   if (!destino) { console.error('uso: node scripts/exportar-publico.mjs <pasta-do-repo-publico>'); process.exit(2); }
   mkdirSync(destino, { recursive: true });
-  // Limpa a cópia pública (menos o .git) e extrai o HEAD por cima.
-  for (const nome of readdirSync(destino)) if (nome !== '.git') rmSync(join(destino, nome), { recursive: true, force: true });
+  // Limpa a cópia pública (menos o .git e os node_modules, que o git ignora) e extrai o HEAD por cima.
+  // Apagar plugin/estudio/node_modules fazia a primeira rodada do npm test no público falhar sem o 'ws'.
+  limpar(destino, true);
   const tar = execFileSync('git', ['archive', '--format=tar', 'HEAD'], { windowsHide: true, maxBuffer: 1 << 30 });
   execFileSync('tar', ['-x', '-C', destino], { windowsHide: true, input: tar });
   for (const e of EXCLUIR) rmSync(join(destino, e), { recursive: true, force: true });

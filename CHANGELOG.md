@@ -2,6 +2,11 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.33.2] - 2026-12-02
+
+### Corrigido
+- **Apagar um projeto deixava o navegador dele para trás.** O portal agora desliga o Chrome do projeto e apaga o perfil com os logins salvos junto com a pasta. A prévia antes de apagar avisa quando o projeto tem navegador.
+
 ## [0.33.1] - 2026-12-02
 
 ### Corrigido

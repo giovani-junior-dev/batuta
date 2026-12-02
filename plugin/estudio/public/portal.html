@@ -257,7 +257,7 @@
   <form method="dialog" id="form-apagar">
     <div class="dlg-topo"><h3 id="apagar-titulo">Apagar projeto</h3><button class="btn icone fantasma" type="button" data-fechar aria-label="Fechar"><svg class="ic"><use href="#i-x"/></svg></button></div>
     <div class="dlg-corpo">
-      <p style="margin:0">Isto para o Estúdio de <b class="mono" id="apagar-nome"></b> e apaga da máquina a pasta do projeto, os worktrees dos agentes e a chave SSH. <b>O repositório no GitHub não é tocado.</b></p>
+      <p style="margin:0">Isto para o Estúdio de <b class="mono" id="apagar-nome"></b> e apaga da máquina a pasta do projeto, os worktrees dos agentes, a chave SSH e o navegador do projeto com os logins salvos nele. <b>O repositório no GitHub não é tocado.</b></p>
       <div id="apagar-previa" class="mut">Conferindo o que se perde…</div>
       <label class="campo">Para confirmar, digite o nome do projeto<input class="texto" id="apagar-confirmar" autocomplete="off"></label>
       <div class="aviso" id="aviso-apagar" role="status"></div>
@@ -491,6 +491,7 @@
       caixa.className = itens.length ? 'alerta perigo' : 'alerta';
       caixa.textContent = itens.length ? `Atenção: serão perdidos ${itens.join(' e ')}.` : 'Nada local deixaria de existir no GitHub.';
       caixa.append(el('div', 'mono', `Pasta: ${pv.pasta}${pv.worktrees ? ` · ${pv.worktrees} worktree(s)` : ''}`));
+      if (pv.navegador) caixa.append(el('div', '', 'O navegador do projeto e os logins salvos nele também serão apagados.'));
     } catch (e) { $('#apagar-previa').className = 'alerta perigo'; $('#apagar-previa').textContent = e.message; }
   }
   $('#apagar-confirmar').addEventListener('input', () => { $('#apagar-ok').disabled = $('#apagar-confirmar').value.trim() !== apagando; });
