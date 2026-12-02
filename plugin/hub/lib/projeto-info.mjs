@@ -3,7 +3,8 @@ import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
-import { homeAgy, removerProjeto } from './projetos.mjs';
+import { homeAgy, nomeDoProjeto, removerProjeto } from './projetos.mjs';
+import { pastaPerfil, parar as pararNavegador } from './navegador.mjs';
 import { raizProjetos } from './novo-projeto.mjs';
 import { gravarJson, lerJson } from './util.mjs';
 
@@ -56,6 +57,8 @@ export async function previaApagar(repo) {
     alterados: status ? status.split('\n').length : 0,
     commitsNaoEnviados: naoEnviados ? naoEnviados.split('\n').length : 0,
     worktrees: worktrees.length,
+    // Perfil do navegador do projeto (VPS): leva os logins salvos e é apagado junto.
+    navegador: existsSync(pastaPerfil(nomeDoProjeto(repo))),
     deployKeys: info.github ? `https://github.com/${info.github}/settings/keys` : null,
   };
 }
@@ -80,11 +83,15 @@ export function removerChave(nome) {
 export async function apagarProjeto(nome, repo) {
   if (!podeApagar(repo)) throw new Error(`por segurança, o portal só apaga projetos dentro de ${raizProjetos()}`);
   const wts = (await git(repo, ['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).filter((p) => resolve(p) !== resolve(repo));
+  // O nome do perfil vem do team.json do projeto: calcula antes de apagar a pasta. Desliga o Chrome antes.
+  const perfil = pastaPerfil(nomeDoProjeto(repo));
+  await pararNavegador(repo);
   for (const w of wts) rmSync(w, { recursive: true, force: true, maxRetries: 3 });
   rmSync(repo, { recursive: true, force: true, maxRetries: 3 });
   if (process.platform === 'win32' && existsSync(repo)) spawnSync('cmd', ['/c', 'rmdir', '/s', '/q', repo], { windowsHide: true });
   if (existsSync(repo)) throw new Error(`não consegui apagar ${repo} (arquivo em uso?)`);
   removerChave(nome);
+  for (const p of [perfil, `${perfil}.run`]) rmSync(p, { recursive: true, force: true, maxRetries: 3 });
   removerProjeto(nome);
   const arq = join(homeAgy(), 'novos.json');
   const p = lerJson(arq, {}) || {};

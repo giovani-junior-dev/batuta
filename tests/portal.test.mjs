@@ -205,12 +205,16 @@ test('portal: uso do servidor, informações do projeto e apagar com confirmaç�
     prepararChave('some-app', 'dono/some-app');
     const repo = join(raiz, 'some-app');
     writeFileSync(join(repo, 'novo.txt'), 'x');
+    const { pastaPerfil } = await import('../plugin/hub/lib/navegador.mjs');
+    const perfil = pastaPerfil('some-app'); mkdirSync(join(perfil, 'Default'), { recursive: true }); mkdirSync(perfil + '.run', { recursive: true });
     const pv = await (await api('api/projetos/some-app/apagar')).json();
+    assert.equal(pv.navegador, true, 'prévia avisa do navegador');
     assert.equal(pv.alterados, 1); assert.ok(pv.commitsNaoEnviados >= 2, 'sem remote: tudo é não enviado');
     assert.equal((await api('api/projetos/some-app/apagar', { confirmar: 'outro' })).status, 400, 'confirmação errada');
     const r = await api('api/projetos/some-app/apagar', { confirmar: 'some-app' });
     assert.equal(r.status, 200, await r.clone().text());
     assert.ok(!existsSync(repo), 'pasta apagada');
+    assert.ok(!existsSync(perfil) && !existsSync(perfil + '.run'), 'perfil do navegador apagado');
     assert.ok(!existsSync(join(ssh, 'agy_some-app')), 'chave apagada');
     assert.doesNotMatch(readFileSync(join(ssh, 'config'), 'utf8'), /github-agy-some-app/);
     const l = await (await api('api/projetos')).json();
