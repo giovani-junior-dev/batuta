@@ -12,8 +12,8 @@ import { confiado, confiar, versionado } from '../plugin/hub/lib/confiados.mjs';
 const AQUI = dirname(fileURLToPath(import.meta.url));
 const HOOKS = join(AQUI, '..', 'plugin', 'hooks');
 const HUB = join(AQUI, '..', 'plugin', 'hub', 'agy-hub.mjs');
-const regras = (dir, env = {}) => JSON.parse(execFileSync(process.execPath, [join(HOOKS, 'regras.mjs')], { input: JSON.stringify({ cwd: dir }), encoding: 'utf8', env: { ...process.env, AGY_SDLC_ESTUDIO_AUTO: '1', ...env } })).hookSpecificOutput.additionalContext;
-const git = (dir, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, stdio: 'ignore' });
+const regras = (dir, env = {}) => JSON.parse(execFileSync(process.execPath, [join(HOOKS, 'regras.mjs')], { windowsHide: true, input: JSON.stringify({ cwd: dir }), encoding: 'utf8', env: { ...process.env, AGY_SDLC_ESTUDIO_AUTO: '1', ...env } })).hookSpecificOutput.additionalContext;
+const git = (dir, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { windowsHide: true, cwd: dir, stdio: 'ignore' });
 
 // Um repositório como o que alguém poderia publicar: .agy-sdlc/ completo, com modo ausente e registro do Estúdio.
 function clonado() {
@@ -39,7 +39,7 @@ test('projeto clonado: o hook não sobe o Estúdio, não aplica o modo ausente e
 
 test('confirmar: agy-hub confiar e adopt marcam o projeto; ausente.json versionado continua sem valer', { timeout: 30000 }, () => {
   const dir = clonado();
-  execFileSync(process.execPath, [HUB, 'confiar'], { cwd: dir, env: { ...process.env } });
+  execFileSync(process.execPath, [HUB, 'confiar'], { windowsHide: true, cwd: dir, env: { ...process.env } });
   assert.equal(confiado(dir), true);
   assert.equal(versionado(dir, '.agy-sdlc/ausente.json'), true);
   // Estúdio desligado aqui só para o teste não subir servidor; o que importa é o texto do modo ausente.
@@ -51,7 +51,7 @@ test('confirmar: agy-hub confiar e adopt marcam o projeto; ausente.json versiona
   git(outro, 'init', '-q', '-b', 'main');
   git(outro, 'commit', '-q', '--allow-empty', '-m', 'inicio');
   assert.equal(confiado(outro), false);
-  execFileSync(process.execPath, [HUB, 'adopt', '--repo', outro], { cwd: outro, env: { ...process.env } });
+  execFileSync(process.execPath, [HUB, 'adopt', '--repo', outro], { windowsHide: true, cwd: outro, env: { ...process.env } });
   assert.equal(confiado(outro), true, 'adopt confirma o projeto');
 });
 

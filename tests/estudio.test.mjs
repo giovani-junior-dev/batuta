@@ -18,7 +18,7 @@ process.env.AGY_SDLC_AGY_BIN ||= `${process.execPath}|${FAKE}`;
 
 function projeto(cenario = {}) {
   const repo = mkdtempSync(join(tmpdir(), 'agy-estudio-'));
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: repo, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/wt/\nspecs/*/runs/\nspecs/*/.lock\n');
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -30,7 +30,7 @@ function projeto(cenario = {}) {
   writeFileSync(join(repo, 'specs', 'todo', 'tarefas', 'dev-2.md'), '# dev-2\nArquivos seus (só este): app.js\n');
   writeFileSync(join(repo, 'cenario.json'), JSON.stringify(cenario));
   const env = { AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: join(repo, 'estado.json') };
-  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, env: { ...process.env, ...env }, encoding: 'utf8' }).trim().split('\n').pop());
+  const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env: { ...process.env, ...env }, encoding: 'utf8' }).trim().split('\n').pop());
   return { repo, hub, env };
 }
 
@@ -60,7 +60,7 @@ test('controle: mensagem do Estúdio chega ao agente como orientação', { timeo
   const { repo, hub, env } = projeto({ demora_dev_ms: 8000 });
   hub('init', 'todo');
   const { spawn } = await import('node:child_process');
-  const proc = spawn(process.execPath, [HUB, 'stage', 'todo'], { cwd: repo, env: { ...process.env, ...env } });
+  const proc = spawn(process.execPath, [HUB, 'stage', 'todo'], { windowsHide: true, cwd: repo, env: { ...process.env, ...env } });
   let saida = '';
   proc.stdout.on('data', (d) => { saida += d; });
   const base = join(repo, 'specs', 'todo', 'runs', 'build-1', 'dev-1');
@@ -273,7 +273,7 @@ test('servidor: anexo da caixa aceita qualquer arquivo, fica fora do git e não 
     assert.ok(j.arquivo.includes(join('.agy-sdlc', 'anexos')) && j.arquivo.endsWith('planilha-de-vendas.csv'), j.arquivo);
     assert.equal(readFileSync(j.arquivo, 'utf8'), 'a;b\n1;2\n');
     assert.equal(readFileSync(join(repo, '.agy-sdlc', 'anexos', '.gitignore'), 'utf8'), '*\n', 'a pasta se ignora sozinha');
-    const st = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' });
+    const st = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { windowsHide: true, cwd: repo, encoding: 'utf8' });
     assert.ok(!st.includes('anexos'), `anexo fora do git: ${st}`);
     assert.equal((await fetch(url('x.bin', 'nao-existe'), { method: 'POST', headers: { 'x-estudio-token': e.token }, body: 'x' })).status, 404);
     assert.equal((await fetch(url('vazio.txt'), { method: 'POST', headers: { 'x-estudio-token': e.token }, body: '' })).status, 400);

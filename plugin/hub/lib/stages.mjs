@@ -289,7 +289,7 @@ export async function review(repo, p, team) {
 
 function matarArvore(proc) {
   if (!proc?.pid) return;
-  if (process.platform === 'win32') { try { execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* já saiu */ } }
+  if (process.platform === 'win32') { try { execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch { /* já saiu */ } }
   else { try { process.kill(-proc.pid, 'SIGTERM'); } catch { proc.kill(); } }
 }
 

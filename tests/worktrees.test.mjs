@@ -17,7 +17,7 @@ test('projeto em andamento: caminho com espaço, worktrees fora do repo e prepar
   const raiz = join(mkdtempSync(join(tmpdir(), 'agy wt-')), 'Meus Projetos');
   const repo = join(raiz, 'app');
   mkdirSync(repo, { recursive: true });
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: repo, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), 'node_modules\n.env\npreparado.txt\n.agy-sdlc/\nspecs/*/runs/\nspecs/*/.lock\ncenario.json\nfake-estado.json\nrubrica.md\n');
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
@@ -45,7 +45,7 @@ test('projeto em andamento: caminho com espaço, worktrees fora do repo e prepar
   writeFileSync(join(repo, 'specs', 'r14', 'tarefas', 'dev-2.md'), '# dev-2\n');
   writeFileSync(join(repo, 'cenario.json'), '{}');
   const env = { ...process.env, AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: join(repo, 'fake-estado.json'), AGY_SDLC_ESTUDIO_AUTO: '0' };
-  const hub = (...a) => { try { return JSON.parse(execFileSync(process.execPath, [HUB, ...a], { cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop()); } catch (e) { return JSON.parse(String(e.stdout).trim().split('\n').pop()); } };
+  const hub = (...a) => { try { return JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env, encoding: 'utf8' }).trim().split('\n').pop()); } catch (e) { return JSON.parse(String(e.stdout).trim().split('\n').pop()); } };
 
   const i = hub('init', 'r14');
   assert.equal(i.ok, true, JSON.stringify(i));
@@ -62,7 +62,7 @@ test('projeto em andamento: caminho com espaço, worktrees fora do repo e prepar
     assert.match(readFileSync(join(wtRaiz, d, '.env'), 'utf8'), /DATABASE_URL/);
     assert.equal(readFileSync(join(wtRaiz, d, 'preparado.txt'), 'utf8'), d);
   }
-  const log = execFileSync('git', ['log', '--name-only', '--format=', 'feat/r14'], { cwd: repo, encoding: 'utf8' });
+  const log = execFileSync('git', ['log', '--name-only', '--format=', 'feat/r14'], { windowsHide: true, cwd: repo, encoding: 'utf8' });
   assert.doesNotMatch(log, /node_modules|\.env|preparado\.txt/, 'nada do preparo entra nos commits');
 
   writeFileSync(join(repo, 'rubrica.md'), '# ok\n');
@@ -71,17 +71,17 @@ test('projeto em andamento: caminho com espaço, worktrees fora do repo e prepar
   const e = hub('entregar', 'r14');
   assert.equal(e.ok, true, JSON.stringify(e));
   assert.equal(e.entrega.base, 'integ/paridade');
-  assert.match(execFileSync('git', ['ls-tree', '-r', '--name-only', 'integ/paridade'], { cwd: repo, encoding: 'utf8' }), /arquivo-dev-1\.txt/);
+  assert.match(execFileSync('git', ['ls-tree', '-r', '--name-only', 'integ/paridade'], { windowsHide: true, cwd: repo, encoding: 'utf8' }), /arquivo-dev-1\.txt/);
 
   // Limpar remove os worktrees mas NÃO o destino do link (o node_modules da integração do projeto).
   const l = hub('limpar', 'r14');
   assert.equal(l.ok, true, JSON.stringify(l));
   assert.ok(!existsSync(wtRaiz), 'worktrees da demanda removidos');
   assert.ok(existsSync(join(raiz, 'wt', 'integracao', 'node_modules', 'pacote', 'index.js')), 'a origem do link continua intacta');
-  assert.match(execFileSync('git', ['branch', '--list', 'feat/r14*'], { cwd: repo, encoding: 'utf8' }), /feat\/r14/, 'branches ficam');
+  assert.match(execFileSync('git', ['branch', '--list', 'feat/r14*'], { windowsHide: true, cwd: repo, encoding: 'utf8' }), /feat\/r14/, 'branches ficam');
   mkdirSync(join(wtRaiz, 'dev-1'), { recursive: true });
 
   // O guard barra edição à mão nos worktrees, mesmo fora do repo.
-  const saida = execFileSync(process.execPath, [join(HOOKS, 'guard-orquestrador.mjs')], { input: JSON.stringify({ cwd: repo, tool_input: { file_path: join(wtRaiz, 'dev-1', 'arquivo-dev-1.txt') } }), encoding: 'utf8' });
+  const saida = execFileSync(process.execPath, [join(HOOKS, 'guard-orquestrador.mjs')], { windowsHide: true, input: JSON.stringify({ cwd: repo, tool_input: { file_path: join(wtRaiz, 'dev-1', 'arquivo-dev-1.txt') } }), encoding: 'utf8' });
   assert.match(saida, /"permissionDecision":"deny"/);
 });

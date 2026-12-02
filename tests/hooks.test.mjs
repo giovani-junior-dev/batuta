@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HOOKS = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugin', 'hooks');
-const rodar = (hook, entrada, env = {}) => execFileSync(process.execPath, [join(HOOKS, hook)], { input: JSON.stringify(entrada), encoding: 'utf8', env: { ...process.env, AGY_SDLC_ESTUDIO_AUTO: '0', ...env } });
+const rodar = (hook, entrada, env = {}) => execFileSync(process.execPath, [join(HOOKS, hook)], { windowsHide: true, input: JSON.stringify(entrada), encoding: 'utf8', env: { ...process.env, AGY_SDLC_ESTUDIO_AUTO: '0', ...env } });
 const negou = (saida) => /"permissionDecision":"deny"/.test(saida);
 
 function projeto(estado) {
@@ -46,12 +46,12 @@ test('guard: fora de projeto adotado não interfere', () => {
 
 test('regras: sobe o Estúdio do projeto, entrega o link e reaproveita na sessão seguinte', { timeout: 60000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-hook-estudio-'));
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { windowsHide: true, cwd: dir });
   mkdirSync(join(dir, '.agy-sdlc'), { recursive: true });
   writeFileSync(join(dir, '.agy-sdlc', 'team.json'), '{}');
   const hub = join(HOOKS, '..', 'hub', 'agy-hub.mjs');
   // Só projeto confirmado nesta máquina sobe sozinho (ver o teste de projeto clonado abaixo).
-  execFileSync(process.execPath, [hub, 'confiar'], { cwd: dir });
+  execFileSync(process.execPath, [hub, 'confiar'], { windowsHide: true, cwd: dir });
   try {
     const c1 = JSON.parse(rodar('regras.mjs', { cwd: dir }, { AGY_SDLC_ESTUDIO_AUTO: '1' })).hookSpecificOutput.additionalContext;
     const url = (c1.match(/Estúdio do time no ar: (\S+)/) || [])[1];
@@ -61,7 +61,7 @@ test('regras: sobe o Estúdio do projeto, entrega o link e reaproveita na sessã
     const dentro = JSON.parse(rodar('regras.mjs', { cwd: dir }, { AGY_SDLC_ESTUDIO_AUTO: '1', AGY_SDLC_DENTRO_ESTUDIO: '1' })).hookSpecificOutput.additionalContext;
     assert.ok(!dentro.includes(url) && /já está rodando dentro do Estúdio/.test(dentro));
   } finally {
-    execFileSync(process.execPath, [hub, 'estudio', '--parar'], { cwd: dir });
+    execFileSync(process.execPath, [hub, 'estudio', '--parar'], { windowsHide: true, cwd: dir });
   }
 });
 

@@ -1,6 +1,6 @@
 # Batuta: full text of the site
 
-> Batuta is an open-source Claude Code plugin. Claude plans and approves; AI agents on Antigravity CLI and OpenCode code, review, test in a browser and document. Version 0.28.1. Source: https://github.com/giovani-junior-dev/batuta
+> Batuta is an open-source Claude Code plugin. Claude plans and approves; AI agents on Antigravity CLI and OpenCode code, review, test in a browser and document. Version 0.28.2. Source: https://github.com/giovani-junior-dev/batuta
 
 # Batuta
 
@@ -381,7 +381,129 @@ Running on a Linux server? The guide is in docs/instalacao-vps.md, written in Po
 
 ### Installed? Hand Claude the first request.
 
-See what happens next
+See what happens next All commands
+
+---
+
+# Commands
+
+URL: https://batuta.vibecodado.com/commands
+
+## Commands
+
+Every plugin command, what it does, when to use it and its arguments. Run them in a Claude Code session inside your project.
+
+### Once per machine
+
+#### `/agy-sdlc:setup`
+
+Checks and installs what the plugin needs: agy and its sign-in, Node, git, npx, agent-desktop, the agent personas on the agy side and the Playwright MCP.
+
+When: before the first use, after updating the plugin and whenever the hub fails.
+
+### Once per project
+
+#### `/agy-sdlc:adopt`
+
+Detects the project's verify, run (e2e) and base branch, and how each worktree is prepared. Creates `.agy-sdlc/team.json`, `intent/TEMPLATE.md` and `docs/`. It never touches your code.
+
+When: once, in a new project or one already in progress.
+
+- `--base <branch>`: the branch deliveries go into (for example `dev`).
+
+- `--ignorar-local`: for a project in progress; the plugin files are ignored through `.git/info/exclude` and no versioned file changes.
+
+### Each request
+
+In the Studio you can simply ask the orchestrator in plain words; it runs these three stages for you.
+
+#### `/agy-sdlc:intent`
+
+Interviews you and writes `intent/<slug>.md`: problem, outcome, out of scope, constraints and definition of done. It never plans or codes.
+
+When: to start a request. You approve the intent.
+
+- `<slug> [description]`: the request name and, optionally, what you want in free text.
+
+#### `/agy-sdlc:plan`
+
+Turns the approved intent into `specs/<slug>/SPEC.md` (exact contract, one owner per file, numbered acceptance criteria, verify) and one task per dev.
+
+When: after the intent is approved. You approve the SPEC.
+
+- `<slug>`
+
+#### `/agy-sdlc:run`
+
+The autonomous loop: build in parallel, review, e2e in a browser, document and the orchestrator's approval. It ends asking your OK for push and PR.
+
+When: after the SPEC is approved.
+
+- `<slug>`
+
+#### `/agy-sdlc:status`
+
+The state of every request: stage, attempt and blockers. With a slug, the full pipeline.
+
+When: any time, outside the Studio.
+
+- `[slug]`
+
+### The Studio
+
+#### `/agy-sdlc:estudio`
+
+Opens the project's Studio and gives you the link. It starts by itself when you open Claude Code in an adopted project, so you only need this command when the link did not come, or to stop it.
+
+- `--abrir`: also opens the browser.
+
+- `--parar`: stops the whole Studio: the server, the orchestrator's Claude, the agents and the apps it started.
+
+- `--atalho`: creates a desktop shortcut on Windows that opens the Studio with a double click. Run it again after updating the plugin.
+
+- `--port N`: a specific port (the default is the first free one from 4710).
+
+#### `/agy-sdlc:painel`
+
+A read-only live panel: the stage of each request, one card per agent with its steps, permissions and last messages, and the timeline.
+
+When: to watch without the Studio.
+
+- `--port 4700`
+
+### Away mode
+
+#### `/agy-sdlc:ausente`
+
+You are leaving the screen. The orchestrator keeps going without asking, logs each decision in `docs/decisions.md` and merges into the base when a request passes every gate, never into `main`. The Studio's "Away mode" button does the same.
+
+- `--sem-merge`: keeps going but does not merge.
+
+- `--permitir-main`: allows the merge into `main`/`master`.
+
+#### `/agy-sdlc:presente`
+
+You are back. Turns away mode off and summarizes what the team did: requests that moved, deliveries, decisions and what needs you now.
+
+### Closing a project without leaving sessions open
+
+- Turn away mode off
+
+Run `/agy-sdlc:presente`. If you skip it, the orchestrator starts working on its own the next time the Studio comes up.
+
+- Stop the Studio
+
+Run `/agy-sdlc:estudio --parar`, or use Stop on the project's card in the portal. Run it from a session outside the Studio to see the confirmation. From inside the orchestrator's card it also works, but the card freezes on "Running…" because the command ends that session too; just close the tab.
+
+- Decide how it comes back
+
+Opening Claude Code in the project folder starts the Studio again, in the same conversation. To start it only when you ask, set `"estudio": { "auto": false }` in `.agy-sdlc/team.json`.
+
+The portal also stops a Studio idle for 60 minutes: no open page, no request running or awaiting approval, away mode off and no terminal output. To remove the worktrees of a delivered request, run `agy-hub limpar <slug>`; do not delete the folders by hand.
+
+### Not installed yet?
+
+Install the plugin How it works
 
 ---
 

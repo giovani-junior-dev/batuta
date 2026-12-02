@@ -51,7 +51,7 @@ test('politica: apagar sempre negado; MCP só para o papel e só na rede permiti
 
 function repoTemp() {
   const dir = mkdtempSync(join(tmpdir(), 'agy-sdlc-'));
-  const g = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: dir, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(dir, 'README.md'), '# teste\n');
   writeFileSync(join(dir, '.gitignore'), '.agy-sdlc/wt/\nspecs/*/runs/\nspecs/*/.lock\n');
@@ -112,7 +112,7 @@ function adotar(repo, cenario) {
   return { AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: c, FAKE_AGY_ESTADO: join(repo, 'fake-estado.json') };
 }
 
-const hub = (repo, env, ...args) => JSON.parse(execFileSync(process.execPath, [HUB, ...args], { cwd: repo, env: { ...process.env, ...env }, encoding: 'utf8' }).trim().split('\n').pop());
+const hub = (repo, env, ...args) => JSON.parse(execFileSync(process.execPath, [HUB, ...args], { windowsHide: true, cwd: repo, env: { ...process.env, ...env }, encoding: 'utf8' }).trim().split('\n').pop());
 
 test('ponta a ponta: review reprova, só o dev dono refaz, depois tudo passa e o orquestrador aprova', { timeout: 120000 }, () => {
   const repo = repoTemp();
@@ -150,7 +150,7 @@ test('ponta a ponta: review reprova, só o dev dono refaz, depois tudo passa e o
   const crono = readFileSync(join(integ, 'docs', 'cronograma.md'), 'utf8');
   assert.match(crono, /\| todo \|/);
   assert.match(crono, /review \| 1 \| fail/);
-  const log = execFileSync('git', ['log', '--oneline', 'feat/todo'], { cwd: repo, encoding: 'utf8' });
+  const log = execFileSync('git', ['log', '--oneline', 'feat/todo'], { windowsHide: true, cwd: repo, encoding: 'utf8' });
   assert.match(log, /merge dev-2 \(todo, tentativa 2\)/);
   assert.match(log, /docs\(todo\)/);
   assert.match(log, /intent, SPEC e tarefas/);

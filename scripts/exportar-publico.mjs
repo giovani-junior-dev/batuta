@@ -40,8 +40,8 @@ function main() {
   mkdirSync(destino, { recursive: true });
   // Limpa a cópia pública (menos o .git) e extrai o HEAD por cima.
   for (const nome of readdirSync(destino)) if (nome !== '.git') rmSync(join(destino, nome), { recursive: true, force: true });
-  const tar = execFileSync('git', ['archive', '--format=tar', 'HEAD'], { maxBuffer: 1 << 30 });
-  execFileSync('tar', ['-x', '-C', destino], { input: tar });
+  const tar = execFileSync('git', ['archive', '--format=tar', 'HEAD'], { windowsHide: true, maxBuffer: 1 << 30 });
+  execFileSync('tar', ['-x', '-C', destino], { windowsHide: true, input: tar });
   for (const e of EXCLUIR) rmSync(join(destino, e), { recursive: true, force: true });
   const arq = join(homedir(), '.agy-sdlc', 'proibidos-publico.txt');
   const linhas = existsSync(arq) ? readFileSync(arq, 'utf8').split('\n').map((t) => t.trim()).filter(Boolean) : [];

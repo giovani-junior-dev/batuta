@@ -52,6 +52,31 @@ Depois, rode `/agy-sdlc:setup` numa sessão. As novidades de cada versão estão
 - **O link do Estúdio não veio:** rode `/agy-sdlc:estudio`. Na primeira sessão depois de instalar ou atualizar, ele instala as dependências do Estúdio (cerca de 1 min).
 - **Limpar os worktrees de uma demanda entregue:** `agy-hub limpar <slug>`. Não apague as pastas à mão: elas podem ter links para o `node_modules` de outra pasta, e apagar o link à força pode apagar o destino.
 
+## Comandos
+
+Rode numa sessão do Claude Code dentro do projeto. No Estúdio, você também pode só pedir ao orquestrador em linguagem normal.
+
+| Comando | O que faz | Quando | Argumentos |
+|---|---|---|---|
+| `/agy-sdlc:setup` | Confere e instala o agy e o login, Node, git, npx, agent-desktop, as personas dos agentes e o MCP do Playwright. | Antes do primeiro uso, depois de atualizar, quando o hub falhar. | nenhum |
+| `/agy-sdlc:adopt` | Detecta verify, run (e2e), a branch base e o preparo de cada worktree. Cria `.agy-sdlc/team.json`, `intent/TEMPLATE.md` e `docs/`. Não mexe no seu código. | Uma vez por projeto. | `--base <branch>`; `--ignorar-local` para projeto em andamento (arquivos do plugin ignorados pelo `.git/info/exclude`) |
+| `/agy-sdlc:intent` | Entrevista você e grava `intent/<slug>.md`. Você aprova. | Para começar uma demanda. | `<slug> [descrição]` |
+| `/agy-sdlc:plan` | Grava `specs/<slug>/SPEC.md` e uma tarefa por dev. Você aprova. | Depois do intent aprovado. | `<slug>` |
+| `/agy-sdlc:run` | Build em paralelo, review, e2e, documentação e aprovação; termina pedindo seu OK para push/PR. | Depois da SPEC aprovada. | `<slug>` |
+| `/agy-sdlc:status` | Estágio, tentativa e bloqueios de cada demanda; com slug, o pipeline completo. | A qualquer momento. | `[slug]` |
+| `/agy-sdlc:estudio` | Abre o Estúdio do projeto e entrega o link. Ele também sobe sozinho a cada sessão. | Quando o link não veio, ou para parar. | `--abrir` abre o navegador; `--parar` encerra o Estúdio inteiro (servidor, orquestrador, agentes, apps); `--atalho` cria atalho na Área de Trabalho do Windows; `--port N` |
+| `/agy-sdlc:painel` | Painel ao vivo só de leitura: estágio, um cartão por agente e o cronograma. | Para acompanhar sem o Estúdio. | `--port 4700` |
+| `/agy-sdlc:ausente` | Modo ausente: o orquestrador segue sem perguntar e faz merge na base depois de todos os gates, nunca na `main`. O mesmo que o botão "Away mode" do Estúdio. | Quando você sai da tela. | `--sem-merge`; `--permitir-main` |
+| `/agy-sdlc:presente` | Desliga o modo ausente e resume o que o time fez. | Quando você volta. | nenhum |
+
+### Encerrar um projeto sem deixar sessão aberta
+
+1. `/agy-sdlc:presente`, se o modo ausente estiver ligado. Se não, o orquestrador volta a trabalhar sozinho na próxima vez que o Estúdio subir.
+2. `/agy-sdlc:estudio --parar`, ou Parar no card do projeto no portal. Encerra o servidor, o Claude do orquestrador, os agentes e os apps. Rode numa sessão fora do Estúdio para ver a confirmação; de dentro do card do orquestrador também funciona, mas o card congela em "Running…", porque o comando encerra essa sessão junto. Feche a aba.
+3. Abrir o Claude Code na pasta do projeto sobe o Estúdio de novo, na mesma conversa. Para só subir quando você pedir: `"estudio": { "auto": false }` no `.agy-sdlc/team.json`.
+
+O portal também para um Estúdio ocioso há 60 minutos (sem página aberta, nada rodando ou aguardando aprovação, sem modo ausente). Para apagar os worktrees de uma demanda entregue: `agy-hub limpar <slug>`.
+
 ## Fluxo de uma demanda
 
 `/agy-sdlc:intent` → `/agy-sdlc:plan` → `/agy-sdlc:run`

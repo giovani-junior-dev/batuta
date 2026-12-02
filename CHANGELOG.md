@@ -2,6 +2,11 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.28.2] - 2026-12-01
+
+### Corrigido
+- **Janela de terminal abrindo a cada 60 s no Windows.** O Estúdio roda sem console e chamava o git e o taskkill sem esconder a janela; agora toda chamada de processo filho usa `windowsHide`, e um teste falha se aparecer uma sem.
+
 ## [0.28.1] - 2026-11-28
 
 ### Alterado

@@ -374,3 +374,19 @@ html[data-lang="en"] [lang="pt"],html[data-lang="pt"] [lang="en"]{display:none!i
 
 .so-estreito{display:none}
 @media (max-width:900px){.links .so-estreito{display:block}}
+
+/* Referência de comandos */
+.cmd-grupo{margin-top:56px}
+.cmd-grupo>.intro{margin-top:12px;max-width:62ch;color:var(--suave)}
+.cmd{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:8px 28px;padding:24px 0;border-top:1px solid var(--fio)}
+.cmd-grupo h2+.cmd,.cmd-grupo .intro+.cmd{margin-top:18px}
+.cmd h3 code{font-family:var(--mono);font-size:16px;color:var(--luz);overflow-wrap:anywhere}
+.cmd p{max-width:62ch;color:var(--suave)}
+.cmd p+p{margin-top:8px}
+.cmd .cmd-quando{color:var(--marfim)}
+.cmd ul{margin-top:10px;padding-left:18px;color:var(--suave);max-width:62ch}
+.cmd li+li{margin-top:6px}
+.cmd code,.cmd-grupo .passos code,.cmd-grupo .nota code{padding:2px 6px;border-radius:5px;background:rgba(243,236,224,.09);color:var(--marfim)}
+.cmd h3 code{padding:0;background:none;color:var(--luz)}
+.cmd-grupo .passos{margin-top:18px}
+@media (max-width:700px){.cmd{grid-template-columns:minmax(0,1fr)}}

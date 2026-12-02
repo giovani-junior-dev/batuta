@@ -96,7 +96,7 @@ const upgrade = 'Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key:
 function repoAdotado() {
   const repo = join(mkdtempSync(join(tmpdir(), 'agy-seg-')), 'app');
   mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { windowsHide: true, cwd: repo });
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ pr_base: 'main' }));
   return repo;
 }
