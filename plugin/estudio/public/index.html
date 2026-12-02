@@ -36,6 +36,8 @@
       <button type="button" class="icone" id="monitor" data-dica-chave="monitor.titulo" data-i18n-aria="monitor.aria" aria-expanded="false" aria-controls="monitor-painel"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></button>
       <div class="monitor" id="monitor-painel" hidden></div>
     </div>
+    <button type="button" class="icone" id="navegador" hidden data-dica-chave="nav.botao" data-i18n-aria="nav.botao"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></button>
+    <button type="button" class="icone" id="apps" data-dica-chave="apps.botao" data-i18n-aria="apps.botao"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/></svg></button>
     <button type="button" class="icone" id="metricas" data-dica-chave="met.botao" data-i18n-aria="met.botao"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
     <button type="button" class="icone" id="time" data-dica-chave="time.botao" data-i18n-aria="time.botao"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg></button>
     <button type="button" class="ausente-botao" id="ausente" aria-pressed="false"><span class="lua" aria-hidden="true"></span><span id="ausente-texto" data-i18n="ausente.off">Away mode</span></button>
@@ -183,10 +185,54 @@
       <footer><button type="submit" class="botao pequeno" data-i18n="met.fechar">Close</button></footer>
     </form>
   </dialog>
+  <dialog class="time-dialogo apps-dialogo" id="apps-dialogo" aria-labelledby="apps-titulo">
+    <form method="dialog">
+      <header><h2 id="apps-titulo" data-i18n="apps.titulo">Apps (MCP servers)</h2></header>
+      <p class="time-ajuda" data-i18n="apps.ajuda">MCP servers of each engine on this machine. Adding or removing applies to Claude Code, agy and OpenCode at once.</p>
+      <table class="time-tabela">
+        <thead><tr><th data-i18n="apps.nome">Name</th><th data-i18n="apps.tipo">Type</th><th>Claude</th><th>agy</th><th>OpenCode</th><th data-i18n="apps.papeis">Team roles</th><th></th></tr></thead>
+        <tbody id="apps-linhas"></tbody>
+      </table>
+      <details class="apps-novo" id="apps-novo">
+        <summary data-i18n="apps.adicionar">Add MCP server</summary>
+        <div class="apps-campos">
+          <label><span data-i18n="apps.nome">Name</span><input id="apps-nome" placeholder="meu-mcp" autocomplete="off" pattern="[a-z0-9][a-z0-9_\-]{0,40}"></label>
+          <label><span data-i18n="apps.tipo">Type</span><select id="apps-tipo"><option value="stdio">stdio</option><option value="http">http</option></select></label>
+          <label class="so-stdio"><span data-i18n="apps.comando">Command</span><input id="apps-comando" placeholder="npx" autocomplete="off"></label>
+          <label class="so-stdio largo"><span data-i18n="apps.args">Arguments (one per line)</span><textarea id="apps-args" rows="2" placeholder="-y&#10;@modelcontextprotocol/server-filesystem"></textarea></label>
+          <label class="so-http largo" hidden><span>URL</span><input id="apps-url" placeholder="https://exemplo.com/mcp" autocomplete="off"></label>
+          <label class="largo"><span data-i18n="apps.segredos">Env (stdio) or headers (http), one KEY=value per line; values are never shown again</span><textarea id="apps-segredos" rows="2" autocomplete="off" spellcheck="false"></textarea></label>
+          <div class="largo apps-motores"><label><input type="checkbox" value="claude" checked> Claude Code</label><label><input type="checkbox" value="agy" checked> agy</label><label><input type="checkbox" value="opencode" checked> OpenCode</label></div>
+          <p class="time-ajuda largo" id="apps-previa"></p>
+          <div class="largo"><button type="button" class="botao pequeno" id="apps-salvar" data-i18n="apps.salvar">Add to the engines</button></div>
+        </div>
+      </details>
+      <div class="apps-acoes"><button type="button" class="botao pequeno" id="apps-saude" data-i18n="apps.verificar">Check connections</button><span class="time-ajuda" data-i18n="apps.papeisAjuda">Team roles: the agents that receive the server in their sessions (the orchestrator uses the Claude Code ones).</span></div>
+      <div class="time-ajuda" id="apps-login" hidden></div>
+      <p class="time-ajuda" data-i18n="apps.aviso">Engines load a new server in their next session: the orchestrator after /mcp or a restart, the agents from the next stage.</p>
+      <p class="time-status" id="apps-status" role="status"></p>
+      <footer><button type="submit" class="botao pequeno" data-i18n="met.fechar">Close</button></footer>
+    </form>
+  </dialog>
+  <dialog class="time-dialogo nav-dialogo" id="nav-dialogo" aria-labelledby="nav-titulo">
+    <form method="dialog">
+      <header class="nav-topo"><h2 id="nav-titulo" data-i18n="nav.titulo">Project browser</h2><span class="nav-status" id="nav-status" role="status"></span></header>
+      <p class="time-ajuda" data-i18n="nav.ajuda">The orchestrator operates this Chrome; logins stay saved.</p>
+      <div class="nav-tela" id="nav-tela"></div>
+      <footer>
+        <button type="button" class="botao pequeno" id="nav-ligar" data-i18n="nav.ligar">Start</button>
+        <button type="button" class="botao pequeno" id="nav-assumir" data-i18n="nav.assumir" hidden>Take over</button>
+        <button type="button" class="botao pequeno" id="nav-cheia" data-i18n="nav.telaCheia" hidden>Full screen</button>
+        <button type="button" class="botao pequeno" id="nav-desligar" data-i18n="nav.desligar" hidden>Stop</button>
+        <button type="submit" class="botao pequeno" data-i18n="nav.fechar">Close</button>
+      </footer>
+    </form>
+  </dialog>
 <script src="i18n.js"></script>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>
 <script src="monitor.js"></script>
+<script src="area-transferencia.js"></script>
 <script src="estudio.js"></script>
 </body>
 </html>

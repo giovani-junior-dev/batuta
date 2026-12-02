@@ -254,3 +254,67 @@ test('portal: Estúdio vivo que demora a responder conta como ocupado, não para
   // Porta fechada (conexão recusada) continua sendo parado.
   assert.equal(await estudioAtivo(repo), null);
 });
+
+// Remoto local (bare) com histórico e só main, como o crm-farma.
+function remotoComMain({ dev = false } = {}) {
+  const base = mkdtempSync(join(tmpdir(), 'agy-remoto-'));
+  const trab = join(base, 'trab'); const bare = join(base, 'remoto.git');
+  mkdirSync(trab);
+  const g = (cwd, ...a) => execFileSync('git', a, { cwd, windowsHide: true, stdio: 'pipe' });
+  g(trab, 'init', '-q', '-b', 'main');
+  g(trab, 'config', 'user.email', 't@t'); g(trab, 'config', 'user.name', 't');
+  writeFileSync(join(trab, 'package.json'), '{"name":"x","scripts":{"test":"echo ok"}}');
+  g(trab, 'add', '.'); g(trab, 'commit', '-q', '-m', 'inicio');
+  if (dev) { g(trab, 'branch', 'dev'); }
+  g(base, 'clone', '-q', '--bare', trab, bare);
+  return bare;
+}
+
+test('novo projeto: branches do remoto e sugestão (em andamento quando não há dev/develop)', async () => {
+  const { branchesDe, sugerirBase } = await import('../plugin/hub/lib/novo-projeto.mjs');
+  const b = branchesDe(remotoComMain());
+  assert.deepEqual(b.branches, ['main']); assert.equal(b.padrao, 'main');
+  assert.deepEqual(sugerirBase(b), { base: 'main', andamento: true });
+  assert.deepEqual(sugerirBase(branchesDe(remotoComMain({ dev: true }))), { base: 'dev', andamento: false });
+  assert.deepEqual(sugerirBase({ branches: [], padrao: null }), { base: 'dev', andamento: false });
+});
+
+test('novo projeto: em andamento na main não cria dev nem commita; base inexistente falha antes do clone', { timeout: 120000 }, async () => {
+  const raiz = mkdtempSync(join(tmpdir(), 'agy-raiz-'));
+  process.env.AGY_SDLC_PROJETOS = raiz;
+  const { clonarDe } = await import('../plugin/hub/lib/novo-projeto.mjs');
+  const { existsSync, readFileSync } = await import('node:fs');
+  const url = remotoComMain();
+  assert.throws(() => clonarDe('app-x', url, { base: 'nao-existe', andamento: true }), /não existe no remoto/);
+  assert.ok(!existsSync(join(raiz, 'app-x')), 'sem clone pela metade');
+  const r = clonarDe('app-and', url, { base: 'main', andamento: true });
+  assert.equal(r.base, 'main');
+  const g = (...a) => execFileSync('git', a, { cwd: r.repo, windowsHide: true, encoding: 'utf8' }).trim();
+  assert.equal(g('branch', '--show-current'), 'main');
+  assert.equal(g('branch', '--list', 'dev'), '', 'não cria dev');
+  assert.equal(g('log', '--oneline').split('\n').length, 1, 'sem commit de adoção');
+  assert.equal(g('status', '--porcelain'), '', 'nada versionado mudou');
+  assert.equal(JSON.parse(readFileSync(join(r.repo, '.agy-sdlc', 'team.json'), 'utf8')).pr_base, 'main');
+  assert.match(readFileSync(join(r.repo, '.git', 'info', 'exclude'), 'utf8'), /\.agy-sdlc\//);
+  // Sem opções: comportamento antigo (dev criada e adoção commitada).
+  const v = clonarDe('app-old', url);
+  assert.equal(v.base, 'dev');
+  assert.match(execFileSync('git', ['log', '-1', '--format=%s'], { cwd: v.repo, windowsHide: true, encoding: 'utf8' }), /adota o agy-sdlc/);
+});
+
+test('portal: branches e continuar validam o pendente, a base e o modo', { timeout: 60000 }, async () => {
+  process.env.AGY_SDLC_PROJETOS = mkdtempSync(join(tmpdir(), 'agy-raiz-')); process.env.AGY_SDLC_SSH_DIR = mkdtempSync(join(tmpdir(), 'agy-ssh-'));
+  const { portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
+  const { prepararChave } = await import('../plugin/hub/lib/novo-projeto.mjs');
+  const porta = await portaLivre(44000 + Math.floor(Math.random() * 900), 200);
+  const p = await iniciarPortal(porta);
+  const api = (c, corpo) => fetch(`http://127.0.0.1:${porta}/${c}`, { method: corpo ? 'POST' : 'GET', headers: { 'x-portal-token': p.token, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined });
+  try {
+    assert.equal((await api('api/novo/nada/branches')).status, 404);
+    assert.equal((await fetch(`http://127.0.0.1:${porta}/api/novo/nada/branches`)).status, 403, 'exige o token');
+    prepararChave('pend-app', 'dono/pend-app');
+    assert.equal((await api('api/novo/pend-app/continuar', { base: '--upload-pack=x' })).status, 400, 'branch inválida');
+    assert.equal((await api('api/novo/pend-app/continuar', { andamento: true })).status, 400, 'andamento sem base');
+  } finally { p.fechar(); }
+});

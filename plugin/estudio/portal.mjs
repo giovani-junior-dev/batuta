@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gravarJson, lerJson, urlDoPedido } from '../hub/lib/util.mjs';
 import { homeAgy, listarProjetos, NOME_PROJETO, registrarProjeto } from '../hub/lib/projetos.mjs';
-import { normalizarGithub, pendentes, prepararChave, raizProjetos, validarNome } from '../hub/lib/novo-projeto.mjs';
+import { BRANCH, normalizarGithub, pendentes, prepararChave, raizProjetos, validarNome } from '../hub/lib/novo-projeto.mjs';
 import { demandas } from './modelo.mjs';
 import { apagarProjeto, infoGit, podeApagar, previaApagar } from '../hub/lib/projeto-info.mjs';
 import { sistema } from '../hub/lib/sistema.mjs';
@@ -182,7 +182,20 @@ export async function iniciarPortal(porta = 4700, { novoToken = false } = {}) {
           const gh = pendentes()[mc[1]]?.github;
           if (!gh) return json(res, 404, { erro: 'nenhum projeto pendente com esse nome' });
           if (ocupados.has(mc[1])) return json(res, 409, { erro: 'já tem uma ação em andamento neste projeto' });
-          return criarELigar(res, mc[1], ['--continuar']);
+          // { base?, andamento? }: base escolhida no diálogo; em andamento adota sem commitar nada.
+          const b = await lerCorpo(req);
+          const extra = [];
+          if (b.base) { if (!BRANCH.test(String(b.base))) return json(res, 400, { erro: 'nome de branch inválido' }); extra.push('--base', String(b.base)); }
+          if (b.andamento) { if (!b.base) return json(res, 400, { erro: 'projeto em andamento precisa da base' }); extra.push('--andamento'); }
+          return criarELigar(res, mc[1], ['--continuar', ...extra]);
+        }
+        const mb = /^\/api\/novo\/([a-z0-9-]+)\/branches$/.exec(url.pathname);
+        if (req.method === 'GET' && mb) {
+          if (!pendentes()[mb[1]]?.github) return json(res, 404, { erro: 'nenhum projeto pendente com esse nome' });
+          const r = await new Promise((ok) => execFile(process.execPath, [HUB, 'novo', '--nome', mb[1], '--branches'], { timeout: 60000, windowsHide: true, env: process.env }, (erro, stdout, stderr) => {
+            try { ok(JSON.parse(String(stdout).trim().split(/\r?\n/).pop())); } catch { ok({ ok: false, erro: String(stderr || erro?.message || 'falhou').slice(-400) }); }
+          }));
+          return json(res, r.ok ? 200 : 400, r.ok ? { branches: r.branches, padrao: r.padrao, sugestao: r.sugestao } : { erro: r.erro || 'falhou' });
         }
         const m = /^\/api\/projetos\/([a-z0-9-]+)\/(ligar|parar)$/.exec(url.pathname);
         if (req.method === 'POST' && m) {

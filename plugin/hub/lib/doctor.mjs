@@ -42,6 +42,12 @@ export function doctor({ fix = false } = {}) {
   let ad = roda('agent-desktop', ['version']);
   if (!ad.ok && fix) { roda('npm', ['install', '-g', 'agent-desktop'], 300000); ad = roda('agent-desktop', ['version']); }
   add('agent-desktop (computer use)', ad.ok, ad.ok ? ad.saida.slice(0, 120) : 'ausente', false, ad.ok ? null : 'npm install -g agent-desktop (ou doctor --fix)');
+  // Navegador do projeto (só Linux sem tela, ex.: VPS): Xvfb + openbox + x11vnc + xauth. Instalar é como root.
+  if (process.platform === 'linux') {
+    const faltam = ['Xvfb', 'openbox', 'x11vnc', 'xauth'].filter((b) => !roda('which', [b]).ok);
+    add('navegador do projeto (Xvfb, openbox, x11vnc, xauth)', !faltam.length, faltam.length ? `faltam: ${faltam.join(', ')}` : 'ok', false,
+      faltam.length ? 'sudo apt-get install -y xvfb openbox x11vnc xauth (e o perfil AppArmor do Chrome: docs/instalacao-vps.md, seção 1b)' : null);
+  }
 
   const estudio = join(AQUI, '..', '..', 'estudio');
   const temEstudio = () => ['@lydell/node-pty', 'ws'].every((d) => existsSync(join(estudio, 'node_modules', ...d.split('/'))));

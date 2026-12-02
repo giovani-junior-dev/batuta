@@ -132,6 +132,19 @@
       this.fit = new window.FitAddon.FitAddon();
       this.term.loadAddon(this.fit);
       this.term.open(host);
+      // O Claude Code liga o mouse do terminal e copia a própria seleção por OSC 52; sem isto nada era copiado.
+      this.term.parser.registerOscHandler(52, (dados) => {
+        const txt = window.AreaTransferencia.textoOsc52(dados);
+        if (txt) window.AreaTransferencia.copiar(txt);
+        return true;
+      });
+      // Botão direito com seleção do xterm (Shift+arrastar quando o app usa o mouse) copia.
+      host.addEventListener('contextmenu', (e) => {
+        if (!this.term.hasSelection()) return;
+        e.preventDefault();
+        window.AreaTransferencia.copiar(this.term.getSelection());
+        this.term.clearSelection();
+      });
       this.botao = null;
       if (sobDemanda) {
         // Painel de início: Claude original ou um perfil do claude-kit; continua a mesma conversa (ou começa outra).
@@ -171,8 +184,7 @@
         const k = e.key.toLowerCase();
         if (k === 'v') return false;
         if (k === 'c' && this.term.hasSelection()) {
-          const txt = this.term.getSelection();
-          navigator.clipboard?.writeText(txt).catch(() => document.execCommand('copy'));
+          window.AreaTransferencia.copiar(this.term.getSelection());
           this.term.clearSelection();
           e.preventDefault();
           return false;
@@ -1380,6 +1392,133 @@
   };
   $('#time')?.addEventListener('click', () => { abrirTime().catch(() => {}); });
   // Métricas de confiança: aprovadas de primeira, tentativas, horas do pedido à entrega, reversões.
+  // ---------- Apps: MCPs dos três motores (os valores de env/header vão ao servidor e nunca voltam) ----------
+  const appsMotores = () => [...document.querySelectorAll('.apps-motores input:checked')].map((i) => i.value);
+  const appsPares = () => Object.fromEntries($('#apps-segredos').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf('='); return i > 0 ? [l.slice(0, i).trim(), l.slice(i + 1)] : [l, '']; }));
+  const appsDef = () => {
+    const tipo = $('#apps-tipo').value; const pares = appsPares();
+    return tipo === 'http'
+      ? { nome: $('#apps-nome').value.trim(), tipo, url: $('#apps-url').value.trim(), headers: pares }
+      : { nome: $('#apps-nome').value.trim(), tipo, comando: $('#apps-comando').value.trim(), args: $('#apps-args').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean), env: pares };
+  };
+  const appsPrevia = () => {
+    const d = appsDef();
+    const cmd = d.tipo === 'http' ? d.url : [d.comando, ...d.args].join(' ');
+    $('#apps-previa').textContent = cmd.trim() ? t('apps.previa', { cmd }) : '';
+  };
+  ['#apps-tipo', '#apps-comando', '#apps-args', '#apps-url'].forEach((q) => $(q)?.addEventListener('input', appsPrevia));
+  $('#apps-tipo')?.addEventListener('change', () => {
+    const http = $('#apps-tipo').value === 'http';
+    document.querySelectorAll('.so-stdio').forEach((e) => { e.hidden = http; });
+    document.querySelectorAll('.so-http').forEach((e) => { e.hidden = !http; });
+    appsPrevia();
+  });
+  const PAPEIS_APPS = ['dev', 'reviewer', 'tester', 'document'];
+  async function appsCarregar(comSaude = false) {
+    const st = $('#apps-status'); st.textContent = t(comSaude ? 'apps.verificando' : 'time.carregando');
+    let r; try { r = await api(`api/mcps${comSaude ? '?saude=1' : ''}`); } catch (e) { st.textContent = e.message; return; }
+    const pendLogin = [];
+    st.textContent = r.erros?.agy ? r.erros.agy : (r.mcps.length ? '' : t('apps.vazio'));
+    $('#apps-linhas').replaceChildren(...r.mcps.map((m) => {
+      const tr = el('tr');
+      const nome = el('td'); nome.append(el('b', '', m.nome), el('span', 'alvo', m.alvo || '')); tr.append(nome, el('td', '', m.tipo));
+      const precisaLogin = [];
+      for (const mo of ['claude', 'agy', 'opencode']) {
+        const v = m.motores[mo]; const sd = r.saude?.[mo]?.[m.nome];
+        if (v && sd === 'login') { precisaLogin.push(mo); tr.append(el('td', 'login', t('apps.login'))); continue; }
+        tr.append(el('td', v ? (v.ativo && sd !== 'erro' ? 'ok' : 'off') : 'nao', v ? (!v.ativo ? t('apps.desligado') : sd === 'erro' ? '✘' : '✓') : '—'));
+      }
+      if (precisaLogin.length) pendLogin.push({ nome: m.nome, motores: precisaLogin });
+      const pap = el('td'); const caixa = el('div', 'apps-papeis');
+      for (const p of PAPEIS_APPS) {
+        const lb = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.value = p;
+        cb.checked = (r.papeis?.[p] || []).includes(m.nome);
+        cb.onchange = async () => {
+          const papeis = [...caixa.querySelectorAll('input:checked')].map((i) => i.value);
+          try { await api('api/mcps/papeis', { method: 'POST', body: JSON.stringify({ nome: m.nome, papeis }) }); $('#apps-status').textContent = t('apps.papelSalvo', { nome: m.nome, papeis: papeis.join(', ') || t('apps.nenhum') }); }
+          catch (e) { cb.checked = !cb.checked; $('#apps-status').textContent = e.message; }
+        };
+        lb.append(cb, document.createTextNode(p)); caixa.append(lb);
+      }
+      pap.append(caixa); tr.append(pap);
+      const acao = el('td'); const b = el('button', 'botao pequeno', t('apps.remover')); b.type = 'button';
+      b.onclick = async () => {
+        const mot = ['claude', 'agy', 'opencode'].filter((x) => m.motores[x]);
+        if (!confirm(t('apps.confirmar', { nome: m.nome, motores: mot.join(', ') }))) return;
+        try { const x = await api('api/mcps/remover', { method: 'POST', body: JSON.stringify({ nome: m.nome, motores: mot }) }); $('#apps-status').textContent = t('apps.feito', { nome: m.nome, res: JSON.stringify(x.resultado) }); }
+        catch (e) { $('#apps-status').textContent = e.message; }
+        appsCarregar();
+      };
+      acao.append(b); tr.append(acao);
+      return tr;
+    }));
+    const box = $('#apps-login');
+    box.hidden = !pendLogin.length;
+    box.replaceChildren(...pendLogin.map((p) => el('p', '', `${p.nome}: ${t('apps.comoLogin', { motores: p.motores.join(', '), nome: p.nome })}`)));
+  }
+  $('#apps')?.addEventListener('click', () => { $('#apps-dialogo').showModal(); appsCarregar(); });
+  $('#apps-saude')?.addEventListener('click', async () => { $('#apps-saude').disabled = true; await appsCarregar(true); $('#apps-saude').disabled = false; });
+  $('#apps-salvar')?.addEventListener('click', async () => {
+    const st = $('#apps-status'); $('#apps-salvar').disabled = true;
+    try {
+      const x = await api('api/mcps', { method: 'POST', body: JSON.stringify({ def: appsDef(), motores: appsMotores() }) });
+      st.textContent = t('apps.feito', { nome: $('#apps-nome').value.trim(), res: JSON.stringify(x.resultado) });
+      $('#apps-segredos').value = ''; $('#apps-novo').open = false;
+      appsCarregar();
+    } catch (e) { st.textContent = e.message; }
+    $('#apps-salvar').disabled = false;
+  });
+
+  // ---------- navegador do projeto (VPS): noVNC ligado ao x11vnc pela ponte /api/navegador ----------
+  // Abre "só ver"; Assumir libera mouse e teclado (senha e 2FA ficam com o dono), Devolver volta a só ver.
+  const nav = { rfb: null, controle: false };
+  const navStatus = (txt) => { $('#nav-status').textContent = txt; };
+  const navBotoes = (ligado) => {
+    $('#nav-ligar').hidden = ligado; $('#nav-desligar').hidden = !ligado; $('#nav-assumir').hidden = !ligado; $('#nav-cheia').hidden = !ligado;
+    $('#nav-assumir').textContent = t(nav.controle ? 'nav.devolver' : 'nav.assumir');
+  };
+  const navDesconectar = () => { try { nav.rfb?.disconnect(); } catch { /* já caiu */ } nav.rfb = null; nav.controle = false; $('#nav-tela').classList.remove('controle'); };
+  async function navConectar() {
+    navDesconectar();
+    const { default: RFB } = await import(`${BASE}vendor/novnc/core/rfb.js`);
+    const tela = $('#nav-tela'); tela.replaceChildren();
+    const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${BASE}api/navegador?t=${encodeURIComponent(token)}`;
+    const rfb = new RFB(tela, url, { wsProtocols: ['binary'] });
+    rfb.viewOnly = true; rfb.scaleViewport = true; rfb.resizeSession = false; rfb.focusOnClick = true;
+    rfb.addEventListener('connect', () => navStatus(t('nav.assistindo')));
+    rfb.addEventListener('disconnect', () => { if (nav.rfb === rfb) { navStatus(t('nav.caiu')); nav.rfb = null; } });
+    nav.rfb = rfb; navBotoes(true);
+  }
+  async function navAbrir() {
+    const dlg = $('#nav-dialogo');
+    if (!dlg.open) dlg.showModal();
+    let e; try { e = await api('api/navegador'); } catch (err) { navStatus(err.message); return; }
+    if (e.ligado) { await navConectar(); return; }
+    navDesconectar(); navBotoes(false); $('#nav-tela').textContent = t('nav.desligado'); navStatus('');
+  }
+  $('#navegador')?.addEventListener('click', navAbrir);
+  $('#nav-ligar')?.addEventListener('click', async () => {
+    $('#nav-ligar').disabled = true; $('#nav-tela').textContent = t('nav.ligando');
+    try { await api('api/navegador/subir', { method: 'POST' }); await navConectar(); }
+    catch (err) { $('#nav-tela').textContent = err.message; }
+    $('#nav-ligar').disabled = false;
+  });
+  $('#nav-desligar')?.addEventListener('click', async () => {
+    navDesconectar();
+    try { await api('api/navegador/parar', { method: 'POST' }); } catch { /* segue */ }
+    navBotoes(false); $('#nav-tela').textContent = t('nav.desligado'); navStatus('');
+  });
+  $('#nav-assumir')?.addEventListener('click', () => {
+    if (!nav.rfb) return;
+    nav.controle = !nav.controle; nav.rfb.viewOnly = !nav.controle;
+    $('#nav-tela').classList.toggle('controle', nav.controle);
+    if (nav.controle) nav.rfb.focus();
+    navStatus(t(nav.controle ? 'nav.controle' : 'nav.assistindo')); navBotoes(true);
+  });
+  $('#nav-cheia')?.addEventListener('click', () => $('#nav-tela').requestFullscreen?.());
+  $('#nav-dialogo')?.addEventListener('close', navDesconectar);
+  api('api/navegador').then((e) => { if (e.disponivel) $('#navegador').hidden = false; }).catch(() => {});
+
   $('#metricas')?.addEventListener('click', async () => {
     const dlg = $('#met-dialogo');
     $('#met-status').textContent = t('time.carregando'); $('#met-cartoes').replaceChildren(); $('#met-linhas').replaceChildren();
