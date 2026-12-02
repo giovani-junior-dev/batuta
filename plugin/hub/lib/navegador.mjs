@@ -154,3 +154,82 @@ export async function parar(repo) {
 export function mcpConfig(cdpUrl, { versao = 'latest' } = {}) {
   return { mcpServers: { navegador: { command: 'npx', args: ['-y', `@playwright/mcp@${versao}`, '--cdp-endpoint', cdpUrl] } } };
 }
+
+// ---------- Pedido de controle: o orquestrador chama o dono (senha, 2FA, captcha) e espera o Devolver ----------
+export const arqPedido = (repo) => join(repo, '.agy-sdlc', 'navegador-pedido.json');
+export const lerPedido = (repo) => lerJson(arqPedido(repo), null);
+
+/** Grava o pedido (um por vez; um novo substitui o anterior). O Estúdio avisa e abre o Navegador em Assumir. */
+export function pedirControle(repo, motivo) {
+  const texto = String(motivo || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!texto) throw new Error('diga o motivo: navegador --pedir "<o que o dono precisa fazer>"');
+  const pedido = { id: randomBytes(6).toString('hex'), motivo: texto, desde: new Date().toISOString() };
+  gravarJson(arqPedido(repo), pedido);
+  return pedido;
+}
+
+/** O dono devolveu o controle (ou cancelou). Com id, só apaga se ainda for aquele pedido. */
+export function atenderPedido(repo, id) {
+  const p = lerPedido(repo);
+  if (!p || (id && p.id !== id)) return { atendido: false };
+  rmSync(arqPedido(repo), { force: true });
+  return { atendido: true, id: p.id };
+}
+
+/** Espera o Devolver até `ms`. Sem resposta, o pedido continua de pé (o orquestrador chama --aguardar de novo). */
+export async function esperarDevolucao(repo, id, { ms = 540000, intervaloMs = 1000 } = {}) {
+  const limite = Date.now() + ms;
+  for (;;) {
+    const p = lerPedido(repo);
+    if (!p || p.id !== id) return { devolvido: true };
+    if (Date.now() >= limite) return { devolvido: false, pendente: true, motivo: p.motivo };
+    await new Promise((ok) => setTimeout(ok, intervaloMs));
+  }
+}
+
+// ---------- Histórico das ações do orquestrador no navegador (lido da conversa do Claude Code) ----------
+const PREFIXO_MCP = 'mcp__navegador__';
+/** URL sem query nem fragmento: link de login e reset costuma levar token ali. */
+const semSegredoUrl = (u) => { try { const x = new URL(String(u)); return `${x.origin}${x.pathname}`; } catch { return String(u).split(/[?#]/)[0]; } };
+const curto = (s, n = 80) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** Alvo legível de uma ação, sem segredo: texto digitado, valores de formulário e scripts nunca aparecem. */
+export function alvoDaAcao(acao, i = {}) {
+  if (i.url) return semSegredoUrl(i.url);
+  if (/type|fill|press_sequentially/.test(acao)) {
+    const campos = Array.isArray(i.fields) ? i.fields.map((f) => f?.name || f?.element).filter(Boolean).join(', ') : '';
+    return curto(`${i.element || campos || ''} (texto oculto)`);
+  }
+  if (/evaluate|run_code/.test(acao)) return '(script)';
+  if (i.key) return curto(i.key);
+  if (i.element) return curto(i.element);
+  if (Array.isArray(i.values)) return '(opção)';
+  if (i.text) return curto(i.text, 60);
+  if (i.action) return curto(i.action);
+  return '';
+}
+
+/**
+ * Lê as linhas JSONL da conversa e devolve as ações no navegador (mais nova primeiro) e se o agente está agindo:
+ * uma ferramenta do navegador sem resposta ainda, ou a última há menos de `janelaMs`.
+ */
+export function acoesNavegadorDe(texto, { agora = Date.now(), limite = 30, janelaMs = 8000 } = {}) {
+  const acoes = []; const respondidas = new Set();
+  for (const l of String(texto || '').split('\n')) {
+    if (!l.includes('tool_')) continue;
+    let e; try { e = JSON.parse(l); } catch { continue; }
+    const partes = Array.isArray(e.message?.content) ? e.message.content : [];
+    for (const p of partes) {
+      if (p.type === 'tool_result' && p.tool_use_id) respondidas.add(p.tool_use_id);
+      if (p.type === 'tool_use' && String(p.name || '').startsWith(PREFIXO_MCP)) {
+        const acao = p.name.slice(PREFIXO_MCP.length).replace(/^browser_/, '');
+        acoes.push({ id: p.id, t: e.timestamp || null, acao, alvo: alvoDaAcao(acao, p.input || {}) });
+      }
+    }
+  }
+  const ultima = acoes.at(-1);
+  const idade = ultima?.t ? agora - Date.parse(ultima.t) : Infinity;
+  // Sem resposta conta por até 5 min: uma ferramenta interrompida (Esc) nunca recebe resultado.
+  const agindo = !!ultima && (idade < janelaMs || (!respondidas.has(ultima.id) && idade < 300000));
+  return { agindo, acoes: acoes.slice(-limite).reverse().map(({ id, ...a }) => a) };
+}

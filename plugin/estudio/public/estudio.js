@@ -1471,7 +1471,7 @@
 
   // ---------- navegador do projeto (VPS): noVNC ligado ao x11vnc pela ponte /api/navegador ----------
   // Abre "só ver"; Assumir libera mouse e teclado (senha e 2FA ficam com o dono), Devolver volta a só ver.
-  const nav = { rfb: null, controle: false };
+  const nav = { rfb: null, controle: false, pedido: null, pedidoVisto: null, agindo: false, iv: null };
   const navStatus = (txt) => { $('#nav-status').textContent = txt; };
   const navBotoes = (ligado) => {
     $('#nav-ligar').hidden = ligado; $('#nav-desligar').hidden = !ligado; $('#nav-assumir').hidden = !ligado; $('#nav-cheia').hidden = !ligado;
@@ -1486,12 +1486,21 @@
     const rfb = new RFB(tela, url, { wsProtocols: ['binary'] });
     rfb.viewOnly = true; rfb.scaleViewport = true; rfb.resizeSession = false; rfb.focusOnClick = true;
     rfb.addEventListener('connect', () => navStatus(t('nav.assistindo')));
-    rfb.addEventListener('disconnect', () => { if (nav.rfb === rfb) { navStatus(t('nav.caiu')); nav.rfb = null; } });
+    // Queda da conexão (rede, proxy) com o diálogo aberto: tenta de novo em 2 s se o navegador continua ligado.
+    rfb.addEventListener('disconnect', () => {
+      if (nav.rfb !== rfb) return;
+      navStatus(t('nav.caiu')); nav.rfb = null; navRenderAgindo();
+      setTimeout(async () => {
+        if (!$('#nav-dialogo').open || nav.rfb) return;
+        try { if ((await api('api/navegador')).ligado) await navConectar(); } catch { /* segue caído */ }
+      }, 2000);
+    });
     nav.rfb = rfb; navBotoes(true);
   }
   async function navAbrir() {
     const dlg = $('#nav-dialogo');
     if (!dlg.open) dlg.showModal();
+    navAtualizar(); clearInterval(nav.iv); nav.iv = setInterval(navAtualizar, 2000);
     let e; try { e = await api('api/navegador'); } catch (err) { navStatus(err.message); return; }
     if (e.ligado) { await navConectar(); return; }
     navDesconectar(); navBotoes(false); $('#nav-tela').textContent = t('nav.desligado'); navStatus('');
@@ -1508,15 +1517,63 @@
     try { await api('api/navegador/parar', { method: 'POST' }); } catch { /* segue */ }
     navBotoes(false); $('#nav-tela').textContent = t('nav.desligado'); navStatus('');
   });
-  $('#nav-assumir')?.addEventListener('click', () => {
+  $('#nav-assumir')?.addEventListener('click', async () => {
     if (!nav.rfb) return;
     nav.controle = !nav.controle; nav.rfb.viewOnly = !nav.controle;
     $('#nav-tela').classList.toggle('controle', nav.controle);
     if (nav.controle) nav.rfb.focus();
     navStatus(t(nav.controle ? 'nav.controle' : 'nav.assistindo')); navBotoes(true);
+    navRenderPedido();
+    // Devolver com um pedido aberto: libera o orquestrador que está esperando (agy-hub navegador --pedir).
+    if (!nav.controle && nav.pedido) {
+      const id = nav.pedido.id;
+      try { await api('api/navegador/devolver', { method: 'POST', body: JSON.stringify({ id }) }); nav.pedido = null; navRenderPedido(); navStatus(t('nav.devolvido')); }
+      catch (err) { navStatus(err.message); }
+    }
   });
+  // N1: borda âmbar enquanto o orquestrador age. N3: faixa do pedido de controle.
+  function navRenderAgindo() {
+    const tela = $('#nav-tela'); if (!tela) return;
+    tela.classList.toggle('agindo', !!nav.agindo && !!nav.rfb);
+    if (nav.rfb && !nav.controle) navStatus(t(nav.agindo ? 'nav.agindo' : 'nav.assistindo'));
+  }
+  function navRenderPedido() {
+    const faixa = $('#nav-pedido'); if (!faixa) return;
+    faixa.hidden = !nav.pedido;
+    faixa.textContent = nav.pedido ? t('nav.pedido', { motivo: nav.pedido.motivo }) : '';
+    $('#nav-assumir')?.classList.toggle('chamando', !!nav.pedido && !nav.controle);
+  }
+  // N2: histórico das ações (mais nova primeiro), atualizado enquanto o diálogo está aberto.
+  function navRenderAcoes(acoes) {
+    const ol = $('#nav-acoes'); if (!ol) return;
+    if (!acoes?.length) { ol.replaceChildren(el('li', 'vazio', t('nav.semAcoes'))); return; }
+    ol.replaceChildren(...acoes.map((a) => {
+      const li = el('li');
+      const hora = el('time', '', a.t ? new Date(a.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
+      if (a.t) hora.dateTime = a.t;
+      li.append(hora, el('span', 'acao', a.acao));
+      if (a.alvo) li.append(el('span', 'alvo', a.alvo));
+      return li;
+    }));
+  }
+  async function navAtualizar() {
+    let r; try { r = await api('api/navegador/atividade'); } catch { return; }
+    nav.agindo = r.agindo; nav.pedido = r.pedido || null;
+    navRenderAcoes(r.acoes); navRenderAgindo(); navRenderPedido();
+  }
+  // Vem do fluxo ao vivo (SSE), com o diálogo aberto ou fechado.
+  function renderNav(n) {
+    if (!n) return;
+    nav.agindo = n.agindo; nav.pedido = n.pedido || null;
+    if (nav.pedido && nav.pedido.id !== nav.pedidoVisto) {
+      nav.pedidoVisto = nav.pedido.id;
+      notificar({ titulo: t('nav.pedidoNotif'), texto: nav.pedido.motivo, marca: 'claude', tipo: 'info' }); tocar('fim');
+      navAbrir();
+    }
+    navRenderAgindo(); navRenderPedido();
+  }
   $('#nav-cheia')?.addEventListener('click', () => $('#nav-tela').requestFullscreen?.());
-  $('#nav-dialogo')?.addEventListener('close', navDesconectar);
+  $('#nav-dialogo')?.addEventListener('close', () => { navDesconectar(); clearInterval(nav.iv); nav.iv = null; });
   api('api/navegador').then((e) => { if (e.disponivel) $('#navegador').hidden = false; }).catch(() => {});
 
   $('#metricas')?.addEventListener('click', async () => {
@@ -1693,6 +1750,7 @@
       renderAoVivo(vendo);
       ausente = s.ausente || null; renderAusente();
       renderVez(s.vez || null);
+      renderNav(s.nav);
       for (const a of s.alertas || []) {
         if (alertasVistos.has(a.t)) continue;
         alertasVistos.add(a.t);

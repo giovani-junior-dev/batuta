@@ -2,6 +2,18 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.33.1] - 2026-12-02
+
+### Fixed
+- **Browser view stuck on "connection lost".** With the dialog open, the screen now reconnects by itself after 2 s while the project browser is still running.
+
+## [0.33.0] - 2026-12-02
+
+### Added
+- **Browser: border while the orchestrator acts.** The Browser screen gets an amber border while the orchestrator is using Chrome, and the status reads "Orchestrator acting…", so you know when to keep your hands off.
+- **Browser: action history.** Next to the screen, a list of what the orchestrator did (time, action, target), read from its conversation. Typed text, form values and scripts never show, and URLs drop their query and fragment.
+- **Browser: the orchestrator asks for control.** `agy-hub navegador --pedir "<reason>"` alerts you in the Studio, opens the Browser with the request banner and the Take over button highlighted, and waits until you click Hand back. `--aguardar` keeps waiting and `--cancelar` gives up. Orchestrator rule 8 now uses it for passwords, 2FA and captchas.
+
 ## [0.32.0] - 2026-12-02
 
 ### Added
