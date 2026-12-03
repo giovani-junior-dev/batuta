@@ -2,6 +2,20 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.39.0] - 2026-12-03
+
+### Adicionado
+- **Passagem de bastão entre sessões.** Quando a mesma tarefa recomeça em outra sessão (troca de motor por cota, troca pedida por você ou repetição por falha de infraestrutura), a sessão nova recebe um resumo do que a anterior fez: de onde veio e por quê, arquivos alterados, últimos passos e a última fala do agente. Sem modelo, até 6.000 caracteres, com segredos mascarados.
+  - A sessão nova confere o diff antes de editar e não refaz o que já está pronto.
+  - Se nada foi feito, o prompt fica como antes.
+
+### Corrigido
+- **Troca de motor pedida na TUI não se repete** na sessão seguinte, e a mensagem do mesmo lote chega uma vez só.
+- **Mensagem sua enviada enquanto a sessão abre não se perde.**
+- **Git lento não vira lista errada na passagem.** Cada operação tem um prazo único de 60 s (`AGY_SDLC_GIT_TIMEOUT_MS`); esgotado, a sessão segue com o prompt original.
+- **Estúdio que não consegue gravar o próprio registro fecha**, em vez de ficar vivo sem dono. No Windows, a gravação tenta de novo quando o arquivo está em uso.
+- **O portal, ao fechar, não religa mais nenhum Estúdio** que estava na fila do vigia.
+
 ## [0.38.0] - 2026-12-03
 
 ### Adicionado

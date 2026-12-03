@@ -7,6 +7,7 @@ import { agora, anexarJsonl, gravarJson, gravarTexto, lerJson, lerJsonl } from '
 import { alertar } from './alertas.mjs';
 import { ARQ_SERVIDOR_OC, COTA, acpDe, avisoDeCota, resetDaCota, ajustarEsforco, niveisAgy, separarSufixoAgy, textoPersona } from './motores.mjs';
 import { randomBytes } from 'node:crypto';
+import { mascarar } from './mascarar.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
 
 const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document' };
@@ -50,7 +51,13 @@ async function rodarSessao(o, abertos) {
   if (motor === 'opencode') o = { ...o, prompt: `${textoPersona(persona)}\n\n---\n\n${o.prompt}` };
   const mcp = (o.permissoes?.mcp || []).map((n) => mcpServer(n, { saida: join(runDir, n), origens: o.permissoes?.origens }));
   const ctx = { papel, ...o.permissoes };
-  const sessao = { papel, nome, persona, motor, cwd, inicio: agora(), fim: null, sessionId: null, pids: [], cutucadas: 0, relancamentos: 0, permissoes: { permitir: 0, negar: 0 } };
+  const sessao = { papel, nome, persona, motor, cwd, commitInicio: o.commitInicio || null, inicio: agora(), fim: null, sessionId: null, pids: [], cutucadas: 0, relancamentos: 0, permissoes: { permitir: 0, negar: 0 } };
+  // Pedidos do controle.jsonl já atendidos: os que a sessão anterior deste run leu (troca, mensagem). Run novo começa
+  // do zero: o que o dono gravou enquanto a sessão abria vale para ela.
+  const controleArq = join(runDir, 'controle.jsonl');
+  let anterior = null;
+  try { anterior = lerJson(join(runDir, 'sessao.json'), null); } catch { anterior = {}; }
+  sessao.controleLidos = !anterior ? 0 : Number.isInteger(anterior.controleLidos) ? anterior.controleLidos : lerJsonl(controleArq).length;
   gravarTexto(join(runDir, 'prompt.md'), o.prompt);
   anexarJsonl(eventos, { tipo: 'inicio', papel, nome, persona, motor, cwd });
 
@@ -59,7 +66,8 @@ async function rodarSessao(o, abertos) {
   let idsModelos = []; // ids de modelo que a sessão aceita (no agy, o esforço vem no fim do id)
   let textoAtual = '';
   let textoTurno = '';
-  const flushTexto = () => { if (textoAtual.trim()) anexarJsonl(eventos, { tipo: 'texto', trecho: textoAtual.slice(-2000) }); textoAtual = ''; };
+  // Mascara antes de cortar (um segredo partido escapa da máscara). Cota e erro de API leem o textoTurno, cru.
+  const flushTexto = () => { if (textoAtual.trim()) anexarJsonl(eventos, { tipo: 'texto', mascarado: true, trecho: mascarar(textoAtual).slice(-2000) }); textoAtual = ''; };
   // Erro do backend do modelo (ex.: "⚠ NOT_FOUND (code 404)", cota, 5xx): infra, não culpa do agente.
   const ERRO_API = /⚠\s*([A-Z_]+)\s*\(code (\d{3})\)[^\n]*/;
   const ESPERA_API = (process.env.AGY_SDLC_ESPERA_API || '10,30,60').split(',').map(Number);
@@ -92,8 +100,8 @@ async function rodarSessao(o, abertos) {
       if (tipo === 'tool_call' || tipo === 'tool_call_update') {
         flushTexto();
         if (tipo === 'tool_call' || u.status === 'completed' || u.status === 'failed') {
-          anexarJsonl(eventos, { tipo: 'passo', ferramenta: u.name || u.kind || '', titulo: u.title || '', status: u.status || 'pending' });
-          if (u.status === 'failed') { const saida = JSON.stringify(u.content || u.rawOutput || ''); if (/EPERM|operation not permitted|UnauthorizedAccess|Access is denied|EACCES/i.test(saida)) alertar(runDir, 'sandbox', `${u.title || ''}: ${saida.slice(0, 500)}`); }
+          anexarJsonl(eventos, { tipo: 'passo', ferramenta: u.name || u.kind || '', titulo: mascarar(u.title), status: u.status || 'pending', toolCallId: u.toolCallId });
+          if (u.status === 'failed') { const saida = JSON.stringify(u.content || u.rawOutput || ''); if (/EPERM|operation not permitted|UnauthorizedAccess|Access is denied|EACCES/i.test(saida)) alertar(runDir, 'sandbox', mascarar(`${u.title || ''}: ${saida}`).slice(0, 600)); }
         }
       }
     });
@@ -173,8 +181,6 @@ async function rodarSessao(o, abertos) {
   }
 
   // Canal de controle do Estúdio: runDir/controle.jsonl com { acao: 'mensagem'|'cutucar', texto }.
-  const controleArq = join(runDir, 'controle.jsonl');
-  let controleLidos = lerJsonl(controleArq).length; // pedidos de sessões anteriores (troca, mensagem) já foram atendidos
   const fila = [];
   let interrompidoPorControle = false;
   let trocar = null; // o dono pediu outro motor/modelo para esta tarefa (cota, modelo ruim)
@@ -192,8 +198,8 @@ async function rodarSessao(o, abertos) {
   };
   const lerControle = () => {
     const l = lerJsonl(controleArq);
-    const novos = l.slice(controleLidos);
-    controleLidos = l.length;
+    const novos = l.slice(sessao.controleLidos);
+    sessao.controleLidos = l.length;
     for (const c of novos) {
       anexarJsonl(eventos, { tipo: 'controle', acao: c.acao, texto: c.texto || '' });
       if (c.acao === 'mensagem' && c.texto) fila.push(String(c.texto).slice(0, 4000));

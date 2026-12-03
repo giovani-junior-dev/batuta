@@ -6,6 +6,9 @@ import { join } from 'node:path';
 // Arquivos que nunca entram em commit automático.
 const NUNCA_COMMITAR = [/(^|\/)\.env(\..*)?$/i, /\.(pem|key|p12|pfx)$/i, /(^|\/)(credentials|secrets?)\.(json|ya?ml|txt)$/i, /(^|\/)id_(rsa|ed25519)/i, /(^|\/)node_modules\//, /(^|\/)\.agy-sdlc\/wt\//, /(^|\/)\.playwright-mcp\//, /(^|\/)\.agy-sdlc\/licoes\.json(\.|$)/i, /(^|\/)specs\/[^/]+\/sugestoes\.json(\.|$)/i, /(^|\/)sobra-entrega-[^/]*\.patch$/i];
 
+/** Arquivo que o hub nunca commita (segredo, dependência, sobra de ferramenta)? */
+export const proibido = (f) => NUNCA_COMMITAR.some((r) => r.test(f.replace(/\\/g, '/')));
+
 export function git(cwd, args, { permitirFalha = false } = {}) {
   try {
     return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
@@ -40,7 +43,7 @@ export function mudancas(wt) {
     todos.push(partes[i].slice(3));
     if (/[RC]/.test(xy)) i++; // pula o nome antigo
   }
-  const barrados = todos.filter((f) => NUNCA_COMMITAR.some((r) => r.test(f.replace(/\\/g, '/'))));
+  const barrados = todos.filter(proibido);
   const ok = todos.filter((f) => !barrados.includes(f));
   return { ok, barrados };
 }

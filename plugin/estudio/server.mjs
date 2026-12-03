@@ -1126,7 +1126,9 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   // Registro do servidor do projeto: o hook de início de sessão reaproveita em vez de subir outro.
   const registro = join(repo, '.agy-sdlc', 'estudio-servidor.json');
   if (process.env.AGY_SDLC_ESTUDIO_REGISTRAR !== '0') {
-    gravarJson(registro, { url, porta, pid: process.pid, inicio: new Date().toISOString(), versao: VERSAO_ESTUDIO, ...(process.env.AGY_SDLC_UNIT ? { unit: process.env.AGY_SDLC_UNIT } : {}) }, { privado: true });
+    // Sem registro ninguém acha este servidor (nem o token): fica de pé à toa e segura a pasta. Fecha e falha.
+    try { gravarJson(registro, { url, porta, pid: process.pid, inicio: new Date().toISOString(), versao: VERSAO_ESTUDIO, ...(process.env.AGY_SDLC_UNIT ? { unit: process.env.AGY_SDLC_UNIT } : {}) }, { privado: true }); }
+    catch (e) { for (const x of terminais.values()) x.parar(); srv.closeAllConnections?.(); await new Promise((ok) => srv.close(ok)); throw e; }
     try { registrarProjeto(repo); } catch { /* sem portal: segue */ }
     // Esquenta a lista de modelos do painel Time (em segundo plano; fora dos testes).
     if (!process.env.NODE_TEST_CONTEXT) modelosDisponiveis().catch(() => {});
