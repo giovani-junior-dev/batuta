@@ -9,12 +9,13 @@ import { ESTAGIOS, caminhos, lerTarefas, rodarVerify } from './lib/stages.mjs';
 import { gerarCronograma } from './lib/cronograma.mjs';
 import { agora, lerJson, lerJsonl, saida, slugValido } from './lib/util.mjs';
 import { apagarAusente, assinatura, gravarAusente, horaDeRetomar, gravarAutonomia, lerAusente, lerAutonomia, lerTrava, modoAutonomia, pendencias, specAprovada } from './lib/ausente.mjs';
-import { atualizarComBase, commitsDaBranch, faltaRevisar, gates, mergear, pontaDe, SEM_REVISAO } from './lib/entrega.mjs';
+import { atualizarComBase, commitsDaBranch, faltaRevisar, gates, mergear, pontaDe, SEM_REVISAO, TOCA_PROTEGIDO } from './lib/entrega.mjs';
 import { limparWorktrees, prepararWorktree } from './lib/worktrees.mjs';
 import { alertar, listarAlertas } from './lib/alertas.mjs';
 import { detectarProjeto } from './lib/detectar.mjs';
 import { confiar as confiarProjeto } from './lib/confiados.mjs';
 import { guardarLicoes, origemExterna } from './lib/licoes.mjs';
+import { fecharSessoes, fusoDe, revisarLimites, arquivosDaSpec, barrarInicio, conferirBloqueios, duracao, estadoFreios, gravarParada, lerParada, lerPausa, limitesAtingidos, pausar, protegidosDaBranch, protegidosDe, protegidosTocados, retomarFreios, sobreposicao, usoDoDia, verificarBase } from './lib/freios.mjs';
 
 const [cmd, ...resto] = process.argv.slice(2);
 const flags = {};
@@ -111,6 +112,12 @@ const comandos = {
     const tarefas = lerTarefas(repo, slug);
     if (!tarefas.length) throw new Error(`falta ao menos uma tarefa em ${c.tarefasDir}\\dev-1.md`);
     const team = lerTeam(repo);
+    // Freios: parada geral, pausa e limites do dia barram demanda nova.
+    const barra = barrarInicio(repo, team, 'init');
+    if (barra) return saida({ ok: false, slug, erro: barra }, 1);
+    const textoSpec = readFileSync(c.spec, 'utf8');
+    const sobre = sobreposicao(repo, slug, textoSpec);
+    const protSpec = protegidosTocados(arquivosDaSpec(textoSpec), protegidosDe(team));
     const base = flags.base || team.pr_base;
     if (!existeBranch(repo, base)) throw new Error(`branch base "${base}" não existe (pr_base do team.json)`);
     const branch = `feat/${slug}`;
@@ -127,7 +134,12 @@ const comandos = {
     if (existsSync(intentArq)) { mkdirSync(join(c.integracao, 'intent'), { recursive: true }); cpSync(intentArq, join(c.integracao, 'intent', `${slug}.md`)); }
     commitar(c.integracao, `docs(${slug}): intent, SPEC e tarefas aprovadas`);
     const p = criarPipeline(repo, slug, adw, base, { commit_inicial: git(c.integracao, ['rev-parse', 'HEAD'], { permitirFalha: true })?.trim() || null, ...(origemExterna(repo, slug) ? { origem_externa: true } : {}) });
-    saida({ ok: true, slug, adw, base, branch, integracao: c.integracao, devs: tarefas.map((t) => `dev-${t.n}`), estagio: p.estagio });
+    if (sobre.length) evento(repo, { slug, tipo: 'sobreposicao', com: sobre.map((s) => s.slug), arquivos: [...new Set(sobre.flatMap((s) => s.arquivos))].slice(0, 50) });
+    saida({
+      ok: true, slug, adw, base, branch, integracao: c.integracao, devs: tarefas.map((t) => `dev-${t.n}`), estagio: p.estagio,
+      ...(sobre.length ? { sobreposicao: sobre, aviso: `a SPEC lista arquivos de demanda aberta: ${sobre.map((s) => `${s.slug} (${s.arquivos.slice(0, 5).join(', ')})`).join('; ')}. Conflito provável na entrega: considere esperar a outra ou ajustar a divisão` } : {}),
+      ...(protSpec.length ? { protegidos: protSpec, precisa_do_dono: 'a SPEC lista arquivo de área protegida: só o dono entrega' } : {}),
+    });
   },
 
   async stage() {
@@ -138,7 +150,12 @@ const comandos = {
     const exec = ESTAGIOS[p.estagio];
     if (!exec) return saida({ ok: true, slug, estado: p.estado, estagio: p.estagio, aviso: 'estágio é do orquestrador' });
     const team = lerTeam(repo);
+    // Freios: com parada (fora do dreno), pausa ou limite do dia, nenhum estágio novo começa; o que roda termina.
+    const barra = barrarInicio(repo, team, 'stage');
+    if (barra) return saida({ ok: false, slug, estado: p.estado, estagio: p.estagio, erro: barra }, 1);
     const solta = trava(repo, slug);
+    // Com a trava nossa, nenhuma sessão desta demanda está viva: as sem fim são órfãs de um estágio que morreu.
+    fecharSessoes(repo, slug);
     let r;
     try {
       evento(repo, { slug, tipo: 'estagio_inicio', estagio: p.estagio, tentativa: p.tentativa_build });
@@ -150,7 +167,8 @@ const comandos = {
     }
     const estagio = p.estagio;
     const p2 = transicionar(repo, p, team, r);
-    saida({ ok: true, slug, estagio, resultado: r.resultado, motivo: r.motivo, gaps: r.gaps || [], run: r.run || null, detalhes: r.detalhes || null, proximo: p2.estagio, estado: p2.estado, tentativa_build: p2.tentativa_build, motivo_estado: p2.motivo || null });
+    const pausou = ['bloqueado', 'esgotado'].includes(p2.estado) && conferirBloqueios(repo);
+    saida({ ok: true, slug, ...(pausou ? { pausa: lerPausa(repo)?.motivo } : {}), estagio, resultado: r.resultado, motivo: r.motivo, gaps: r.gaps || [], run: r.run || null, detalhes: r.detalhes || null, proximo: p2.estagio, estado: p2.estado, tentativa_build: p2.tentativa_build, motivo_estado: p2.motivo || null });
   },
 
   async approve() {
@@ -194,8 +212,14 @@ const comandos = {
     saida({ ok: true, slug, estado: p2.estado, estagio: p2.estagio, tentativa_build: p2.tentativa_build, ...(licoes ? { licoes } : {}) });
   },
 
+  // retomar <slug>: demanda bloqueada ou esgotada volta a andar.
+  // retomar (sem slug): o dono tira a pausa do hub e a parada geral (cancela o dreno).
   async retomar() {
     const repo = repoAdotado();
+    if (!pos[0]) {
+      const tinha = retomarFreios(repo, String(flags.motivo || 'dono'));
+      return saida({ ok: true, retomado: tinha.pausa || tinha.parada, ...tinha });
+    }
     const slug = exigirSlug(pos[0]);
     const p = lerPipeline(repo, slug);
     if (!['bloqueado', 'esgotado'].includes(p.estado)) throw new Error(`"${slug}" está ${p.estado}, não precisa retomar`);
@@ -209,6 +233,7 @@ const comandos = {
     delete p.motivo;
     p.atualizado = agora();
     writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+    if (!lerTrava(join(repo, 'specs', slug, '.lock'))?.vivo) fecharSessoes(repo, slug); // órfãs não contam horas
     evento(repo, { slug, tipo: 'retomado', de: anterior, estagio: p.estagio, motivo: flags.motivo || '' });
     saida({ ok: true, slug, estado: p.estado, estagio: p.estagio });
   },
@@ -482,9 +507,27 @@ const comandos = {
         return saida({ ok: false, slug, base, erro: bloqueia ? p.motivo : 'gates não passaram', falhas, ...(bloqueia ? {} : { proximo: `stage ${slug}` }) }, 1);
       };
       const commits = commitsDaBranch(repo, p);
-      const falhas = gates(p, { base, ausente, confirmado: !!flags.confirmado, plano, commits });
+      // Freios: área protegida e pausa só o dono passa; o teto de entregas automáticas do dia pausa o hub.
+      const protegidos = protegidosDaBranch(repo, base, p.branch, team); // null: git falhou → só o dono (falha fechada)
+      if (!flags.confirmado) for (const a of limitesAtingidos(team, usoDoDia(repo, Date.now(), fusoDe(team)), ['entregas_auto_dia'])) pausar(repo, { tipo: 'limite', limite: a.limite, motivo: a.motivo, escopo: 'entregas', fuso: fusoDe(team) });
+      revisarLimites(repo, team);
+      const pausa = flags.confirmado ? null : lerPausa(repo);
+      const parada = flags.confirmado ? null : lerParada(repo);
+      const falhas = gates(p, { base, ausente, confirmado: !!flags.confirmado, plano, commits, protegidos, pausa, parada });
+      if ((protegidos === null || protegidos.length) && !flags.confirmado) {
+        const { alertarRepo } = await import('./lib/alertas.mjs');
+        await alertarRepo(repo, 'protegido', protegidos ? `${slug} toca ${protegidos.slice(0, 8).join(', ')}` : `não consegui conferir as áreas protegidas de ${slug} (git)`, slug);
+      }
       if (falhas.length && falhas.every(faltaRevisar) && p.estagios.includes('review')) return await devolver(falhas);
-      if (falhas.length) return saida({ ok: false, slug, base, erro: 'gates não passaram', falhas }, 1);
+      // Barrou por área protegida (ou git que não deixou conferir): a entrega espera o dono. Fica registrado com a ponta
+      // da branch, e as pendências do modo ausente param de pedir "entregar" até a branch mudar.
+      const doDono = falhas.find((f) => f.startsWith(TOCA_PROTEGIDO));
+      if (doDono && !flags.confirmado) {
+        p.espera_dono = { motivo: doDono, quando: agora(), ponta: pontaDe(repo, p) || null };
+        writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+        evento(repo, { slug, tipo: 'espera_dono', motivo: doDono });
+      }
+      if (falhas.length) return saida({ ok: false, slug, base, erro: 'gates não passaram', falhas, ...(doDono ? { espera_dono: 'a entrega espera o dono (Estúdio → Freios → Entregar como dono); não tente de novo' } : {}) }, 1);
       let conferido = commits.ponta; // o commit que os gates viram: só ele (ou o merge da base que o hub fizer) entra
       const mudou = `${SEM_REVISAO}: ${p.branch} mudou durante a entrega`;
       // A base pode ter andado desde o build (outra demanda entrou): junta e verifica de novo antes do merge.
@@ -508,6 +551,9 @@ const comandos = {
           p.motivo = s.status === 'conflito' ? `entrega: conflito ao juntar ${base} atualizada em ${s.conflitos.join(', ')}` : `entrega: o verify estourou o tempo depois de juntar ${base}${s.desfeito === false ? `; ${s.motivo}. Desfaça com git reset na pasta de integração antes de retomar` : ''}`;
           p.atualizado = agora();
           writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+          // Como toda demanda que bloqueia: evento de estado (conta nos bloqueios seguidos dos freios).
+          evento(repo, { slug, tipo: 'estado', estado: 'bloqueado', motivo: p.motivo });
+          conferirBloqueios(repo);
           return saida({ ok: false, slug, base, erro: p.motivo }, 1);
         }
         if (s.status === 'falhou') {
@@ -522,11 +568,15 @@ const comandos = {
       }
       if (pontaDe(repo, p) !== conferido) return await devolver([mudou]);
       const r = mergear(repo, p, base, conferido);
+      delete p.espera_dono;
       p.entrega = { quando: agora(), via: r.via, pr: r.pr, commit: r.commit, base, por: flags.confirmado ? 'dono' : ausente?.merge ? 'modo ausente' : 'plano aprovado' };
       p.atualizado = agora();
       writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
       evento(repo, { slug, tipo: 'entregue', ...p.entrega });
-      saida({ ok: true, slug, entrega: p.entrega });
+      // Depois do merge, o verify na base: falhou → alerta, pausa das entregas automáticas e intent de correção.
+      const vb = verificarBase(repo, { slug, base, team, verificar: (wt) => rodarVerify(wt, team.verify, join(c.runs, 'verify-base.log')) });
+      if (vb.status !== 'sem_verify') { p.entrega.verify_base = vb.status; writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n'); }
+      saida({ ok: true, slug, entrega: p.entrega, ...(['fail', 'timeout'].includes(vb.status) ? { aviso: `o verify falhou em ${base} depois do merge: entregas automáticas pausadas; intent de correção em rascunho (intent/${vb.intent}.md). Reverter fica com o dono` } : vb.status === 'erro' ? { aviso: `não consegui rodar o verify em ${base} depois do merge: ${vb.motivo}` } : {}) });
     } finally { solta(); }
   },
 
@@ -682,17 +732,34 @@ const comandos = {
   },
 
   // Encerra o estágio em andamento (agentes e processo do hub) e deixa a demanda bloqueada para retomar depois.
+  //   parar <slug> [--motivo]                encerra o estágio dessa demanda (bloqueada, para retomar depois)
+  //   parar --dreno [--limite 60m]           parada geral: nada novo começa; o que está em andamento termina; então o
+  //                                          Estúdio para. Vencido o limite, vira parada imediata
+  //   parar --agora                          parada geral imediata (o Estúdio encerra estágios e para)
   async parar() {
     const repo = repoAdotado();
+    if (!pos[0] && (flags.dreno || flags.agora)) {
+      let limiteMs = null;
+      if (flags.limite !== undefined) { limiteMs = duracao(flags.limite); if (!limiteMs) throw new Error('--limite: use 60m, 90m ou 2h'); }
+      const p = gravarParada(repo, { modo: flags.agora ? 'imediata' : 'dreno', motivo: flags.motivo ? String(flags.motivo) : '', limiteMs, quem: 'cli' });
+      const est = estadoFreios(repo, lerTeam(repo));
+      const { concluirParada, estudioNoAr } = await import('./lib/freios.mjs');
+      // Estúdio no ar: ele acompanha e para na hora certa. Desligado, a CLI faz o que ele faria (como o portal):
+      // agora → encerra os estágios vivos e conclui; dreno sem nada em andamento → conclui; dreno com trabalho fica.
+      if (!(await estudioNoAr(repo)) && (flags.agora || !est.andamento.length)) {
+        const { spawnSync } = await import('node:child_process');
+        const { fileURLToPath } = await import('node:url');
+        for (const d of est.andamento.filter((x) => x.rodando)) spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'parar', d.slug, '--repo', repo, '--motivo', 'parada geral'], { windowsHide: true, timeout: 60000 });
+        const feita = concluirParada(repo, flags.agora ? est.andamento : []);
+        return saida({ ok: true, parada: feita, em_andamento: est.andamento, estudio: 'desligado', proximo: 'parado; agy-hub retomar volta a deixar começar trabalho novo' });
+      }
+      return saida({ ok: true, parada: p, em_andamento: est.andamento, proximo: 'o Estúdio acompanha e para sozinho (desligado, ele continua o dreno ao subir); agy-hub retomar cancela' });
+    }
     const slug = exigirSlug(pos[0]);
     const motivo = String(flags.motivo || 'parado pelo orquestrador');
     const { lerTrava } = await import('./lib/ausente.mjs');
     const trava = lerTrava(join(repo, 'specs', slug, '.lock'));
-    if (trava?.vivo) {
-      const { spawnSync } = await import('node:child_process');
-      if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(trava.pid)], { windowsHide: true });
-      else try { process.kill(trava.pid, 'SIGTERM'); } catch { /* já saiu */ }
-    }
+
     // Fecha as TUIs do estágio no Estúdio.
     const est = lerJson(join(repo, '.agy-sdlc', 'estudio-servidor.json'), null);
     if (est?.url) {
@@ -703,16 +770,34 @@ const comandos = {
       for (const tm of lista.terminais || []) if (tm.vivo && tm.id.startsWith(`${slug}.`)) await fetch(`${base}/api/pty/encerrar`, { method: 'POST', headers: h, body: JSON.stringify({ id: tm.id }), signal: AbortSignal.timeout(8000) }).catch(() => {});
     }
     try { unlinkSync(join(repo, 'specs', slug, '.lock')); } catch { /* ok */ }
-    const { encerrarProcessosEm } = await import('./lib/processos.mjs');
+    // O estágio (hub) com a árvore e tudo que roda nos worktrees da demanda, inclusive pelo cwd (o agente, no Linux).
+    const { encerrarDemanda } = await import('./lib/processos.mjs');
     const { raizWorktrees } = await import('./lib/worktrees.mjs');
-    const sobras = encerrarProcessosEm(join(raizWorktrees(repo), slug));
+    const fim = encerrarDemanda(trava?.vivo ? trava.pid : null, join(raizWorktrees(repo), slug));
+    // Sessões que ficaram sem fim (o hub foi morto antes de gravar) não podem contar horas para sempre.
+    fecharSessoes(repo, slug);
     const p = lerPipeline(repo, slug);
     if (p.estado === 'rodando') {
       p.estado = 'bloqueado'; p.motivo = `parado: ${motivo}`; p.atualizado = agora();
       writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
     }
-    evento(repo, { slug, tipo: 'parado', motivo, estagio: p.estagio });
-    saida({ ok: true, slug, estado: p.estado, estagio: p.estagio, encerrou_hub: !!trava?.vivo, processos_encerrados: sobras.length, proximo: `corrija o que precisa e rode: retomar ${slug} --motivo "..."` });
+    // O que ficou vivo de propósito (pid da trava reaproveitado, processo do dono no worktree) vai no evento: o
+    // Estúdio chama parar e não lê a saída.
+    evento(repo, { slug, tipo: 'parado', motivo, estagio: p.estagio, ...(fim.avisos.length ? { avisos: fim.avisos } : {}) });
+    saida({ ok: true, slug, estado: p.estado, estagio: p.estagio, encerrou_hub: fim.hub, processos_encerrados: fim.encerrados.length, ...(fim.avisos.length ? { avisos: fim.avisos } : {}), proximo: `corrija o que precisa e rode: retomar ${slug} --motivo "..."` });
+  },
+
+  // Freios: protegidos, limites e uso do dia, pausa e parada.
+  //   freios [--limites '{"demandas_dia":3}'] [--protegidos '["**/auth/**"]']   grava no team.json (0 = sem limite)
+  async freios() {
+    const repo = repoAdotado();
+    if (flags.limites || flags.protegidos) {
+      const { salvarFreios } = await import('./lib/freios.mjs');
+      let lim; let prot;
+      try { lim = flags.limites ? JSON.parse(String(flags.limites)) : undefined; prot = flags.protegidos ? JSON.parse(String(flags.protegidos)) : undefined; } catch { throw new Error('--limites e --protegidos esperam JSON'); }
+      salvarFreios(repo, { limites: lim, protegidos: prot });
+    }
+    saida({ ok: true, ...estadoFreios(repo, lerTeam(repo)) });
   },
 
   // Alertas do time (mais novos por último). --desde <ISO> filtra.

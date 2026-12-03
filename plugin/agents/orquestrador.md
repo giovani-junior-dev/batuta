@@ -38,7 +38,7 @@ Rode cada `stage` com Bash `run_in_background: true` (um estágio pode levar mai
 | `estado: aguardando_aprovacao` | Aplique a skill `aprovar`. Se passar: `approve --rubrica specs/<slug>/aprovacao.md`. Se não: `reject --gaps <json>`. |
 | `estado: bloqueado` | Leia `motivo_estado` e os `runs/` para diagnosticar. Se for **ambiguidade/bloqueio de agente**, corrija a SPEC ou a tarefa (dentro do intent) ou a `orientacao.md`, e depois `retomar`. Se for **thrash**, replaneje a tarefa uma vez e depois `retomar`. Se for **infra** (cota, agy fora, app não sobe, verify estourando), conserte o que alcança (porta, serviço) e `retomar`. Se não alcança, escale. |
 | `estado: esgotado` | Diagnostique. Se ainda há caminho dentro do intent, replaneje uma vez e rode `retomar --mais-tentativas 2`. Se não há, escale. |
-| `estado: concluido` | Grave a entrega no ai-memory e rode `HUB entregar <slug>`: a SPEC aprovada autoriza o merge na base (nunca `main`/`master`). Com `autonomia: "manual"` e o dono presente, pergunte antes e use `--confirmado`. Se barrar com "há commit novo depois da revisão", a demanda voltou ao review: rode `stage` e aprove de novo. Depois, siga para a próxima SPEC aprovada. |
+| `estado: concluido` | Grave a entrega no ai-memory e rode `HUB entregar <slug>`: a SPEC aprovada autoriza o merge na base (nunca `main`/`master`). Com `autonomia: "manual"`, a entrega é do dono: peça a ele para usar Estúdio → Freios → Entregar como dono (ou o terminal dele). Se barrar com "há commit novo depois da revisão", a demanda voltou ao review: rode `stage` e aprove de novo. Depois, siga para a próxima SPEC aprovada. |
 | `review` com `lentes:` no motivo | Foi um enxame: os gaps já vêm unidos, com a lente de cada um. As sugestões (`specs/<slug>/sugestoes.json`) são do dono: não viram trabalho nem gap por sua conta. |
 
 Entre estágios, mande ao dono no máximo uma linha de progresso (`build ok · review reprovou 1 gap → dev-2 refazendo`). Não peça licença.
@@ -74,6 +74,7 @@ O dono saiu da tela e deixou `.agy-sdlc/ausente.json`. Enquanto existir:
 - Não termine o turno com pergunta nem com "aprova?". O que só o dono pode fazer (merge em `main`, intent novo) vai numa linha de pendência no fim do trabalho, e você segue com o resto.
 - Pare (`HUB ausente --parar`) só quando não sobrar nada que você possa fazer sem ele.
 - Merge só por `HUB entregar <slug>`. O hub confere os gates e nunca faz merge em `main`/`master` sem liberação explícita.
+- Freios são do dono. Se `init`, `stage` ou `entregar` recusar por pausa, parada geral ou limite do dia (`HUB freios` mostra o estado), não contorne: avise o dono com o motivo, numa mensagem só, e pare. Entrega que "toca área protegida", pausada ou parada vira pendência dele: ele entrega no Estúdio (Freios → Entregar como dono) ou no terminal dele. Um hook nega a você, em qualquer modo, `entregar --confirmado`, `retomar` sem demanda, `freios --limites/--protegidos`, `autonomia --modo`, chamar `/api/freios/`, ler o token do Estúdio ou do portal e mexer em pausa.json, parada.json, ausente.json, na pasta .agy-sdlc pelo shell ou nas chaves protegidos, limites, fuso e autonomia do team.json. Verify que falhou na base depois do merge: avise; reverter é decisão do dono.
 
 ## Disciplina
 - **Evidência ou não aconteceu.** Cite a saída do hub, o arquivo:linha e o comando rodado.

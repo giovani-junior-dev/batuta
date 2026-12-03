@@ -69,6 +69,57 @@ test('V1 e V6: só religa o marcado; parado pelo dono, pausado, ocioso e em para
   assert.deepEqual(acoes(avaliar(sinais({ ...fora, parada: { desde: 'x' } }))), []);
 });
 
+test('B6: no dreno o vigia religa e age (o Estúdio termina a parada); imediata, parado ou desconhecida, não', () => {
+  const fora = { estudioVivo: false, orq: null };
+  assert.deepEqual(acoes(avaliar(sinais({ ...fora, parada: { desde: 'x', modo: 'dreno' } }))), ['V1:religar']);
+  assert.deepEqual(acoes(avaliar(sinais({ ...fora, subida: true, parada: { desde: 'x', modo: 'dreno' } }))), ['V6:religar']);
+  for (const modo of ['imediata', 'parado', undefined]) assert.deepEqual(acoes(avaliar(sinais({ ...fora, parada: { desde: 'x', modo } }))), [], String(modo));
+  const morto = { ...rodando, orq: { vivo: false, ocupado: false, paradoHaMin: 3, paradoPeloDono: false } };
+  assert.deepEqual(acoes(avaliar(sinais({ ...morto, parada: { desde: 'x', modo: 'dreno' } }), {}, T0)), ['V2:iniciar'], 'a demanda em andamento termina');
+  assert.deepEqual(acoes(avaliar(sinais({ ...morto, parada: { desde: 'x', modo: 'imediata' } }), {}, T0)), []);
+  // No dreno, V2 e V3 só agem por demanda em andamento que precisa do orquestrador para terminar (rodando sem estágio
+  // vivo, ou esperando a aprovação dele). Trabalho que seria começar (demanda nova, bloqueada, esgotada) não abre sessão.
+  const dreno = { desde: 'x', modo: 'dreno' };
+  for (const estado of ['bloqueado', 'esgotado', 'iniciar', undefined]) {
+    const w = { ...morto, trabalho: [{ slug: 'n', estado }] };
+    assert.deepEqual(acoes(avaliar(sinais({ ...w, parada: dreno }), {}, T0)), [], `dreno, ${estado}: não inicia`);
+    assert.deepEqual(acoes(avaliar(sinais(w), {}, T0)), ['V2:iniciar'], `sem parada, ${estado}: inicia (controle)`);
+  }
+  const espera = { ...morto, trabalho: [{ slug: 'a', estado: 'aguardando_aprovacao' }, { slug: 'n', estado: 'bloqueado' }] };
+  assert.deepEqual(acoes(avaliar(sinais({ ...espera, parada: dreno }), {}, T0)), ['V2:iniciar'], 'esperando aprovação: inicia');
+  const a = avaliar(sinais({ ...espera, parada: dreno }), {}, T0).find((x) => x.codigo === 'V2');
+  assert.doesNotMatch(JSON.stringify(a.motivo), /"n"|\bn\b,/, 'o motivo cita só a que termina');
+  const parado = { ...rodando, trabalho: [{ slug: 'n', estado: 'bloqueado' }], orq: { vivo: true, ocupado: false, pergunta: null, paradoHaMin: 30, paradoPeloDono: false } };
+  assert.deepEqual(acoes(avaliar(sinais({ ...parado, parada: dreno }), {}, T0)), [], 'V3 no dreno: nada a terminar');
+});
+
+test('pausa dos freios vira achado do vigia (V7): avisa o dono na hora; some quando a pausa sai', async () => {
+  const pausa = { tudo: true, motivo: 'limite do dia atingido: sessões de agente 3/3', itens: [{ tipo: 'limite', limite: 'sessoes_dia' }] };
+  const a = avaliar(sinais({ pausa }), {}, T0).find((x) => x.codigo === 'V7');
+  assert.ok(a, 'achado V7');
+  assert.equal(a.acao, 'avisar');
+  assert.equal(a.gravidade, 'erro');
+  assert.match(traduzir(a.motivo, 'pt'), /hub pausado: limite do dia atingido/);
+  assert.match(traduzir(a.motivo, 'en'), /hub paused/);
+  const ent = avaliar(sinais({ pausa: { tudo: false, motivo: 'verify falhou', itens: [{ tipo: 'verify_base' }] } }), {}, T0).find((x) => x.codigo === 'V7');
+  assert.equal(ent.gravidade, 'atencao');
+  assert.match(traduzir(ent.motivo, 'pt'), /entregas automáticas pausadas: verify falhou/);
+  assert.equal(avaliar(sinais({ pausa: null }), {}, T0).some((x) => x.codigo === 'V7'), false);
+  // A casca lê a pausa do projeto (pausa.json) e a parada com o leitor dos freios.
+  const repo = mkdtempSync(join(tmpdir(), 'agy-vigia-pausa-'));
+  mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
+  writeFileSync(join(repo, '.agy-sdlc', 'team.json'), '{}');
+  writeFileSync(join(repo, '.agy-sdlc', 'pausa.json'), JSON.stringify({ itens: [{ tipo: 'bloqueios', motivo: '3 demandas seguidas bloqueadas', escopo: 'tudo', desde: new Date().toISOString() }] }));
+  writeFileSync(join(repo, '.agy-sdlc', 'parada.json'), 'lixo');
+  const s = await lerSinais('loja', repo, { marca: null, estudioAtivo: async () => null });
+  assert.equal(s.pausa.motivo, '3 demandas seguidas bloqueadas');
+  // parada.json ilegível: falha fechada, conta como parada e o vigia não religa (nem com o dono querendo no ar).
+  assert.equal(s.parada?.modo, 'ilegivel', 'parada.json ilegível vira parada');
+  assert.equal(avaliar({ ...sinais({ estudioVivo: false, ligadoPedido: true, subida: true }), parada: s.parada }, {}, T0).some((x) => x.acao === 'religar'), false, 'não religa');
+  assert.equal(avaliar(sinais({ estudioVivo: false, ligadoPedido: true, subida: true }), {}, T0).some((x) => x.acao === 'religar'), true, 'sem parada religa (controle)');
+  assert.ok(TEXTOS.en['v7.pausa'] && TEXTOS.es['v7.pausa'] && TEXTOS.pt['titulo.V7']);
+});
+
 test('V1: Estúdio no ar que não responde vira aviso depois de 10 min, sem religar', () => {
   assert.deepEqual(simular(12, () => sinais({ estudioTravado: true, orq: null })).map((x) => `${x.min}:${x.acao}`), ['10:avisar']);
 });

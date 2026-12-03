@@ -2,6 +2,25 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.41.0] - 2026-12-03
+
+### Adicionado
+- **Freios: limites que o código aplica, não o agente.**
+  - **Áreas protegidas.** Entrega que toca área protegida só sai com você: no modo ausente e na autonomia do plano, o merge automático para. Configure em `team.json` → `protegidos`. `.agy-sdlc/`, `.claude/`, `CLAUDE.md`, `AGENTS.md` e licenças ficam sempre protegidos, em qualquer pasta. Renomear para fora da pasta e trocar maiúsculas não escapam.
+  - **Limites do dia** em `team.json` → `limites` (demandas iniciadas, entregas automáticas, sessões e horas de agente; 0 = sem limite). Limite atingido pausa: nada novo começa, o que roda termina, e a pausa some na virada do dia. Três demandas seguidas bloqueadas ou esgotadas também pausam, e aí só você retoma.
+  - **Parada com dreno.** "Terminar o que está em andamento e parar" no Estúdio e "Parar tudo" no portal: nada novo começa, o que roda termina, e então o Estúdio para. Prazo opcional; vencido, vira parada imediata e você é avisado do que ficou no meio.
+  - **Verify na base depois da entrega.** Falhou: alerta, pausa das entregas automáticas e intent de correção em rascunho.
+  - **Aviso de sobreposição** quando uma demanda nova toca arquivos de outra aberta.
+  - **Painel Freios no Estúdio**, com protegidos, uso do dia contra cada limite, pausa, parada e o botão "Entregar como dono".
+- **O vigia avisa quando o time pausa** por limite e respeita a parada com dreno: religa o Estúdio que cair no meio do dreno e só abre o orquestrador para terminar o que está em andamento. A pausa também aparece na caixa de entrada.
+
+### Alterado
+- **Só o dono libera.** Hooks impedem o orquestrador de usar `entregar --confirmado`, retomar a pausa geral, mudar limites, protegidos ou autonomia e mexer nos arquivos de controle de `.agy-sdlc`. Um comando que mexe em `.agy-sdlc` fora dos worktrees só passa com leitores conhecidos ou o próprio hub. Não é sandbox: o CONTRATO lista o que ainda escapa.
+
+### Corrigido
+- **Parar uma demanda no Linux encerra também o agente**, que antes ficava órfão. Processos seus abertos na pasta da demanda não são encerrados, só avisados.
+- **Os testes não leem mais os projetos reais** de quem roda a suíte.
+
 ## [0.40.0] - 2026-12-03
 
 ### Adicionado

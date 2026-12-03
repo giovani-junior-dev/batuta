@@ -22,4 +22,4 @@ Argumentos: `$ARGUMENTS` (slug).
 
    Peça a aprovação. Aprovado → grave `Status: approved` na SPEC e diga o próximo passo: `/agy-sdlc:run <slug>`.
 
-   **Modo ausente ligado** (`.agy-sdlc/ausente.json`): não peça. Revise a SPEC contra o intent, grave `Status: approved (modo ausente, orquestrador)`, registre a decisão em `docs/decisions.md` e siga com `/agy-sdlc:run <slug>`.
+   **Modo ausente ligado** (`.agy-sdlc/ausente.json`; confira com `HUB ausente --status`, o arquivo não se lê pelo shell): não peça. Revise a SPEC contra o intent, grave `Status: approved (modo ausente, orquestrador)`, registre a decisão em `docs/decisions.md` e siga com `/agy-sdlc:run <slug>`.

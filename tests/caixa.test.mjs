@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { contar, horaDeAvisar, itensDoProjeto, LIMITES, normalizar, ordenar, paraAvisar, registrarFonte } from '../plugin/hub/lib/caixa.mjs';
+import { cacheado, contar, horaDeAvisar, itensDoProjeto, LIMITES, normalizar, ordenar, paraAvisar, registrarFonte } from '../plugin/hub/lib/caixa.mjs';
 import { listarProjetos, registrarProjeto, removerProjeto } from '../plugin/hub/lib/projetos.mjs';
 import { avisarCaixa, caixaDeTodos, caixaJaAvisou, marcarVisto } from '../plugin/estudio/caixa-portal.mjs';
 import { criarVigia } from '../plugin/estudio/vigia-portal.mjs';
@@ -167,6 +167,28 @@ test('sugestões da revisão (F5) entram por registro de fonte; a que virou inte
   const l = itensDoProjeto(repo);
   assert.deepEqual(l.map((i) => i.id), ['sugestao:x:aaa111']);
   assert.equal(l[0].gravidade, 'baixa'); assert.equal(l[0].titulo, 'validar o e-mail'); assert.equal(l[0].detalhe, 'seguranca');
+});
+
+test('pausa dos freios (F7) entra por registro de fonte: média, sem push (o V7 avisa), só lê pausa.json', () => {
+  const repo = projeto('pausado');
+  const agora = Date.parse('2026-12-03T12:00:00.000Z');
+  const arq = join(repo, '.agy-sdlc', 'pausa.json');
+  writeFileSync(arq, JSON.stringify({ itens: [
+    { tipo: 'bloqueios', motivo: '3 demandas seguidas bloqueadas', escopo: 'tudo', desde: '2026-12-03T09:00:00.000Z' },
+    { tipo: 'verify_base', motivo: 'o verify falhou em dev', escopo: 'entregas', desde: '2026-12-03T10:00:00.000Z' },
+    { tipo: 'limite', limite: 'sessoes_dia', motivo: 'vencida', escopo: 'tudo', desde: '2026-12-02T10:00:00.000Z', ate: '2026-12-03T03:00:00.000Z' },
+  ] }));
+  const antes = readFileSync(arq, 'utf8');
+  const l = itensDoProjeto(repo, agora).filter((i) => i.tipo === 'pausa');
+  assert.deepEqual(l.map((i) => i.titulo), ['3 demandas seguidas bloqueadas', 'o verify falhou em dev'], 'a vencida não entra');
+  assert.ok(l.every((i) => i.gravidade === 'media'));
+  assert.ok(l.every((i) => /^pausa::/.test(i.id)), 'item do projeto, sem demanda');
+  assert.deepEqual(paraAvisar(l), [], 'sem push: o V7 do vigia já avisa');
+  assert.equal(readFileSync(arq, 'utf8'), antes, 'a caixa só lê');
+  writeFileSync(arq, '{ quebrado');
+  assert.deepEqual(itensDoProjeto(repo, agora).filter((i) => i.tipo === 'pausa'), [], 'ilegível: sem item, sem erro');
+  rmSync(arq);
+  assert.deepEqual(itensDoProjeto(repo, agora).filter((i) => i.tipo === 'pausa'), [], 'a pausa sumiu (retomar): o item some');
 });
 
 test('registrarFonte: fase seguinte soma o seu tipo; texto mascarado e limitado; fonte quebrada não derruba as outras', () => {
@@ -574,4 +596,17 @@ test('tela: texto de item só por textContent; textos em pt, en e es; i18n só n
   const estudio = readFileSync(join(PUBLICO, 'mod', 'caixa.js'), 'utf8');
   assert.match(estudio, /I18N\.aplicar\(\w+\)/); assert.doesNotMatch(estudio, /I18N\.aplicar\(\)/);
   assert.doesNotMatch(readFileSync(join(PUBLICO, 'mod-portal', 'caixa.js'), 'utf8'), /I18N/, 'o portal não carrega i18n.js');
+});
+
+// A data do arquivo tem resolução grossa (Linux: tique do kernel). Duas gravações do mesmo tamanho no mesmo tique
+// tinham a mesma chave e o cache devolvia o conteúdo velho (o G5 falhava às vezes na VPS).
+test('cache da caixa: arquivo regravado logo depois, com o mesmo tamanho, é lido de novo', () => {
+  const arq = join(mkdtempSync(join(tmpdir(), 'agy-cache-')), 'x.json');
+  const ler = () => cacheado(arq, (f) => readFileSync(f, 'utf8'), null);
+  for (let i = 0; i < 300; i++) {
+    writeFileSync(arq, `{"v":"a${i % 10}"}`);
+    assert.equal(ler(), `{"v":"a${i % 10}"}`);
+    writeFileSync(arq, `{"v":"b${i % 10}"}`);
+    assert.equal(ler(), `{"v":"b${i % 10}"}`, `rodada ${i}`);
+  }
 });

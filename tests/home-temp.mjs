@@ -1,6 +1,9 @@
-// Isola o registro de projetos e o portal (~/.agy-sdlc) dos testes: nada de repos temporários no portal real.
+// Isola o registro de projetos e o portal (~/.agy-sdlc) dos testes: nada de repos temporários no portal real, e nada
+// do ambiente de quem roda entra nos testes. Na VPS o login exporta AGY_SDLC_PROJETOS e os testes do vigia viam os
+// projetos reais; um AGY_SDLC_HOME de fora apontaria para o registro de verdade. Os dois são sempre do teste.
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-if (!process.env.AGY_SDLC_HOME) process.env.AGY_SDLC_HOME = mkdtempSync(join(tmpdir(), 'agy-home-'));
+delete process.env.AGY_SDLC_PROJETOS;
+process.env.AGY_SDLC_HOME = mkdtempSync(join(tmpdir(), 'agy-home-'));

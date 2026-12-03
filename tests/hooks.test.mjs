@@ -28,7 +28,7 @@ test('guard: com demanda ativa, só specs/ intent/ .agy-sdlc/ são editáveis', 
   assert.equal(tenta('specs/x/SPEC.md'), false);
   assert.equal(tenta('specs/x/aprovacao.md'), false);
   assert.equal(tenta('intent/x.md'), false);
-  assert.equal(tenta('.agy-sdlc/team.json'), false);
+  assert.equal(negou(rodar('guard-orquestrador.mjs', { cwd: dir, tool_name: 'Edit', tool_input: { file_path: '.agy-sdlc/team.json', old_string: '{}', new_string: '{"verify":{"cmd":"npm test"}}' } })), false, 'verify continua do orquestrador');
 });
 
 test('guard: sempre barra wt/ dos agy e pipeline.json; sem demanda ativa libera código', () => {

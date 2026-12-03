@@ -569,7 +569,11 @@ test('F7: lente que quebra no meio vira erro de infra; as outras terminam antes 
   assert.ok(statSync(p.run('review-1', 'reviewer-seguranca', 'sessao.json')).mtimeMs <= statSync(join(p.repo, 'specs', 'todo', 'pipeline.json')).mtimeMs, 'a lente lenta terminou antes de o estágio fechar');
   const pids = readdirSync(join(p.repo, 'fake-estado.json.d')).filter((k) => k.startsWith('pid%3A')).map((k) => Number(decodeURIComponent(k).slice(4)));
   assert.ok(pids.length >= 2);
-  for (const pid of pids) { let vivo = true; try { process.kill(pid, 0); } catch { vivo = false; } assert.equal(vivo, false, `agente ${pid} encerrado`); }
+  // O stage já soltou a trava; o processo do agente pode estar terminando de sair. Espera (até 30 s, sai assim que
+  // todos morrem) em vez de conferir no mesmo instante.
+  const vivoPid = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (const fim = Date.now() + 30000; pids.some(vivoPid) && Date.now() < fim;) await new Promise((ok) => setTimeout(ok, 100));
+  for (const pid of pids) assert.equal(vivoPid(pid), false, `agente ${pid} encerrado`);
 });
 
 test('F8 a F10: submódulo, merge com log.diffMerges=off, docs executável, link, modo e Docs/ sem caixa', () => {

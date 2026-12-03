@@ -14,6 +14,7 @@ import { origensPermitidas } from './acp.mjs';
 import { marcarForaDoAr, modeloDe, motorDe, motorForaDoAr, motorReserva } from './motores.mjs';
 import { alertar } from './alertas.mjs';
 import { evento } from './pipeline.mjs';
+import { protegidosDaBranch } from './freios.mjs';
 import { empacotarEvidencias } from './evidencias.mjs';
 import { aplicarPassagem, marcarInicio, runsInterrompidos } from './passagem.mjs';
 import { guardarLicoes, licoesDaDemanda } from './licoes.mjs';
@@ -321,7 +322,11 @@ export async function review(repo, p, team) {
   const doBuild = motoresDoBuild(c.runs, devs, team);
   const disponiveis = motoresDisponiveis(repo);
   const escolhido = motorDoReviewer(team, doBuild, disponiveis);
-  const lentes = deveEnxamear(team, tamanhoDoDiff(c.integracao, p.base, p.slug), false) ? lentesDoEnxame(team) : [];
+  // Área protegida tocada (freios.mjs): enxame no automático e a lista no prompt de cada revisor.
+  // Sem como comparar (git falhou), conta como tocado: o enxame roda (falha fechada).
+  const doDiff = protegidosDaBranch(c.integracao, p.base, 'HEAD', team);
+  const protegidos = doDiff || [];
+  const lentes = deveEnxamear(team, tamanhoDoDiff(c.integracao, p.base, p.slug), doDiff === null || protegidos.length > 0) ? lentesDoEnxame(team) : [];
   const run = novoRun(c, p.estagio, p.tentativa_build);
   const dividida = lentes.length > 0;
   // Erro numa lente (disco, EPERM) vira resultado de infra dela: as outras são aguardadas antes de o estágio soltar a trava.
@@ -330,7 +335,7 @@ export async function review(repo, p, team) {
     const ficha = { nome, lente: lente || 'conformidade' };
     try {
       const a = await revisor(repo, p, team, motorDaLente(team, i, escolhido, disponiveis), ({ resultado }) => {
-        const o = { slug: p.slug, wt: c.integracao, spec: c.spec, base: p.base, tarefas, licoes, dividida, resultado };
+        const o = { slug: p.slug, wt: c.integracao, spec: c.spec, base: p.base, tarefas, licoes, dividida, resultado, protegidos };
         return lente ? promptLente(lente, o) : promptReviewer(o);
       }, { nome, run, pastaDividida: dividida });
       return { ...a, ...ficha, motor: motorUsado(runDirDe(c, a.run, nome)) };

@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { lerEntrada, raizAdotada } from './comum.mjs';
+import { chavesDoDonoMudadas, conteudoDepois } from './dono.mjs';
 import { raizWorktrees } from '../hub/lib/worktrees.mjs';
 
 const ent = lerEntrada();
@@ -28,6 +29,15 @@ if (rel.startsWith('..') || isAbsolute(rel)) process.exit(0);
 
 if (rel.startsWith('.agy-sdlc/wt/')) negar('código dos agy não se edita à mão: devolva ao dev com `reject --gaps` ou escreva specs/<slug>/orientacao.md.');
 if (/^specs\/[^/]+\/pipeline\.json$/.test(rel)) negar('pipeline.json só muda pelo hub (agy-hub.mjs).');
+// Freios: pausa e parada só mudam pelo hub e pelo dono; no team.json, as chaves do dono (dono.mjs) também.
+if (rel === '.agy-sdlc/ausente.json') negar('ausente.json só muda pelo hub (`HUB ausente`, `HUB ausente --parar`) e pelo dono (/agy-sdlc:presente).');
+if (/^\.agy-sdlc\/(pausa|parada)\.json$/.test(rel)) negar('pausa.json e parada.json são do hub e do dono: leia com `HUB freios`; só o dono retoma (Estúdio → Freios).');
+if (rel === '.agy-sdlc/team.json') {
+  let atual = '';
+  try { atual = readFileSync(abs, 'utf8'); } catch { atual = ''; }
+  const mudou = chavesDoDonoMudadas(atual, conteudoDepois(atual, ent.tool_name, ent.tool_input || {}));
+  if (mudou.length) negar(`no team.json, ${mudou.join(', ')} é do dono (Estúdio → Freios, ou o terminal dele). O resto do arquivo pode mudar.`);
+}
 
 function demandaAtiva() {
   const dir = join(raiz, 'specs');

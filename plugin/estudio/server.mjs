@@ -31,6 +31,7 @@ import { confiarPasta } from '../hub/lib/worker-tui.mjs';
 import * as navegador from '../hub/lib/navegador.mjs';
 import { nomeDoProjeto } from '../hub/lib/projetos.mjs';
 import { arquivoModulo, carregarRotas, paginaComModulos } from './modulos.mjs';
+import { vigiarParada } from './parada.mjs';
 import { connect as conectarSocket } from 'node:net';
 import { execFile, execFileSync } from 'node:child_process';
 
@@ -423,7 +424,7 @@ function envLimpo(extra = {}) {
   return { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...extra };
 }
 
-export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pastaRotas = join(AQUI, 'rotas') } = {}) {
+export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pastaRotas = join(AQUI, 'rotas'), aoEncerrar = () => process.exit(0) } = {}) {
   // Mesmo link depois de reiniciar: reaproveita o token anterior (a aba aberta reconecta sozinha).
   // --novo-token troca (por exemplo, se o link vazou).
   let token = null;
@@ -743,7 +744,10 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   };
   const pastaRun = (slug, run, agente) => (NOME.test(slug) && NOME.test(run) && NOME.test(agente) ? join(repo, 'specs', slug, 'runs', run, agente) : null);
 
-  const modulos = await carregarRotas(pastaRotas, { repo, porta, json, lerCorpo, lerTeam: () => lerTeam(repo), orq, enviarAoOrq, terminais, alertasRecentes, vezAgora, orqEstado, recusaAcordar, acordarOrq });
+  // Parada geral (freios): o vigia nasce depois do servidor; a rota "parar agora" chama a volta dele na hora.
+  let parada = null;
+  const passoParada = () => parada?.passo() ?? Promise.resolve(null);
+  const modulos = await carregarRotas(pastaRotas, { repo, porta, json, lerCorpo, lerTeam: () => lerTeam(repo), orq, enviarAoOrq, terminais, alertasRecentes, vezAgora, orqEstado, recusaAcordar, acordarOrq, passoParada });
   const srv = createServer(async (req, res) => {
     // Alvo inválido ("//", "\\") faz new URL lançar; sem isto a exceção derruba o processo inteiro.
     const url = urlDoPedido(req, porta);
@@ -1138,9 +1142,11 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     srv.close();
     // O registro fica (guarda o token para o próximo início usar o mesmo link); "no ar" é decidido pelo pid vivo.
   };
+  // Parada geral: com dreno espera o trabalho em andamento; terminou ou venceu, encerra o orquestrador e o Estúdio.
+  parada = vigiarParada({ repo, hubArq, pararOrq, encerrar: () => { parada?.parar(); fechar(); aoEncerrar(); } });
   process.once('SIGINT', () => { fechar(); process.exit(0); });
   process.once('SIGTERM', () => { fechar(); process.exit(0); });
-  return { url, token, porta, fechar, srv, orq };
+  return { url, token, porta, fechar: () => { parada?.parar(); fechar(); }, srv, orq };
 }
 
 /** Primeira porta livre a partir de `inicio`. */

@@ -2,6 +2,25 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.41.0] - 2026-12-03
+
+### Added
+- **Brakes: limits the code enforces, not the agent.**
+  - **Protected areas.** A delivery that touches a protected area only goes out with you: in away mode and plan autonomy, the automatic merge stops. Set it in `team.json` → `protegidos`. `.agy-sdlc/`, `.claude/`, `CLAUDE.md`, `AGENTS.md` and licenses are always protected, in any folder. Renaming out of the folder or changing case does not escape.
+  - **Daily limits** in `team.json` → `limites` (demands started, automatic deliveries, agent sessions and hours; 0 = no limit). Hitting a limit pauses: nothing new starts, what runs finishes, and the pause clears at the turn of the day. Three demands blocked or exhausted in a row also pause, and then only you resume.
+  - **Drain stop.** "Finish what is running and stop" in the Studio and "Stop all" in the portal: nothing new starts, what runs finishes, then the Studio stops. Optional deadline; once it passes, it becomes an immediate stop and you are told what was left halfway.
+  - **Verify on the base after delivery.** If it fails: alert, automatic deliveries paused and a fix intent in draft.
+  - **Overlap notice** when a new demand touches files of another open one.
+  - **Brakes panel in the Studio**, with protected areas, today's usage against each limit, pause, stop and the "Deliver as owner" button.
+- **The watchdog notifies when the team pauses** on a limit and respects the drain stop: it restarts a Studio that falls during the drain and only opens the orchestrator to finish what is running. The pause also shows in the inbox.
+
+### Changed
+- **Only the owner releases.** Hooks keep the orchestrator from using `entregar --confirmado`, resuming the global pause, changing limits, protected areas or autonomy, and touching the control files in `.agy-sdlc`. A command touching `.agy-sdlc` outside the worktrees only passes with known readers or the hub itself. It is not a sandbox: the CONTRATO lists what still escapes.
+
+### Fixed
+- **Stopping a demand on Linux also ends the agent**, which used to be left orphaned. Your own processes open in the demand folder are not killed, only reported.
+- **Tests no longer read the real projects** of whoever runs the suite.
+
 ## [0.40.0] - 2026-12-03
 
 ### Added

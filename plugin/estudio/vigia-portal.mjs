@@ -9,6 +9,7 @@ import { mascarar } from '../hub/lib/mascarar.mjs';
 import { arqPedido } from '../hub/lib/navegador.mjs';
 import { homeAgy, listarProjetos } from '../hub/lib/projetos.mjs';
 import { autorizacao, fechadoPeloDono, motorParado } from '../hub/lib/resumo-estado.mjs';
+import { lerParada, lerPausa } from '../hub/lib/freios.mjs';
 import { traduzir, txt } from '../hub/lib/vigia-textos.mjs';
 import { anexarJsonl, gravarJson, lerJson, lerJsonl } from '../hub/lib/util.mjs';
 import { anotar, avaliar, demandasAbertas, desmarcar, marcar, registrarAcao, registrarAviso, selo, tempos, vigiado } from '../hub/lib/vigia.mjs';
@@ -91,7 +92,7 @@ export async function lerSinais(nome, repo, { marca, subida = false, estudioAtiv
     orq, vez: est?.vez || null, demandas: lista, estagioRodando: lista.some((d) => d.rodando),
     pedidoNavegador: tentar(() => lerJson(arqPedido(repo), null)), suaVez: tentar(() => suaVez(repo), []),
     ausente: aut.ausente, autonomia: aut.autonomia, autorizado: aut.autorizado, trabalho: aut.trabalho,
-    motorForaDoAr: tentar(() => motorParado(repo)), parada: tentar(() => lerJson(join(repo, '.agy-sdlc', 'parada.json'), null)),
+    motorForaDoAr: tentar(() => motorParado(repo)), parada: tentar(() => lerParada(repo), null), pausa: tentar(() => lerPausa(repo), null),
     assinatura: tentar(() => assinatura(repo)),
   };
 }
@@ -116,7 +117,7 @@ export function criarVigia({ ocupados, ligar, parar, estudioAtivo, buscar = glob
       registrar({ tipo: 'aviso', projeto: a.projeto, codigo: a.codigo, motivo: a.motivo, resultado: txt('res.caixa'), envios: [] });
       return;
     }
-    const r = await avisar({ projeto: a.projeto, titulo: txt(`titulo.${['V4', 'V5'].includes(a.codigo) ? a.codigo : 'outro'}`, { projeto: a.projeto }), texto: a.motivo, gravidade: a.gravidade });
+    const r = await avisar({ projeto: a.projeto, titulo: txt(`titulo.${['V4', 'V5', 'V7'].includes(a.codigo) ? a.codigo : 'outro'}`, { projeto: a.projeto }), texto: a.motivo, gravidade: a.gravidade });
     memoria[a.projeto] = registrarAviso(memoria[a.projeto], a, r.ok || !r.configurado, relogio(), t);
     memoria[a.projeto].itens[a.chave].semCanal = !r.configurado;
     const envios = r.envios.map(({ canal, aparelho, ok, status, erro }) => ({ canal, aparelho, ok, status, erro }));

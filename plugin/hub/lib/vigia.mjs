@@ -2,10 +2,12 @@
 //   V1 Estúdio pedido e fora do ar → religar          V4 algo espera o dono → avisar
 //   V2 orquestrador morto com trabalho → iniciar      V5 modo ausente esgotou as acordadas → avisar
 //   V3 trabalho autorizado e orquestrador parado → acordar     V6 o portal subiu → religar o que estava ligado
+//   V7 o hub está pausado pelos freios (limite do dia, bloqueios seguidos, verify da base) → avisar
 // Escada: age até 3 vezes com espera crescente; sem progresso, para de agir e avisa. Aqui só há função pura; a casca
 // (sinais, ações, disco) está em estudio/vigia-portal.mjs. Tempos: ~/.agy-sdlc/vigia.json (o que faltar usa o padrão).
 import { ACORDADAS_MAX, PROTEGIDAS } from './ausente.mjs';
 import { txt } from './vigia-textos.mjs';
+import { paradaBloqueiaReligar } from './freios.mjs';
 
 export const TEMPOS = {
   orq_morto_min: 2, // V2
@@ -71,15 +73,22 @@ export function avaliar(s, memoria = {}, agora = Date.now(), t = TEMPOS) {
 
   const { projeto: p, orq } = s;
   const rodando = !!s.estagioRodando;
+  // Parada geral (freios): no dreno o Estúdio precisa estar no ar para terminar o que está em andamento e parar na
+  // hora certa, então o vigia religa e age como sempre. Imediata, parado ou formato desconhecido: fica parado.
+  const parado = paradaBloqueiaReligar(s.parada);
 
   // Subida do portal é um fato novo: religa na hora, sem herdar as esperas do V1. Portal reiniciando em laço para em 3.
-  if (!s.estudioVivo && !s.parada && s.subida && (s.ligadoPedido || s.ocioso)) por('V6', `V6:${p}`, 'atencao', txt('v6.subiu'), (itens[`V6:${p}`]?.tentativas || 0) < 3 ? 'religar' : 'esperar');
-  else if (!s.estudioVivo && !s.parada && s.ligadoPedido) escada('V1', `V1:${p}`, 'religar', txt('v1.caiu'));
+  if (!s.estudioVivo && !parado && s.subida && (s.ligadoPedido || s.ocioso)) por('V6', `V6:${p}`, 'atencao', txt('v6.subiu'), (itens[`V6:${p}`]?.tentativas || 0) < 3 ? 'religar' : 'esperar');
+  else if (!s.estudioVivo && !parado && s.ligadoPedido) escada('V1', `V1:${p}`, 'religar', txt('v1.caiu'));
   if (s.estudioVivo && s.estudioTravado) aviso('V1', `V1:${p}:travado`, txt('v1.travado'), { min: t.travado_min, gravidade: 'erro' });
 
   // V2 e V3: só com autorização (modo ausente não parado, ou plano aprovado) e sem nada rodando.
-  const trabalho = s.trabalho || [];
-  const podeAgir = !!orq && s.autorizado && !rodando && !s.parada && s.estudioVivo;
+  // No dreno, V2 e V3 só contam a demanda em andamento que precisa do orquestrador para terminar: rodando sem estágio
+  // vivo (ele roda o próximo estágio) ou esperando a aprovação dele. O resto (demanda nova, bloqueada, esgotada) seria
+  // começar trabalho, que o dreno recusa: abrir uma sessão só para ouvir "parada geral" gasta sessão à toa.
+  const emDreno = s.parada?.modo === 'dreno';
+  const trabalho = (s.trabalho || []).filter((i) => !emDreno || ['rodando', 'aguardando_aprovacao'].includes(i.estado));
+  const podeAgir = !!orq && s.autorizado && !rodando && !parado && s.estudioVivo;
   if (podeAgir && !orq.vivo && !orq.paradoPeloDono && trabalho.length && orq.paradoHaMin >= t.orq_morto_min) {
     escada('V2', `V2:${p}`, 'iniciar', txt('v2.morto', { slugs: trabalho.map((i) => i.slug) }));
   } else if (podeAgir && orq.vivo && !orq.ocupado && !orq.pergunta && orq.paradoHaMin >= t.orq_parado_min) {
@@ -115,6 +124,12 @@ export function avaliar(s, memoria = {}, agora = Date.now(), t = TEMPOS) {
   if (!orq && s.estudioVivo && !s.estudioTravado && !rodando && s.vez?.vez === 'voce' && !s.ausente?.parado) {
     const viva = (s.demandas || []).find((d) => ['rodando', 'aguardando_aprovacao'].includes(d.estado));
     if (viva) aviso('V4', `V4:${p}:orq`, txt('v4.espera', { slug: viva.slug }));
+  }
+
+  // V7: pausa dos freios (estadoFreios/lerPausa). Só o dono retoma: avisa na hora; um aviso por conjunto de pausas.
+  if (s.pausa) {
+    const tipos = (s.pausa.itens || []).map((i) => `${i.tipo}${i.limite ? `.${i.limite}` : ''}`).sort().join(',');
+    aviso('V7', `V7:${p}:${tipos}`, txt(s.pausa.tudo ? 'v7.pausa' : 'v7.entregas', { motivo: s.pausa.motivo }), { min: 0, gravidade: s.pausa.tudo ? 'erro' : 'atencao' });
   }
 
   const par = s.ausente?.parado;

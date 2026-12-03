@@ -39,7 +39,7 @@ Rode `echo "$AGY_SDLC_DENTRO_ESTUDIO"` (no PowerShell: `$env:AGY_SDLC_DENTRO_EST
   3. Entrega (merge na base):
      - **Modo ausente ligado com merge** (`HUB ausente --status`): rode `HUB entregar <slug>`. O dono autorizou por escrito; o hub confere os gates (todos os estágios aprovados, revisão depois do último build) e nunca faz merge em `main`/`master`. Se os gates falharem, resolva o que falta ou pare com `HUB ausente --parar --motivo "..."`.
      - **dono presente, autonomia do plano** (padrão; `team.json → autonomia: "plano"`): a SPEC aprovada por ele autoriza o plano inteiro, inclusive o merge na base. Rode `HUB entregar <slug>` sem perguntar. Se a base for `main`/`master`, o hub recusa: deixe uma linha de pendência e siga.
-     - **`autonomia: "manual"`:** pergunte só se pode entregar. Com o sim, `HUB entregar <slug> --confirmado`.
+     - **`autonomia: "manual"`:** a entrega é do dono. Peça a ele para usar Estúdio → Freios → **Entregar como dono** (ou rodar `entregar <slug> --confirmado` no terminal dele). Um hook nega a você `entregar --confirmado` em qualquer modo.
   4. Siga para a próxima SPEC aprovada sem pedir licença (`HUB autonomia --status` lista o que falta), uma demanda por vez, respeitando o "Depende de" do intent.
 
 ## Nunca

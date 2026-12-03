@@ -131,6 +131,7 @@ O orquestrador é sempre o Claude Code; o que muda é o LLM por trás dele, por 
 - **Fábrica 3D:** o botão **Fluxo | Fábrica** troca os cards por um galpão em 3D onde cada agente fica na estação da etapa dele, com o estado na pose e a ação atual na placa. Só visualização; o 3D só é baixado por quem escolhe Fábrica.
 - **Revisão cruzada e enxame:** o reviewer roda num motor diferente do que construiu e, em demandas grandes, lentes de arquitetura, testes e segurança revisam em paralelo (`team.json` → `revisao`).
 - **Lições:** botão que lista as regras do projeto que o reviewer e o tester aprenderam e que entram no prompt das próximas demandas; dá para esquecer uma.
+- **Freios:** painel com áreas protegidas (`team.json` → `protegidos`; entrega que toca nelas só sai com você), limites do dia (`limites`, 0 = sem limite), pausa e parada com dreno ("Terminar o que está em andamento e parar"). Só o dono libera: os hooks impedem o orquestrador de mexer nisso.
 - **Passagem de bastão:** quando a tarefa recomeça em outra sessão (cota, troca de motor ou falha de infraestrutura), a sessão nova recebe o resumo do que a anterior fez: arquivos alterados, últimos passos e a última fala, com segredos mascarados.
 - **Inspetor:** abas terminal, permissões, resultado.json e tarefa (prompt). Dele, você manda uma mensagem à sessão, que entra como orientação no próximo turno, ou cutuca e relança a sessão.
 - **Barras laterais:** as duas recolhem.
