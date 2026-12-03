@@ -15,11 +15,11 @@ const status = (txt) => {
 const linha = (txt, rotulo) => (String(txt || '').split('\n').find((x) => x.startsWith(`${rotulo}:`)) || '').slice(rotulo.length + 1).trim();
 const titulo = (txt) => (String(txt || '').split('\n').find((x) => /^#\s/.test(x)) || '').replace(/^#\s+(Intent:\s*)?/i, '').trim();
 
-/** O que depende do dono: intent em rascunho, SPEC por aprovar, entrega em branch protegida. */
-export function suaVez(repo) {
+/** O que depende do dono: intent em rascunho, SPEC por aprovar, entrega em branch protegida. `lista`: demandas já lidas. */
+export function suaVez(repo, lista = demandas(repo)) {
   const itens = [];
   const dir = join(repo, 'intent');
-  const comPipeline = new Set(demandas(repo).map((d) => d.slug));
+  const comPipeline = new Set(lista.map((d) => d.slug));
   if (existsSync(dir)) {
     for (const nome of readdirSync(dir).sort()) {
       if (!nome.endsWith('.md') || /^template/i.test(nome)) continue;
@@ -34,7 +34,7 @@ export function suaVez(repo) {
       if (existsSync(spec) && status(ler(spec)) !== 'approved') itens.push({ slug, tipo: 'spec', titulo: titulo(txt), arquivo: `specs/${slug}/SPEC.md` });
     }
   }
-  for (const d of demandas(repo)) {
+  for (const d of lista) {
     if (d.estado === 'concluido' && !d.entrega && PROTEGIDAS.includes(d.base)) itens.push({ slug: d.slug, tipo: 'entrega-protegida', base: d.base });
   }
   return itens;

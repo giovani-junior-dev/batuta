@@ -2,6 +2,19 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.40.0] - 2026-12-03
+
+### Adicionado
+- **Caixa de entrada única no portal.** Uma lista só com tudo o que espera você, em todos os projetos, inclusive os desligados: pedido do navegador, demanda bloqueada ou esgotada, pergunta de agente, cota sem motor reserva, entrega em área protegida, SPEC ou intent por aprovar e achados do vigia.
+  - Contador no topo, ordem por gravidade e idade. **Visto** tira do contador; o item só some quando a condição some.
+  - **Abrir** liga o Estúdio do projeto, se preciso, e cai na demanda certa.
+  - O Estúdio ganha o mesmo painel, filtrado no projeto.
+  - Push sem duplicar o vigia: o que o vigia já avisa fica com ele; a caixa avisa pergunta de agente e cota sem reserva depois da mesma espera, e só quando o orquestrador está livre.
+  - Textos mascarados e mostrados como texto puro.
+
+### Alterado
+- **Idioma padrão segue o navegador** (português, inglês ou espanhol) no portal e no Estúdio quando você ainda não escolheu.
+
 ## [0.39.0] - 2026-12-03
 
 ### Adicionado

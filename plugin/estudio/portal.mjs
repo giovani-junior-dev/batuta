@@ -18,6 +18,7 @@ import { pararEstudio, varrerOrfaos } from '../hub/lib/unidade.mjs';
 import { arquivoModulo, carregarRotas, paginaComModulos } from './modulos.mjs';
 import { estudioAtivo } from './server.mjs';
 import { criarVigia, desmarcarLigado, marcarLigado, marcarOcioso } from './vigia-portal.mjs';
+import { avisarCaixa } from './caixa-portal.mjs';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
 const HUB = join(AQUI, '..', 'hub', 'agy-hub.mjs');
@@ -342,6 +343,7 @@ function iniciarSupervisor(ocupados, vigia) {
       if (lim > 0) await verificarOciosos(lim, ocupados, console.log, vigiar ? vigia : null).catch(() => {});
       await limparOrfaos(console.log, ocupados).catch(() => {});
       if (vigiar) await vigia.passar();
+      if (vigiar) await avisarCaixa({ ocupado: vigia.ocupado }).catch(() => {}); // F3: item alto que o vigia não cobre avisa uma vez
     } finally { rodando = false; }
   }, 120000);
   iv.unref?.();

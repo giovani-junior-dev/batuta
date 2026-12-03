@@ -2,6 +2,19 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.40.0] - 2026-12-03
+
+### Added
+- **Single inbox in the portal.** One list with everything waiting for you, across all projects, including the ones that are off: browser request, blocked or exhausted demand, agent question, quota with no backup engine, delivery touching a protected area, SPEC or intent to approve and watchdog findings.
+  - Counter at the top, ordered by severity and age. **Seen** removes an item from the counter; it only leaves the list when the condition is gone.
+  - **Open** starts the project's Studio if needed and lands on the right demand.
+  - The Studio gets the same panel, filtered to the project.
+  - Push without duplicating the watchdog: what the watchdog already notifies stays with it; the inbox notifies agent questions and quota with no backup after the same wait, and only when the orchestrator is free.
+  - Texts are masked and shown as plain text.
+
+### Changed
+- **Default language follows the browser** (Portuguese, English or Spanish) in the portal and the Studio until you pick one.
+
 ## [0.39.0] - 2026-12-03
 
 ### Added

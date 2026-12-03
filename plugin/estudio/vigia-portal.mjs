@@ -12,6 +12,7 @@ import { autorizacao, fechadoPeloDono, motorParado } from '../hub/lib/resumo-est
 import { traduzir, txt } from '../hub/lib/vigia-textos.mjs';
 import { anexarJsonl, gravarJson, lerJson, lerJsonl } from '../hub/lib/util.mjs';
 import { anotar, avaliar, demandasAbertas, desmarcar, marcar, registrarAcao, registrarAviso, selo, tempos, vigiado } from '../hub/lib/vigia.mjs';
+import { caixaJaAvisou } from './caixa-portal.mjs';
 import { suaVez } from './painel-orq.mjs';
 
 const arq = (nome) => join(homeAgy(), nome);
@@ -109,6 +110,12 @@ export function criarVigia({ ocupados, ligar, parar, estudioAtivo, buscar = glob
   const guardar = () => { try { gravarJson(arq('vigia-memoria.json'), memoria); } catch { /* tenta na próxima */ } };
 
   async function avisarAchado(a, t) {
+    // F3: a caixa já mandou o push da cota sem reserva (mesma causa do motor fora do ar); o primeiro não se repete.
+    if (!memoria[a.projeto]?.itens?.[a.chave]?.avisado && caixaJaAvisou(a.projeto, a.chave)) {
+      memoria[a.projeto] = registrarAviso(memoria[a.projeto], a, true, relogio(), t);
+      registrar({ tipo: 'aviso', projeto: a.projeto, codigo: a.codigo, motivo: a.motivo, resultado: txt('res.caixa'), envios: [] });
+      return;
+    }
     const r = await avisar({ projeto: a.projeto, titulo: txt(`titulo.${['V4', 'V5'].includes(a.codigo) ? a.codigo : 'outro'}`, { projeto: a.projeto }), texto: a.motivo, gravidade: a.gravidade });
     memoria[a.projeto] = registrarAviso(memoria[a.projeto], a, r.ok || !r.configurado, relogio(), t);
     memoria[a.projeto].itens[a.chave].semCanal = !r.configurado;
@@ -147,9 +154,10 @@ export function criarVigia({ ocupados, ligar, parar, estudioAtivo, buscar = glob
     // Voltou ao ar por outro caminho (CLI, hook de sessão) depois da parada: deixa de estar pausado ou ocioso.
     if (s.estudioVivo && marca && marca.estado !== 'ligado' && Date.parse(s.estudioInicio) > Date.parse(marca.desde)) promover(nome, marca);
     const antes = memoria[nome] || {};
+    const volta = relogio(); // marca da volta: a caixa sabe que achado visto antes dela já não está de pé
     const achados = avaliar(s, antes, relogio(), t);
     memoria[nome] = anotar(antes, achados, relogio(), t);
-    vistos.set(nome, { achados, vigiado: vigiado(s) });
+    vistos.set(nome, { achados, vigiado: vigiado(s), ocupado: !!s.orq?.ocupado });
     for (const a of achados) {
       if (!antes.itens?.[a.chave]) registrar({ tipo: 'achado', projeto: nome, codigo: a.codigo, motivo: a.motivo });
       if (a.acao === 'avisar') { await avisarAchado(a, t); continue; }
@@ -160,6 +168,7 @@ export function criarVigia({ ocupados, ligar, parar, estudioAtivo, buscar = glob
       memoria[nome] = registrarAcao(memoria[nome], a, relogio());
       registrar({ tipo: 'acao', projeto: nome, codigo: a.codigo, acao: a.acao, motivo: a.motivo, resultado });
     }
+    memoria[nome] = { ...memoria[nome], volta };
   }
 
   async function volta(subida) {
@@ -192,11 +201,12 @@ export function criarVigia({ ocupados, ligar, parar, estudioAtivo, buscar = glob
       await passando;
       const lista = abertas(repo);
       if (!lista.length) return false;
-      memoria[nome] = anotar(memoria[nome] || {}, [], relogio());
+      const volta = memoria[nome]?.volta; // anotar devolve só itens e acordadas: a marca da volta (caixa) fica
+      memoria[nome] = { ...anotar(memoria[nome] || {}, [], relogio()), ...(volta === undefined ? {} : { volta }) };
       if (Object.entries(memoria[nome].itens).some(([k, m]) => k.startsWith('V4:') && m.avisado)) return false;
       const a = { codigo: 'V4', projeto: nome, gravidade: 'atencao', acao: 'avisar', chave: `V4:${nome}:ociosidade`, assinatura: null, motivo: txt('v4.ocio', { lista: lista.map((d) => `${d.slug} (${d.estado})`) }) };
       const t = tempos(ler('vigia.json', {}));
-      memoria[nome] = anotar(memoria[nome], [a], relogio(), t);
+      memoria[nome] = { ...anotar(memoria[nome], [a], relogio(), t), ...(volta === undefined ? {} : { volta }) };
       registrar({ tipo: 'achado', projeto: nome, codigo: 'V4', motivo: a.motivo });
       await avisarAchado(a, t);
       guardar();
@@ -207,6 +217,8 @@ export function criarVigia({ ocupados, ligar, parar, estudioAtivo, buscar = glob
       for (const m of Object.values(memoria)) for (const i of Object.values(m.itens || {})) if (i.semCanal) { delete i.ultimoAviso; delete i.semCanal; }
       guardar();
     },
+    /** O orquestrador do projeto estava ocupado na última volta? (a caixa segura o push, como o V4) */
+    ocupado: (nome) => !!vistos.get(nome)?.ocupado,
     estado(idioma = 'pt') {
       const projetos = {};
       for (const [n, v] of vistos) if (v.vigiado) projetos[n] = selo(memoria[n], v.achados);

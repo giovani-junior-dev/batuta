@@ -156,6 +156,7 @@ Um endereço para todos os projetos da máquina. Útil sobretudo na VPS, onde um
 - **Cota por projeto (Linux com systemd):** cada Estúdio roda na unidade `agy-projeto-<nome>` com teto de memória, CPU e processos (`team.json → estudio.limites { memoria: "16G", cpu: "600%", tarefas: 4096 }`). Parar encerra a unidade inteira. A cada 2 min, o portal encerra órfãos de projetos parados (`AGY_SDLC_ORFAOS=0` desliga).
 - **Vigia:** a cada 2 min o portal confere cada projeto: religa o Estúdio que caiu (e os ligados depois de um reinício), acorda o orquestrador parado quando o modo ausente ou a autonomia permitem e avisa o que espera você há mais de 15 min. O card mostra o selo do vigia. Projeto parado por você fica parado.
 - **Avisos:** **Ativar avisos neste aparelho** liga o Web Push no celular ou no computador; webhook opcional em `~/.agy-sdlc/avisos.json`. `agy-hub aviso --testar` confere. O aviso nunca leva token.
+- **Caixa de entrada:** contador no topo com tudo o que espera você em todos os projetos, inclusive os desligados; **Visto** tira do contador e **Abrir** liga o Estúdio na demanda certa. O Estúdio mostra o mesmo painel, filtrado no projeto.
 - **Ociosos:** o portal para o Estúdio de um projeto ocioso há 60 min (sem página aberta, sem demanda rodando ou aguardando aprovação, sem modo ausente, sem saída nos terminais). `AGY_SDLC_OCIOSO_MIN` muda o limite; `0` desliga. O projeto volta pelo Ligar, na mesma conversa.
 - Porta do portal: `--port` ou `AGY_SDLC_PORTAL_PORTA`. O Estúdio aceita a origem do portal sozinho.
 

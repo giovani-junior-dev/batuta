@@ -1,0 +1,18 @@
+.caixa-botao { position: relative; }
+.caixa-num { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--vermelho); color: #fff; font: 700 11px/18px 'JetBrains Mono', monospace; text-align: center; }
+.caixa-botao.tem { color: var(--texto); }
+.caixa-dlg { width: min(720px, calc(100vw - 32px)); }
+.caixa-dlg p { margin: 0 0 10px; }
+.caixa-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.caixa-item { display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--borda); border-left: 3px solid var(--borda-forte); background: rgba(255,255,255,.02); font-size: 13px; overflow-wrap: anywhere; }
+.caixa-item.alta { border-left-color: var(--vermelho); }
+.caixa-item.media { border-left-color: var(--ambar); }
+.caixa-item.baixa { border-left-color: var(--azul); }
+.caixa-item.visto { opacity: .72; }
+.caixa-cab { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.caixa-desde { margin-left: auto; font-size: 12px; }
+.caixa-g { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.caixa-g.alta { color: var(--vermelho); } .caixa-g.media { color: var(--ambar); } .caixa-g.baixa { color: var(--azul); }
+.caixa-item p { margin: 0; white-space: pre-wrap; }
+.caixa-item .acoes { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.caixa-vazio { padding: 12px 0; }
