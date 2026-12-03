@@ -38,7 +38,8 @@ Rode cada `stage` com Bash `run_in_background: true` (um estágio pode levar mai
 | `estado: aguardando_aprovacao` | Aplique a skill `aprovar`. Se passar: `approve --rubrica specs/<slug>/aprovacao.md`. Se não: `reject --gaps <json>`. |
 | `estado: bloqueado` | Leia `motivo_estado` e os `runs/` para diagnosticar. Se for **ambiguidade/bloqueio de agente**, corrija a SPEC ou a tarefa (dentro do intent) ou a `orientacao.md`, e depois `retomar`. Se for **thrash**, replaneje a tarefa uma vez e depois `retomar`. Se for **infra** (cota, agy fora, app não sobe, verify estourando), conserte o que alcança (porta, serviço) e `retomar`. Se não alcança, escale. |
 | `estado: esgotado` | Diagnostique. Se ainda há caminho dentro do intent, replaneje uma vez e rode `retomar --mais-tentativas 2`. Se não há, escale. |
-| `estado: concluido` | Grave a entrega no ai-memory e rode `HUB entregar <slug>`: a SPEC aprovada autoriza o merge na base (nunca `main`/`master`). Com `autonomia: "manual"` e o dono presente, pergunte antes e use `--confirmado`. Depois, siga para a próxima SPEC aprovada. |
+| `estado: concluido` | Grave a entrega no ai-memory e rode `HUB entregar <slug>`: a SPEC aprovada autoriza o merge na base (nunca `main`/`master`). Com `autonomia: "manual"` e o dono presente, pergunte antes e use `--confirmado`. Se barrar com "há commit novo depois da revisão", a demanda voltou ao review: rode `stage` e aprove de novo. Depois, siga para a próxima SPEC aprovada. |
+| `review` com `lentes:` no motivo | Foi um enxame: os gaps já vêm unidos, com a lente de cada um. As sugestões (`specs/<slug>/sugestoes.json`) são do dono: não viram trabalho nem gap por sua conta. |
 
 Entre estágios, mande ao dono no máximo uma linha de progresso (`build ok · review reprovou 1 gap → dev-2 refazendo`). Não peça licença.
 

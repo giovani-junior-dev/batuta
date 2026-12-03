@@ -5,6 +5,7 @@ import { lerJson, lerJsonl } from '../hub/lib/util.mjs';
 import { lerTeam } from '../hub/lib/pipeline.mjs';
 import { motorDe } from '../hub/lib/motores.mjs';
 import { listarEvidencias } from '../hub/lib/evidencias.mjs';
+import { LENTES } from '../hub/lib/revisao.mjs';
 import { acaoDaAtividade, acaoDoEvento } from '../hub/lib/acao.mjs';
 
 const NOME_MOTOR = { agy: 'agy', opencode: 'OpenCode' };
@@ -16,15 +17,27 @@ const PAPEL_ESTAGIO = { reviewer: 'review', tester: 'e2e', document: 'document' 
 // Modelo do card com o esforço: no agy o nível já vem no id ("gemini-4-hydrogen-high"); no OpenCode vai depois ("glm-5.3-flash · max").
 const comEsforco = (modelo, esforco) => (!modelo ? null : esforco && !String(modelo).endsWith(`-${esforco}`) ? `${modelo} · ${esforco}` : modelo);
 
-export function layoutPadrao(devs, comE2e, comDoc) {
+export function layoutPadrao(devs, comE2e, comDoc, lentes = []) {
   // Colunas: orquestrador (520) | devs + hub (460) | reviewer, tester, document (460), com corredor de 80 px para os fios.
   const colDev = 620, colRev = 1160, passo = 320;
   const pos = { orq: { x: 20, y: 20 }, hub: { x: colDev, y: 20 + devs.length * passo } };
   devs.forEach((d, i) => { pos[d] = { x: colDev, y: 20 + i * passo }; });
   pos.reviewer = { x: colRev, y: 20 };
-  if (comE2e) pos.tester = { x: colRev, y: 20 + passo };
-  if (comDoc) pos.document = { x: colRev, y: 20 + (comE2e ? 2 : 1) * passo };
+  // Enxame: as lentes empilham na coluna do reviewer, e o que vem depois passa para a coluna seguinte.
+  lentes.forEach((l, i) => { pos[l] = { x: colRev, y: 20 + (i + 1) * passo }; });
+  const colFim = lentes.length ? colRev + 540 : colRev, antes = lentes.length ? 0 : 1;
+  if (comE2e) pos.tester = { x: colFim, y: 20 + antes * passo };
+  if (comDoc) pos.document = { x: colFim, y: 20 + (comE2e ? antes + 1 : antes) * passo };
   return pos;
+}
+
+/** Lentes da revisão mais recente (agentes reviewer-<lente> com run nessa tentativa). */
+function lentesDaRevisao(runsDir) {
+  const tentativa = (run) => Number(/^review-(\d+)/.exec(run || '')?.[1] || 0);
+  const ids = LENTES.map((l) => `reviewer-${l}`);
+  const runs = Object.fromEntries(ids.map((id) => [id, tentativa(ultimoRun(runsDir, 'review', id))]));
+  const atual = Math.max(tentativa(ultimoRun(runsDir, 'review', 'reviewer')), ...Object.values(runs));
+  return ids.filter((id) => runs[id] && runs[id] === atual);
 }
 
 function ultimoRun(runsDir, estagio, agente) {
@@ -48,6 +61,7 @@ export function linhasDeEventos(ev) {
     else if (e.tipo === 'cutucada') out.push({ t: `${hora}  ⟳ ${e.motivo}`, tipo: 'aviso' });
     else if (e.tipo === 'relancado') out.push({ t: `${hora}  ⟳ relançado (${e.motivo})`, tipo: 'aviso' });
     else if (e.tipo === 'licoes') out.push({ t: `${hora}  ${e.motivo ? `lições não registradas: ${e.motivo}` : `lições registradas: ${e.registradas}`}`, tipo: e.motivo ? 'aviso' : 'meta' });
+    else if (e.tipo === 'revisao_mesmo_motor') out.push({ t: `${hora}  revisão no mesmo motor de quem construiu (${e.motor})`, tipo: 'aviso' });
     else if (e.tipo === 'controle') out.push({ t: `${hora}  ✉ orquestrador: ${String(e.texto || e.acao).slice(0, 140)}`, tipo: 'aviso' });
     else if (e.tipo === 'fim') out.push({ t: `${hora}  ✓ resultado: ${e.status}`, tipo: e.status === 'ok' ? 'ok' : 'aviso' });
     else if (e.tipo === 'erro') out.push({ t: `${hora}  ✗ ${e.fase}: ${e.erro}`, tipo: 'erro' });
@@ -133,12 +147,13 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   nos.push(comAcaoDoOrq(repo, { id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: orqEstado, status: STATUS[orqEstado], statusChave: orqEstado, w: 560, h: 420, linhas: [] }));
 
   const team = lerTeam(repo);
-  const agente = (id, papel, estagio, sub) => {
+  const agente = (id, papel, estagio, sub, extra = {}) => {
     const run = ultimoRun(runsDir, estagio, id);
     const base = run ? join(runsDir, run, id) : null;
     const st = base ? estadoAgente(base, p.estagio, estagio, rodando) : { ev: [], resultado: null, sessao: {}, estado: 'fila' };
     const linhas = linhasDeEventos(st.ev);
     nos.push({
+      ...extra, ...(st.ev.some((e) => e.tipo === 'revisao_mesmo_motor') ? { mesmoMotor: true } : {}),
       id, tipo: 'agente', papel, titulo: id, sub, motor: NOME_MOTOR[st.sessao.motor || motorDe(team, papel)] || 'agy', persona: `sdlc-${papel}`, estado: st.estado, status: STATUS[st.estado], statusChave: st.estado === 'ativo' && st.sessao.assumido ? 'assumido' : st.estado, assumido: st.estado === 'ativo' && !!st.sessao.assumido,
       run, w: 460, h: 290, modelo: comEsforco(st.sessao.modelo, st.sessao.esforco), pids: st.sessao.pids || [], pty: st.sessao.pty || null, sessionId: st.sessao.sessionId || null, modo: st.sessao.modo || (run ? 'acp' : null),
       linhas: linhas.slice(-6), passos: st.ev.filter((e) => e.tipo === 'passo').length,
@@ -157,6 +172,8 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   nos.push({ id: 'hub', tipo: 'hub', titulo: 'Hub', sub: `integração · ${p.branch}`, motor: 'node', persona: 'hub do agy-sdlc', estado: hubEstado === 'integrando' ? 'ativo' : hubEstado, status: STATUS[hubEstado], statusChave: hubEstado, w: 460, h: 150,
     linhas: p.historico.slice(-3).map((h) => ({ t: `${h.estagio} ${h.tentativa} · ${h.resultado} · ${String(h.motivo).slice(0, 60)}`, tipo: h.resultado === 'pass' ? 'ok' : h.resultado === 'fail' ? 'aviso' : 'erro' })) });
   agente('reviewer', 'reviewer', 'review', 'conformidade');
+  const lentes = lentesDaRevisao(runsDir);
+  for (const l of lentes) agente(l, 'reviewer', 'review', l.slice('reviewer-'.length), { lente: l.slice('reviewer-'.length) });
   if (comE2e) agente('tester', 'tester', 'e2e', 'playwright');
   if (comDoc) agente('document', 'document', 'document', 'histórico');
 
@@ -169,6 +186,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
     fios.push({ de: d, para: 'hub', ativo: rodando && p.estagio === 'build' && nos.find((n) => n.id === d)?.estado === 'ok' && hubEstado === 'integrando', rotulo: '' });
   }
   fios.push({ de: 'hub', para: 'reviewer', ativo: ativo('reviewer'), rotulo: ativo('reviewer') ? 'diff' : '' });
+  for (const l of lentes) fios.push({ de: 'hub', para: l, ativo: ativo(l), rotulo: ativo(l) ? 'diff' : '' });
   if (comE2e) fios.push({ de: 'reviewer', para: 'tester', ativo: ativo('tester'), rotulo: ativo('tester') ? 'app no ar' : '' });
   const ultimo = comDoc ? 'document' : comE2e ? 'tester' : 'reviewer';
   if (comDoc) fios.push({ de: comE2e ? 'tester' : 'reviewer', para: 'document', ativo: ativo('document'), rotulo: ativo('document') ? 'relatórios' : '' });
@@ -179,7 +197,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   let layout = {};
   let geral = {};
   try { const todos = lerJson(join(repo, '.agy-sdlc', 'estudio.json'), {}); layout = todos[slug] || {}; geral = todos['*'] || {}; } catch { layout = {}; }
-  const padrao = layoutPadrao(devs, comE2e, comDoc);
+  const padrao = layoutPadrao(devs, comE2e, comDoc, lentes);
   // Ordem: padrão → arranjo do projeto ('*') → o que foi salvo nesta demanda.
   for (const n of nos) Object.assign(n, padrao[n.id] || { x: 20, y: 20 }, geral[n.id] || {}, layout[n.id] || {});
 

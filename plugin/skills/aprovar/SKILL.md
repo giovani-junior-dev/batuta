@@ -19,6 +19,9 @@ Você é o último revisor. O reviewer e o tester agy já aprovaram, mas você n
 5. **Docs.** `docs/progress.md` tem a entrada desta demanda, `docs/cronograma.md` existe e `docs/bugs.md` registra as reprovações que houve.
 6. **Escopo.** Nada do "Não fazer" foi feito, e nada do intent ficou de fora.
 
+## Commit
+O `approve` grava a ponta da branch, e a entrega só sai dela. Depois da revisão só pode ter entrado texto e imagem em `docs/`. Se `HUB entregar` disser "há commit novo depois da revisão", a demanda já voltou ao `review`: rode `HUB stage <slug>` e aprove de novo.
+
 ## Decisão
 - **Tudo ok:** grave `specs/<slug>/aprovacao.md` com uma linha por item do checklist (ok + evidência) e rode `HUB approve <slug> --rubrica specs/<slug>/aprovacao.md`.
 - **Algo falhou:** grave os gaps `[{ "dono": "dev-N", "descricao": "o que corrigir e o que a SPEC pede", "evidencia": "arquivo:linha" }]` e rode `HUB reject <slug> --gaps <arq>`. A demanda volta ao build, com só os donos refazendo.

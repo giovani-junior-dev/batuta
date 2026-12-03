@@ -8,8 +8,9 @@ const dur = (a, b) => {
 };
 const dataHora = (iso) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
-export function gerarCronograma(repo, destino = join(repo, 'docs', 'cronograma.md')) {
-  const ev = lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl'));
+/** `extra`: eventos que ainda não foram gravados (a aprovação em curso). */
+export function gerarCronograma(repo, destino = join(repo, 'docs', 'cronograma.md'), extra = []) {
+  const ev = [...lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl')), ...extra];
   const porSlug = new Map();
   for (const e of ev) {
     if (!e.slug) continue;

@@ -19,6 +19,24 @@ export function reversoes(repo, base, slugs, dias = 90) {
   return porSlug;
 }
 
+/** Motores do último estágio do tipo que passou ("agy", "agy+opencode"), ou null (demanda de versão anterior). */
+const motoresDe = (h, estagio) => h.filter((x) => x.estagio === estagio && x.resultado === 'pass').pop()?.motores?.join('+') || null;
+
+/** Corte por motor: aprovação de primeira, tentativas e reversões de quem construiu ou revisou nele. */
+function corte(linhas, campo) {
+  const grupos = new Map();
+  for (const l of linhas.filter((x) => x[campo])) grupos.set(l[campo], [...(grupos.get(l[campo]) || []), l]);
+  return Object.fromEntries([...grupos].sort().map(([motor, ls]) => {
+    const fim = ls.filter((l) => l.estado === 'concluido');
+    return [motor, {
+      demandas: ls.length, concluidas: fim.length,
+      de_primeira: fim.length ? r1((fim.filter((l) => l.primeira).length / fim.length) * 100) : null,
+      tentativas_media: fim.length ? r1(fim.reduce((s, l) => s + l.tentativas, 0) / fim.length) : null,
+      revertidas: ls.filter((l) => l.revertida > 0).length,
+    }];
+  }));
+}
+
 /** Resumo e uma linha por demanda. */
 export function metricas(repo, team) {
   const ds = demandas(repo);
@@ -32,6 +50,7 @@ export function metricas(repo, team) {
       tentativas: d.tentativa_build || 1, reprovacoes, refeito: !!d.refeito_em,
       primeira: d.estado === 'concluido' && reprovacoes === 0 && (d.tentativa_build || 1) === 1,
       horas: r1(horas(d.criado, fim)), entregue: !!d.entrega, revertida: rev[d.slug] || 0,
+      motor_dev: motoresDe(h, 'build'), motor_reviewer: motoresDe(h, 'review'),
     };
   }).sort((a, b) => String(b.criado).localeCompare(String(a.criado)));
   const concluidas = linhas.filter((l) => l.estado === 'concluido');
@@ -45,6 +64,7 @@ export function metricas(repo, team) {
       horas_mediana: r1(mediana(concluidas.map((l) => l.horas))),
       revertidas, taxa_reversao: entregues.length ? r1((revertidas / entregues.length) * 100) : null,
     },
+    por_motor: { dev: corte(linhas, 'motor_dev'), reviewer: corte(linhas, 'motor_reviewer') },
     demandas: linhas,
   };
 }

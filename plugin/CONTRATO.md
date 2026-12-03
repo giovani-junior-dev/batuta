@@ -8,7 +8,7 @@ Fonte única dos formatos que ligam as peças: o orquestrador (Claude), o hub (N
 |---|---|---|---|---|
 | orquestrador | Claude | — | checkout principal (só `specs/`, `intent/`, `docs/` de plano) | intent, SPEC, tarefas, aprovação |
 | dev | agy | `sdlc-dev` | `.agy-sdlc/wt/<slug>/dev-<n>` (branch `feat/<slug>--dev-<n>`) | código + testes da sua tarefa, `resultado.json` |
-| reviewer | agy | `sdlc-reviewer` | `.agy-sdlc/wt/<slug>/integracao` (branch `feat/<slug>`), só leitura | `resultado.json` |
+| reviewer | agy | `sdlc-reviewer` | `.agy-sdlc/wt/<slug>/integracao` (branch `feat/<slug>`), só leitura | `resultado.json`. No enxame, um agente `reviewer-<lente>` por lente, no mesmo papel |
 | tester | agy | `sdlc-tester` + MCP playwright (`--caps devtools`) | mesma integração, app rodando | `resultado.json`; vídeo (`.webm`) e `trace.zip` em `runs/e2e-N/tester/playwright-mcp/`, abertos pelo card do tester no Estúdio (aba Resultado) |
 | document | agy | `sdlc-document` | mesma integração | `docs/progress.md`, `docs/decisions.md`, `docs/bugs.md`, `resultado.json` |
 
@@ -22,6 +22,7 @@ specs/<slug>/
   tarefas/dev-<n>.md   orquestrador: uma tarefa por dev (arquivos que ele pode tocar)
   orientacao.md        orquestrador (opcional): instrução extra para a próxima tentativa
   pipeline.json        hub (único escritor)
+  sugestoes.json       hub: sugestões da revisão que não bloqueiam (fora de commit automático)
   runs/<estagio>-<tentativa>/<papel>[-<n>]/
     prompt.md          hub: o que foi mandado ao agy
     resultado.json     agy: o resultado (formato abaixo)
@@ -51,7 +52,8 @@ docs/cronograma.md     hub: gerado de .agy-sdlc/eventos.jsonl
   "rede_permitida": ["127.0.0.1", "localhost"],
   "modelos": { "padrao": "gemini-4-hydrogen-medium", "dev": null, "reviewer": null, "tester": null, "document": null, "reservas": ["gemini-4-hydrogen-high", "gemini-3.8-flash-high"] },
   "esforco": { "padrao": null, "reviewer": "high" },
-  "licoes": { "ativo": true, "max": 20 }
+  "licoes": { "ativo": true, "max": 20 },
+  "revisao": { "cruzada": true, "enxame": "auto", "lentes": ["arquitetura", "testes", "seguranca"], "limite_linhas": 400, "limite_arquivos": 15 }
 }
 ```
 
@@ -68,6 +70,12 @@ docs/cronograma.md     hub: gerado de .agy-sdlc/eventos.jsonl
 `estudio.esforco_orq` (opcional): esforço do orquestrador (`low|medium|high|xhigh|max`). O Estúdio abre o Claude Code com `--effort <nível>`. Sem ele, vale o `effortLevel` do `~/.claude/settings.json` ou o `CLAUDE_CODE_EFFORT_LEVEL` do perfil.
 
 `licoes`: regras gerais do projeto aprendidas na revisão (`.agy-sdlc/licoes.json`, local, fora do git; versionado é ignorado). Entram como notas no prompt do dev, do reviewer e do tester das demandas iniciadas depois, no máximo `max`. `ativo: false` não coleta nem usa. Demanda que veio de gatilho externo não ensina.
+
+`revisao`: revisão cruzada e enxame.
+- `cruzada`: sem `motores.reviewer` definido, o reviewer roda num motor instalado, fora da pausa de cota e diferente do que construiu (a última sessão de build de cada dev). `motores.reviewer` definido vence. Se o motor escolhido falhar, a revisão é refeita no de sempre. Se quem revisou acabou sendo o mesmo motor do build, o evento `revisao_mesmo_motor` vai para o `.agy-sdlc/eventos.jsonl` e para o card.
+- `enxame`: `sempre`, `nunca` ou `auto` (passa de `limite_linhas` ou de `limite_arquivos`, sem contar a SPEC, o intent e os lockfiles). Além do `reviewer` (conformidade), roda em paralelo um `reviewer-<lente>` para cada item de `lentes`: `arquitetura`, `testes`, `seguranca`, `desempenho`. No motor automático, as lentes alternam os motores disponíveis.
+- O hub une os gaps e tira os duplicados (mesmo dono e mesma evidência, ou mesmo texto no mesmo arquivo). Uma lente com gap reprova tudo. Lente sem resultado repete como infra; esgotou, a revisão é erro de infraestrutura.
+- As sugestões vão, mascaradas, para `specs/<slug>/sugestoes.json`. No Estúdio, cada uma pode virar intent em rascunho, marcado `Sugestão:`. Só leva `Origem:` (texto de fora) se a demanda revisada veio de gatilho externo ou se o arquivo está versionado.
 
 `wt_dir` (opcional): pasta dos worktrees do time, relativa à raiz do repo. O padrão é `.agy-sdlc/wt`. Use uma pasta fora do repo quando o projeto varre todos os arquivos (por exemplo `tsc` com `"**/*.ts"`, `vitest` ou `eslint`), senão o código das outras branches entra no typecheck. Exemplo: `"wt_dir": "../wt-agy"`. O guard do orquestrador também barra edição à mão nessa pasta.
 
@@ -93,6 +101,7 @@ Comum: `{ "papel": "...", "status": "ok" | "bloqueado", "resumo": "...", "bloque
 
 - dev: `+ { "arquivos": ["caminho relativo"], "testes": { "comando": "...", "passou": true, "saida": "últimas linhas" } }`
 - reviewer: `+ { "veredito": "aprovado" | "reprovado", "itens": [{ "id": "A1", "status": "ok" | "falha", "evidencia": "arquivo:linha" }], "gaps": [{ "dono": "dev-1", "descricao": "...", "evidencia": "arquivo:linha" }], "licoes": ["..."] }`
+- reviewer de lente: `+ { "lente": "seguranca", "veredito": "aprovado" | "reprovado", "gaps": [...], "sugestoes": [{ "texto": "...", "evidencia": "arquivo:linha" }] }` (até 5 sugestões; não bloqueiam)
 - tester: `+ { "veredito": "aprovado" | "reprovado", "placar": "11/11", "criterios": [{ "id": "A1", "status": "ok" | "falha", "observado": "..." }], "gaps": [{ "dono": "dev-1", "descricao": "...", "passos": "..." }], "console_erros": [], "licoes": ["..."] }`
 - document: `+ { "arquivos": ["docs/progress.md", "..."] }`
 
@@ -107,10 +116,12 @@ Comum: `{ "papel": "...", "status": "ok" | "bloqueado", "resumo": "...", "bloque
   "slug": "todo", "adw": "feature", "estado": "rodando" | "aguardando_aprovacao" | "concluido" | "esgotado" | "bloqueado",
   "estagio": "build", "tentativa_build": 1,
   "estagios": ["build", "review", "e2e", "document", "aprovar"],
-  "historico": [{ "estagio": "build", "tentativa": 1, "resultado": "pass" | "fail" | "erro", "motivo": "...", "inicio": "ISO", "fim": "ISO", "run": "runs/build-1" }],
-  "branch": "feat/todo", "base": "main", "criado": "ISO", "atualizado": "ISO"
+  "historico": [{ "estagio": "build", "tentativa": 1, "resultado": "pass" | "fail" | "erro", "motivo": "...", "inicio": "ISO", "fim": "ISO", "run": "runs/build-1", "motores": ["agy"], "commit_revisado": "sha (só no review)" }],
+  "branch": "feat/todo", "base": "main", "commit_aprovado": "sha", "commit_entrega": "sha", "criado": "ISO", "atualizado": "ISO"
 }
 ```
+
+Commits: `commit_revisado` é o `HEAD` da integração no review; `commit_aprovado`, a ponta no `approve` (depois do cronograma); `commit_entrega`, o merge da base que o `entregar` fez e verificou. Entre a revisão e a aprovação só entra texto e imagem em `docs/` (md, txt, png, jpg, jpeg, gif, webp, mmd, pdf; mdx e svg passam pela revisão; arquivo comum, sem link nem executável); hook do projeto que ponha outra coisa nesse commit faz o estágio falhar com a causa; o `entregar` só sai de `commit_aprovado` ou `commit_entrega`. Fora disso: "há commit novo depois da revisão", e a demanda volta ao `review`, no máximo 2 vezes (`voltas_entrega`): na terceira fica `bloqueado` com o alerta `entrega_volta`. Entrega bloqueada por conflito (o motivo nomeia os arquivos) ou tempo do verify (o merge da base é desfeito; se não der, o motivo diz): `retomar` volta a `concluido`, para entregar de novo. No GitHub, o merge usa `--match-head-commit` com o commit conferido. Sobra não commitada em arquivo rastreado da integração vira patch em `specs/<slug>/runs/sobra-entrega-<data>.patch` (evento `sobra_entrega`; volta com `git apply`) antes de o `entregar` juntar a base; sem cópia, a entrega não anda e nada é descartado. Demanda de versão anterior, sem esses campos, é conferida só pelos que tiver.
 
 Transições:
 - `pass` → próximo estágio. Depois de `document`, vai para `aprovar` (estado `aguardando_aprovacao`).
@@ -140,7 +151,7 @@ Toda saída é uma linha JSON. Código de saída 0 = comando rodou (veja `ok`/`r
 | `controle <slug> <agente> tela\|mensagem\|cutucar\|relancar [--texto "..."]` | age num agente no meio do estágio: ver a tela/eventos, mandar orientação, cutucar ou relançar a sessão |
 | `parar <slug> --motivo "..."` | encerra o estágio em andamento (hub e agentes) e deixa a demanda `bloqueado`, para corrigir e `retomar` |
 | `alertas [slug] [--desde ISO] [--n 20]` | lista os alertas do time |
-| `entregar <slug> [--confirmado]` | merge na base depois dos gates (ver "Modo ausente" no README) |
+| `entregar <slug> [--confirmado]` | merge na base depois dos gates (ver "Modo ausente" no README). Commit novo depois da revisão barra e devolve a demanda ao `review` |
 | `ausente` / `presente` | liga/desliga o modo ausente |
 | `autonomia [--status\|--parar --motivo\|--modo plano\|manual]` | autonomia do plano: SPEC aprovada autoriza estágios, entrega na base (nunca main/master) e a próxima SPEC aprovada, sem perguntar |
 | `limpar <slug> [--forcar]` | remove os worktrees da demanda com segurança |
@@ -162,6 +173,7 @@ Todo evento que pede decisão do orquestrador vira um alerta: vai para `.agy-sdl
 | `caiu_teto` | erro | a sessão caiu mais vezes que o teto de relançamentos | vê o log do agy no run; `retomar` depois do estágio, ou `parar` |
 | `api` | erro | a API do modelo falhou mesmo com as tentativas | espera e retoma, ou troca `modelos.<papel>` no `team.json` |
 | `nao_abriu` | erro | a sessão do agy nem abriu | `doctor`; vê o log do agy no run |
+| `entrega_volta` | erro | a entrega achou código não revisado pela terceira vez | acha a causa (hook, commit à mão, processo), corrige e `retomar` |
 | `preparo` | erro | o `preparar` do worktree falhou | corrige o comando no `team.json` e retoma |
 | `tempo` | erro | passou do tempo máximo do papel | decide entre relançar e dividir a tarefa |
 | `caiu` | info | a sessão caiu e o hub relançou sozinho | só acompanha |

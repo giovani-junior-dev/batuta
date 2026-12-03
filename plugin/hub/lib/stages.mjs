@@ -4,18 +4,19 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { dirname, join } from 'node:path';
 import { rodarAgente } from './worker.mjs';
 import { estudioDoProjeto, rodarAgenteTui } from './worker-tui.mjs';
-import { adiamentos, commitar, garantirWorktree, integrar, sincronizar, voltarPara } from './git.mjs';
-import { promptDev, promptDocument, promptReviewer, promptTester } from './prompts.mjs';
+import { adiamentos, commitar, ehDocumento, foraDaBranch, garantirWorktree, head, integrar, sincronizar, voltarPara } from './git.mjs';
+import { promptDev, promptDocument, promptLente, promptReviewer, promptTester } from './prompts.mjs';
 import { agora, anexarJsonl } from './util.mjs';
 import { gerarCronograma } from './cronograma.mjs';
 import { prepararWorktree, raizWorktrees } from './worktrees.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
 import { origensPermitidas } from './acp.mjs';
-import { marcarForaDoAr, modeloDe, motorForaDoAr, motorReserva } from './motores.mjs';
+import { marcarForaDoAr, modeloDe, motorDe, motorForaDoAr, motorReserva } from './motores.mjs';
 import { alertar } from './alertas.mjs';
 import { evento } from './pipeline.mjs';
 import { empacotarEvidencias } from './evidencias.mjs';
 import { guardarLicoes, licoesDaDemanda } from './licoes.mjs';
+import { consolidar, deveEnxamear, escolhaAutomatica, falhasDe, gapsDe, gravarSugestoes, lentesDoEnxame, mascararGap, motorDaLente, motorDoReviewer, motoresDisponiveis, motoresDoBuild, motorUsado, tamanhoDoDiff } from './revisao.mjs';
 
 export const caminhos = (repo, slug) => {
   const wtBase = join(raizWorktrees(repo), slug);
@@ -254,40 +255,102 @@ export async function build(repo, p, team) {
     const donos = suspeitos.length ? suspeitos : ['*'];
     return { resultado: 'fail', motivo: 'verify da integração falhou', gaps: donos.map((dono) => ({ dono, descricao: `verify falhou depois do merge (${team.verify.cmd}):\n${vi.saida}` })), inicio, run, detalhes };
   }
-  return { resultado: 'pass', motivo: `${tarefas.length} dev(s) integrados; verify: ${vi.status}`, inicio, run, detalhes };
+  return { resultado: 'pass', motivo: `${tarefas.length} dev(s) integrados; verify: ${vi.status}`, inicio, run, detalhes, motores: motoresDoBuild(c.runs, tarefas.map((x) => `dev-${x.n}`), team) };
 }
 
 // ---------------------------------------------------------------- review / e2e / document
+// extra.nome: agente com id próprio no mesmo papel (lente); extra.run: run já escolhido; extra.pastaDividida: outros
+// agentes usam a integração agora, e o fim desta sessão não encerra os processos deles.
 async function agenteUnico(repo, p, team, papel, montarPrompt, extra = {}) {
   const c = caminhos(repo, p.slug);
   const inicio = agora();
   const t = p.tentativa_build;
-  const r = await executarComRepeticao(repo, team, p, c, p.estagio, papel, novoRun(c, p.estagio, t), (rr) => {
-    const runDir = runDirDe(c, rr, papel);
+  const nome = extra.nome || papel;
+  const r = await executarComRepeticao(repo, team, p, c, p.estagio, nome, extra.run || novoRun(c, p.estagio, t), (rr) => {
+    const runDir = runDirDe(c, rr, nome);
     return {
-      papel, nome: papel, cwd: c.integracao, runDir, ptyId: `${p.slug}.${rr}.${papel}`,
+      papel, nome, cwd: c.integracao, runDir, ptyId: `${p.slug}.${rr}.${nome}`, pastaDividida: !!extra.pastaDividida,
       prompt: montarPrompt({ c, runDir, resultado: join(runDir, 'resultado.json') }),
       permissoes: { ...permBase(repo, team), escrita: [runDir, ...(extra.escrita || [])], mcp: team.mcp[papel] || [], ...(extra.rede ? { rede: extra.rede } : {}), ...(extra.origens ? { origens: extra.origens } : {}) },
       watchdog: team.watchdog, ...modeloDe(team, papel), aoTerminar: extra.aoTerminar,
     };
   });
   const run = r.run;
-  if (!r.ok) return { resultado: ERROS_INFRA.test(r.erro) ? 'erro' : 'fail', motivo: `${papel}: ${r.erro}`, inicio, run, gaps: [] };
-  if (r.resultado.status === 'bloqueado') return { resultado: 'erro', motivo: `${papel} bloqueado: ${r.resultado.bloqueio || r.resultado.resumo}`, inicio, run };
+  if (!r.ok) return { resultado: ERROS_INFRA.test(r.erro) ? 'erro' : 'fail', motivo: `${nome}: ${r.erro}`, inicio, run, gaps: [] };
+  if (r.resultado.status === 'bloqueado') return { resultado: 'erro', motivo: `${nome} bloqueado: ${r.resultado.bloqueio || r.resultado.resumo}`, inicio, run };
   return { r: r.resultado, inicio, run };
 }
 
+/**
+ * Um revisor no motor escolhido pelo hub. O motor de sempre é o reserva, se não estiver em pausa: se o escolhido falhar
+ * (API, não abre, cai, estoura o tempo), a revisão é refeita nele em vez de parar a demanda por causa de um motor que o
+ * dono não pediu. O que não abre ou cai entra em pausa, para as próximas revisões não pagarem de novo.
+ */
+async function revisor(repo, p, team, motor, montarPrompt, extra) {
+  const padrao = motorDe(team, 'reviewer');
+  if (motor === padrao) return agenteUnico(repo, p, team, 'reviewer', montarPrompt, extra);
+  const temReserva = !motorForaDoAr(repo, padrao);
+  const cruzado = { ...team, motores: { ...team.motores, reviewer: motor, ...(temReserva ? { reserva: padrao } : {}) } };
+  const a = await agenteUnico(repo, p, cruzado, 'reviewer', montarPrompt, extra);
+  if (a.r || a.resultado !== 'erro' || !temReserva || /bloqueado:|api do modelo/.test(a.motivo)) return a;
+  if (!/tempo_maximo/.test(a.motivo)) marcarForaDoAr(repo, motor, a.motivo);
+  return agenteUnico(repo, p, team, 'reviewer', montarPrompt, { ...extra, run: null });
+}
+
+/** Revisão: conformidade sempre (agente `reviewer`); em demanda grande ou sensível, as lentes em paralelo (`reviewer-<lente>`). */
 export async function review(repo, p, team) {
-  encerrarProcessosEm(caminhos(repo, p.slug).integracao); // sobras de estágio anterior seguram arquivos (EPERM)
+  const c = caminhos(repo, p.slug);
+  const solto = foraDaBranch(c.integracao, p.branch);
+  if (solto) return { resultado: 'erro', motivo: solto, inicio: agora() };
+  encerrarProcessosEm(c.integracao); // sobras de estágio anterior seguram arquivos (EPERM)
   const tarefas = lerTarefas(repo, p.slug);
-  const a = await agenteUnico(repo, p, team, 'reviewer', ({ c, resultado }) =>
-    promptReviewer({ slug: p.slug, wt: c.integracao, spec: c.spec, base: p.base, tarefas, licoes: licoesDaDemanda(repo, p.slug, team), resultado }));
-  if (!a.r) return a;
-  guardarLicoes(repo, team, a.r.licoes, { slug: p.slug, run: a.run, papel: 'reviewer' }, runDirDe(caminhos(repo, p.slug), a.run, 'reviewer'));
-  const falhas = (a.r.itens || []).filter((i) => i.status === 'falha').length;
-  if (a.r.veredito === 'aprovado' && !falhas) return { resultado: 'pass', motivo: `revisão aprovada (${(a.r.itens || []).length} itens)`, inicio: a.inicio, run: a.run };
-  const gaps = (a.r.gaps || []).length ? a.r.gaps : [{ dono: '*', descricao: `revisão reprovou ${falhas} item(ns) sem gap detalhado: ${a.r.resumo}` }];
-  return { resultado: 'fail', motivo: `revisão reprovada: ${gaps.length} gap(s)`, gaps, inicio: a.inicio, run: a.run };
+  const devs = tarefas.map((t) => `dev-${t.n}`);
+  const licoes = licoesDaDemanda(repo, p.slug, team);
+  const commit_revisado = head(c.integracao);
+  const doBuild = motoresDoBuild(c.runs, devs, team);
+  const disponiveis = motoresDisponiveis(repo);
+  const escolhido = motorDoReviewer(team, doBuild, disponiveis);
+  const lentes = deveEnxamear(team, tamanhoDoDiff(c.integracao, p.base, p.slug), false) ? lentesDoEnxame(team) : [];
+  const run = novoRun(c, p.estagio, p.tentativa_build);
+  const dividida = lentes.length > 0;
+  // Erro numa lente (disco, EPERM) vira resultado de infra dela: as outras são aguardadas antes de o estágio soltar a trava.
+  const res = await emLotes([null, ...lentes].map((lente, i) => ({ lente, i })), Math.max(1, team.max_paralelo || 1), async ({ lente, i }) => {
+    const nome = lente ? `reviewer-${lente}` : 'reviewer';
+    const ficha = { nome, lente: lente || 'conformidade' };
+    try {
+      const a = await revisor(repo, p, team, motorDaLente(team, i, escolhido, disponiveis), ({ resultado }) => {
+        const o = { slug: p.slug, wt: c.integracao, spec: c.spec, base: p.base, tarefas, licoes, dividida, resultado };
+        return lente ? promptLente(lente, o) : promptReviewer(o);
+      }, { nome, run, pastaDividida: dividida });
+      return { ...a, ...ficha, motor: motorUsado(runDirDe(c, a.run, nome)) };
+    } catch (e) { return { ...ficha, resultado: 'erro', motivo: `infra: ${nome}: ${e.message}`, inicio: agora(), run, motor: null }; }
+  });
+  if (dividida) encerrarProcessosEm(c.integracao); // sobras das lentes
+  const a = res[0];
+  // Lente que não entregou nunca aprova por omissão: a revisão inteira para (infra, ou agente bloqueado).
+  const semResultado = res.find((x) => !x.r && (x.lente !== 'conformidade' || x.resultado === 'erro'));
+  if (semResultado) return { resultado: 'erro', motivo: semResultado.motivo, inicio: a.inicio, run: semResultado.run };
+  const motores = [...new Set(res.map((x) => x.motor).filter(Boolean))].sort();
+  const fecho = { inicio: a.inicio, run: a.run, commit_revisado, motores };
+  if (!a.r) return { ...fecho, resultado: a.resultado, motivo: a.motivo, gaps: a.gaps };
+  if (escolhaAutomatica(team) && doBuild.includes(a.motor)) {
+    anexarJsonl(join(runDirDe(c, a.run, 'reviewer'), 'eventos.jsonl'), { tipo: 'revisao_mesmo_motor', motor: a.motor });
+    evento(repo, { slug: p.slug, tipo: 'revisao_mesmo_motor', estagio: 'review', tentativa: p.tentativa_build, run: a.run, motor: a.motor });
+  }
+  guardarLicoes(repo, team, a.r.licoes, { slug: p.slug, run: a.run, papel: 'reviewer' }, runDirDe(c, a.run, 'reviewer'));
+  const itens = (a.r.itens || []).length;
+  if (lentes.length) {
+    const { aprovado, gaps, sugestoes, cortados } = consolidar(res.map((x) => ({ lente: x.lente, resultado: x.r })), devs);
+    try { gravarSugestoes(repo, p.slug, a.run, sugestoes); } catch (e) { evento(repo, { slug: p.slug, tipo: 'sugestoes', erro: e.message }); }
+    const quem = res.map((x) => x.lente).join(', ');
+    if (aprovado) return { ...fecho, resultado: 'pass', motivo: `revisão aprovada (${itens} itens; lentes: ${quem})` };
+    return { ...fecho, resultado: 'fail', motivo: `revisão reprovada: ${gaps.length} gap(s)${cortados ? ` e mais ${cortados} além do limite, fora da lista` : ''} (lentes: ${quem})`, gaps };
+  }
+  const falhas = falhasDe(a.r);
+  const meus = gapsDe(a.r);
+  if (a.r.veredito === 'aprovado' && !falhas && !meus.length) return { ...fecho, resultado: 'pass', motivo: `revisão aprovada (${itens} itens)` };
+  const gaps = (meus.length ? meus : [{ dono: '*', descricao: `revisão reprovou ${falhas} item(ns) sem gap detalhado: ${a.r.resumo}` }]).map((g) => mascararGap(g, devs));
+  return { ...fecho, resultado: 'fail', motivo: `revisão reprovada: ${gaps.length} gap(s)`, gaps };
 }
 
 function matarArvore(proc) {
@@ -357,13 +420,17 @@ function guardarPlaywright(cwd, runDir) {
 
 export async function documentar(repo, p, team) {
   const c = caminhos(repo, p.slug);
+  const solto = foraDaBranch(c.integracao, p.branch);
+  if (solto) return { resultado: 'erro', motivo: solto, inicio: agora() };
   encerrarProcessosEm(c.integracao); // sobras de estágio anterior seguram arquivos (EPERM)
   const a = await agenteUnico(repo, p, team, 'document', ({ c: cc, resultado }) =>
     promptDocument({ slug: p.slug, wt: cc.integracao, spec: cc.spec, base: p.base, runsDir: cc.runs, resultado }), { escrita: [join(c.integracao, 'docs')] });
   if (!a.r) return a;
   gerarCronograma(repo, join(c.integracao, 'docs', 'cronograma.md'));
-  const cm = commitar(c.integracao, `docs(${p.slug}): progresso, decisões e cronograma`);
-  return { resultado: 'pass', motivo: `documentação: ${cm.arquivos.join(', ') || 'sem mudanças'}`, inicio: a.inicio, run: a.run };
+  // Já revisado: daqui em diante só entra texto e imagem em docs/ (a entrega barra o resto).
+  const cm = commitar(c.integracao, `docs(${p.slug}): progresso, decisões e cronograma`, { so: ehDocumento(c.integracao) });
+  if (cm.fora.length) evento(repo, { slug: p.slug, tipo: 'sobra', estagio: 'document', arquivos: cm.fora.slice(0, 50) });
+  return { resultado: 'pass', motivo: `documentação: ${cm.arquivos.join(', ') || 'sem mudanças'}${cm.fora.length ? `; fora do commit (só texto e imagem em docs/ entram depois da revisão): ${cm.fora.slice(0, 10).join(', ')}` : ''}`, inicio: a.inicio, run: a.run };
 }
 
 export const ESTAGIOS = { build, review, e2e, document: documentar };

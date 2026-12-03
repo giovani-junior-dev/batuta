@@ -104,7 +104,7 @@ test('motores: cota/API do agy esgotada → a tarefa refaz no motor reserva e o 
   g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
   g('branch', 'dev');
   mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
-  writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ pr_base: 'dev', execucao: 'acp', verify: { cmd: '' }, motores: { padrao: 'agy', reserva: 'opencode' }, modelos: { agy: { padrao: 'gemini-x', reservas: [] } } }));
+  writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ pr_base: 'dev', execucao: 'acp', verify: { cmd: '' }, motores: { padrao: 'agy', reserva: 'opencode' }, modelos: { agy: { padrao: 'gemini-x', reservas: [] } }, revisao: { cruzada: false } })); // sem a escolha da revisão cruzada (F5): aqui o teste é o reserva do executar
   mkdirSync(join(repo, 'specs', 'x', 'tarefas'), { recursive: true });
   writeFileSync(join(repo, 'specs', 'x', 'SPEC.md'), '# SPEC\n');
   writeFileSync(join(repo, 'specs', 'x', 'tarefas', 'dev-1.md'), '# dev-1\n');

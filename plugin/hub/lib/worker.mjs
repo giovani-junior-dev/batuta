@@ -35,6 +35,11 @@ function validarResultado(arq, papel) {
  * @returns {Promise<{ ok: boolean, resultado?: object, erro?: string, sessionId?: string }>}
  */
 export async function rodarAgente(o) {
+  const abertos = [];
+  try { return await rodarSessao(o, abertos); } finally { for (const c of abertos) if (c.vivo) c.kill(); } // erro no meio (disco cheio, EPERM) não deixa o processo do agente vivo
+}
+
+async function rodarSessao(o, abertos) {
   const { papel, nome, cwd, runDir } = o;
   const wd = { sem_evento_min: 8, cutucadas: 2, relancamentos: 2, max_min: 90, ...(o.watchdog || {}) };
   const eventos = join(runDir, 'eventos.jsonl');
@@ -93,6 +98,7 @@ export async function rodarAgente(o) {
       }
     });
     sessao.pids.push(c.proc.pid);
+    abertos.push(c);
     return c;
   };
 
@@ -104,7 +110,7 @@ export async function rodarAgente(o) {
     Object.assign(sessao, extra);
     gravarJson(join(runDir, 'sessao.json'), sessao);
     cliente.kill();
-    const sobra = encerrarProcessosEm(cwd); // processos que o agente deixou rodando no worktree
+    const sobra = o.pastaDividida ? [] : encerrarProcessosEm(cwd); // processos que o agente deixou rodando no worktree (dividida: o estágio limpa no fim)
     if (sobra.length) anexarJsonl(eventos, { tipo: 'limpeza', encerrados: sobra.length, exemplos: sobra.slice(0, 3).map((p) => p.cmd) });
   };
 
