@@ -174,6 +174,18 @@ Pedidos de fora viram intent em **rascunho** (`Status: draft`). Nada roda até v
 - **Cron ou alerta:** `agy-hub gatilho texto --titulo "..." --texto "..." --origem cron --ref <id único>`.
 - **Webhook:** `POST /api/gatilho` no Estúdio, com o token, corpo `{ "titulo", "texto", "origem", "ref" }`. Responde 201 quando cria e 200 quando o `ref` já existia.
 
+## 5c. Vigia da esteira e avisos
+
+O portal vigia todos os projetos a cada 2 min. Religa o Estúdio que caiu, acorda o orquestrador parado quando há trabalho já autorizado e avisa você quando algo espera a sua resposta ou quando não conseguiu destravar. Depois de um reinício da VPS, religa o que estava ligado.
+
+- **Parar de propósito:** o botão Parar do portal tira o projeto do vigia. `agy-hub estudio --parar` só pausa: volta a valer quando o Estúdio voltar. `systemctl --user stop agy-projeto-<nome>` conta como queda, e o vigia religa.
+- **Ociosidade:** o Estúdio ocioso com demanda aberta só desliga depois de um aviso, e não é religado sozinho (volta quando a VPS reinicia).
+- **Avisos no celular e no computador:** no portal, **Vigia → Ativar avisos neste aparelho**, e depois **Testar aviso**. Cada aparelho é ativado uma vez, pelo endereço https. No iPhone, primeiro adicione o portal à Tela de Início e abra por lá; na primeira vez, cole o link do portal (ou só o token de `~/.agy-sdlc/portal.json`) no campo que aparece, porque o app não divide o armazenamento com o Safari. O serviço de push do navegador (Google, Mozilla, Apple ou Microsoft) entrega a mensagem cifrada; ela leva projeto e motivo, nunca token.
+- **Webhook (opcional):** só pelo arquivo `~/.agy-sdlc/avisos.json`, campo `"webhook": "https://..."`. Recebe um POST JSON por aviso (formato no `CONTRATO.md`). Não apague o campo `vapid`: trocar a chave perde todos os aparelhos.
+- **Testar pelo terminal:** `node <plugin>/hub/agy-hub.mjs aviso --testar`.
+- **Tempos:** `~/.agy-sdlc/vigia.json`, só o que quiser mudar. Padrões: `{ "orq_morto_min": 2, "orq_parado_min": 10, "espera_dono_min": 15, "repetir_h": 4, "esperas_min": [2, 5, 15], "estavel_min": 30, "travado_min": 10, "teto_acordadas": 6, "teto_janela_min": 10 }`.
+- **Registro:** `~/.agy-sdlc/vigia.jsonl` (os últimos 20 aparecem no painel do portal). Para desligar o vigia: `AGY_SDLC_VIGIA=0` no `~/.profile` e reiniciar o portal.
+
 ## 6. Problemas conhecidos
 
 | Sintoma | Causa | Correção |

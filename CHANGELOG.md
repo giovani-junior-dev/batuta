@@ -2,6 +2,21 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.38.0] - 2026-12-03
+
+### Adicionado
+- **Vigia da esteira no portal.** A cada 2 minutos o portal confere cada projeto e tenta destravar sozinho antes de chamar você. É código fixo, sem modelo e sem gastar cota.
+  - Estúdio que caiu é religado. Depois de um reinício da VPS, os projetos que estavam ligados voltam sozinhos. Quando você para um projeto, ele fica parado.
+  - Orquestrador parado com demanda em andamento é acordado com um resumo do estado, se o modo ausente ou a autonomia do plano permitir. Com você presente e sem autonomia, o vigia só avisa.
+  - O que espera por você há mais de 15 minutos (pedido do navegador, demanda bloqueada, intent ou SPEC por aprovar) gera aviso, repetido a cada 4 horas enquanto durar.
+  - Cada card do portal mostra o selo do vigia (em dia, agindo, avisou) e um painel com os últimos registros.
+- **Avisos fora do Estúdio.** Web Push no celular ou no computador, pelo botão "Ativar avisos neste aparelho" do portal, e webhook opcional para integrar outro sistema ou um aplicativo futuro. O aviso nunca leva token nem segredo.
+- **Despertador do orquestrador.** `agy-hub despertar --em +20m --nota "..."` agenda uma retomada. Em vez de ficar esperando, o orquestrador agenda e encerra o turno.
+- **Textos em inglês, português e espanhol** para o vigia, os avisos e o despertador. Cada aparelho recebe o aviso no idioma em que foi ativado.
+
+### Corrigido
+- **A máscara de segredos não come mais o parêntese final** quando o segredo está no fim de um trecho entre parênteses.
+
 ## [0.37.0] - 2026-12-02
 
 ### Adicionado

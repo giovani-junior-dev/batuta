@@ -2,6 +2,21 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.38.0] - 2026-12-03
+
+### Added
+- **Line watchdog in the portal.** Every 2 minutes the portal checks each project and tries to unblock it on its own before calling you. It is fixed code, with no model and no quota spent.
+  - A Studio that went down is restarted. After a VPS reboot, the projects that were on come back by themselves. When you stop a project, it stays stopped.
+  - A stopped orchestrator with a demand in progress is woken up with a state summary, if away mode or plan autonomy allows. With you present and no autonomy, the watchdog only notifies.
+  - Anything waiting for you for more than 15 minutes (browser request, blocked demand, intent or SPEC to approve) sends a notice, repeated every 4 hours while it lasts.
+  - Each portal card shows the watchdog badge (up to date, acting, notified) and a panel with the latest entries.
+- **Notices outside the Studio.** Web Push on phone or computer, through the portal's "Enable notices on this device" button, and an optional webhook to plug in another system or a future app. A notice never carries a token or secret.
+- **Orchestrator alarm clock.** `agy-hub despertar --em +20m --nota "..."` schedules a resume. Instead of waiting, the orchestrator schedules and ends its turn.
+- **English, Portuguese and Spanish texts** for the watchdog, notices and alarm clock. Each device gets notices in the language it was enabled in.
+
+### Fixed
+- **Secret masking no longer eats the closing parenthesis** when the secret sits at the end of a parenthesized span.
+
 ## [0.37.0] - 2026-12-02
 
 ### Added

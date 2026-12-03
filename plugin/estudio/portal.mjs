@@ -17,6 +17,7 @@ import { sistema } from '../hub/lib/sistema.mjs';
 import { pararEstudio, varrerOrfaos } from '../hub/lib/unidade.mjs';
 import { arquivoModulo, carregarRotas, paginaComModulos } from './modulos.mjs';
 import { estudioAtivo } from './server.mjs';
+import { criarVigia, desmarcarLigado, marcarLigado, marcarOcioso } from './vigia-portal.mjs';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
 const HUB = join(AQUI, '..', 'hub', 'agy-hub.mjs');
@@ -24,6 +25,8 @@ const PAGINA = join(AQUI, 'public', 'portal.html');
 export const arqPortal = () => join(homeAgy(), 'portal.json');
 const ESTATICOS_PORTAL = {
   '/monitor.js': { arq: 'monitor.js', tipo: 'text/javascript; charset=utf-8' },
+  '/sw.js': { arq: 'sw.js', tipo: 'text/javascript; charset=utf-8' },
+  '/app.webmanifest': { arq: 'app.webmanifest', tipo: 'application/manifest+json; charset=utf-8' },
   '/marcas/batuta.svg': { arq: join('marcas', 'batuta.svg'), tipo: 'image/svg+xml' },
   '/marcas/claude.svg': { arq: join('marcas', 'claude.svg'), tipo: 'image/svg+xml' },
   '/marcas/antigravity.svg': { arq: join('marcas', 'antigravity.svg'), tipo: 'image/svg+xml' },
@@ -97,6 +100,7 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
   const autorizado = (req, url) => origemOk(req) && iguais(req.headers['x-portal-token'] || url.searchParams.get('t'), token);
   const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
   const ocupados = new Set(); // ligar/parar em andamento, por projeto
+  const vigia = criarVigia({ ocupados, ligar, parar, estudioAtivo });
 
   const lerCorpo = (req) => new Promise((ok) => { let s = ''; req.on('data', (d) => { s += d; if (s.length > 20000) req.destroy(); }); req.on('end', () => { try { ok(JSON.parse(s || '{}')); } catch { ok({}); } }); });
   /** Cria o projeto (`agy-hub novo`, em outro processo: clone e adopt não travam o portal), registra e liga. */
@@ -109,6 +113,7 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
       if (!r.ok) return json(res, 400, { erro: r.erro || 'falhou' });
       const nomeReg = registrarProjeto(r.repo);
       const l = await ligar(r.repo);
+      if (l.ok) marcarLigado(nomeReg);
       return json(res, l.ok ? 200 : 500, { etapa: 'pronto', base: r.base, ...(l.ok ? {} : { erro: `projeto criado em ${r.repo}, mas o Estúdio não subiu: ${l.erro}` }), projeto: await resumo(nomeReg, r.repo) });
     } finally { ocupados.delete(nome); }
   };
@@ -121,7 +126,7 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
     return repo ? { nome: m[1], repo, resto: m[2] ?? null } : null;
   };
 
-  const modulos = await carregarRotas(pastaRotas, { porta, json, lerCorpo, ocupados, ligar, parar, resumo });
+  const modulos = await carregarRotas(pastaRotas, { porta, json, lerCorpo, ocupados, ligar, parar, resumo, vigia });
   const srv = createServer(async (req, res) => {
     // Alvo inválido ("//") faz new URL lançar; sem isto a exceção derruba o portal e todos os projetos.
     const url = urlDoPedido(req, porta);
@@ -164,6 +169,7 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
           ocupados.add(ma[1]);
           try {
             const prev = await previaApagar(repo);
+            desmarcarLigado(ma[1]);
             parar(repo);
             await new Promise((ok) => setTimeout(ok, 1500)); // o Estúdio e os terminais soltam os arquivos
             return json(res, 200, { ...(await apagarProjeto(ma[1], repo)), deployKeys: prev.deployKeys });
@@ -211,7 +217,9 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
           if (ocupados.has(m[1])) return json(res, 409, { erro: 'já tem uma ação em andamento neste projeto' });
           ocupados.add(m[1]);
           try {
+            if (m[2] === 'parar') desmarcarLigado(m[1]); // o dono quis parar: o vigia não religa
             const r = m[2] === 'ligar' ? await ligar(repo) : parar(repo);
+            if (m[2] === 'ligar' && r.ok) marcarLigado(m[1]);
             return json(res, r.ok ? 200 : 500, { ...r, projeto: await resumo(m[1], repo) });
           } finally { ocupados.delete(m[1]); }
         }
@@ -267,7 +275,7 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
 
   await new Promise((ok, falha) => { srv.once('error', falha); srv.listen(porta, '127.0.0.1', ok); });
   const url = `http://127.0.0.1:${porta}/?t=${token}`;
-  const supervisor = iniciarSupervisor(ocupados);
+  const supervisor = iniciarSupervisor(ocupados, vigia);
   if (process.env.AGY_SDLC_ESTUDIO_REGISTRAR !== '0') gravarJson(arqPortal(), { url, porta, pid: process.pid, inicio: new Date().toISOString() }, { privado: true });
   const fechar = () => { if (supervisor) clearInterval(supervisor); srv.close(); };
   process.once('SIGINT', () => { fechar(); process.exit(0); });
@@ -289,7 +297,7 @@ export async function portalAtivo() {
  * terminais) há `limiteMin` minutos. Libera a RAM do orquestrador e dos agentes; o projeto volta pelo Ligar, na
  * mesma conversa. Portal: AGY_SDLC_OCIOSO_MIN (padrão 60; 0 desliga), verificado a cada 2 min.
  */
-export async function verificarOciosos(limiteMin, ocupados = new Set(), log = console.log) {
+export async function verificarOciosos(limiteMin, ocupados = new Set(), log = console.log, vigia = null) {
   const parados = [];
   if (!(limiteMin > 0)) return parados;
   for (const [nome, repo] of Object.entries(listarProjetos())) {
@@ -300,6 +308,10 @@ export async function verificarOciosos(limiteMin, ocupados = new Set(), log = co
     let o;
     try { o = await (await fetch(`http://127.0.0.1:${ativo.porta}/api/ocioso`, { headers: { 'x-estudio-token': t }, signal: AbortSignal.timeout(5000) })).json(); } catch { continue; }
     if (!o?.ocioso || !(o.min >= limiteMin)) continue;
+    // Com demanda aberta, o dono é avisado antes; se seguir ocioso, para na próxima volta.
+    if (await vigia?.antesDeOciar(nome, repo)) continue;
+    if (ocupados.has(nome)) continue;
+    marcarOcioso(nome, repo);
     parar(repo);
     parados.push(nome);
     log(`${new Date().toISOString()} portal: ${nome} parado por ociosidade (${o.min} min)`);
@@ -308,19 +320,28 @@ export async function verificarOciosos(limiteMin, ocupados = new Set(), log = co
 }
 
 /** R3: encerra processos órfãos de projetos parados (Linux). Desliga com AGY_SDLC_ORFAOS=0. */
-export async function limparOrfaos(log = console.log) {
+export async function limparOrfaos(log = console.log, ocupados = new Set()) {
   if (process.env.AGY_SDLC_ORFAOS === '0') return [];
   const projetos = listarProjetos();
   const vivos = new Set();
   for (const [n, repo] of Object.entries(projetos)) if (await estudioAtivo(repo)) vivos.add(n);
+  for (const n of ocupados) vivos.add(n); // subindo agora: os processos dele ainda não são órfãos
   return varrerOrfaos(projetos, vivos, { matar: true, log });
 }
 
-function iniciarSupervisor(ocupados) {
+function iniciarSupervisor(ocupados, vigia) {
   const lim = process.env.AGY_SDLC_OCIOSO_MIN === undefined ? 60 : Number(process.env.AGY_SDLC_OCIOSO_MIN);
-  const iv = setInterval(() => {
-    if (lim > 0) verificarOciosos(lim, ocupados).catch(() => {});
-    limparOrfaos().catch(() => {});
+  const vigiar = process.env.AGY_SDLC_VIGIA !== '0';
+  if (vigiar) vigia.passar({ subida: true });
+  let rodando = false;
+  const iv = setInterval(async () => {
+    if (rodando) return;
+    rodando = true;
+    try {
+      if (lim > 0) await verificarOciosos(lim, ocupados, console.log, vigiar ? vigia : null).catch(() => {});
+      await limparOrfaos(console.log, ocupados).catch(() => {});
+      if (vigiar) await vigia.passar();
+    } finally { rodando = false; }
   }, 120000);
   iv.unref?.();
   return iv;

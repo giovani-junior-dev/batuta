@@ -1,0 +1,11 @@
+{
+  "id": "/",
+  "name": "Batuta",
+  "short_name": "Batuta",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090c11",
+  "theme_color": "#090c11",
+  "icons": [{ "src": "/marcas/batuta.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

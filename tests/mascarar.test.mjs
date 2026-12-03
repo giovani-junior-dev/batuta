@@ -17,6 +17,15 @@ test('mascarar: texto comum fica como está', () => {
   assert.equal(mascarar(null), ''); assert.equal(mascarar(undefined), '');
 });
 
+test('mascarar: o parêntese ou colchete que fecha o texto em volta fica; o que faz parte do segredo não sobra', () => {
+  const s = 'Zq9' + 'x7Kp2mLw8vRt4';
+  assert.equal(mascarar(`demanda bloqueada (token=${s})`), 'demanda bloqueada (token=***)');
+  assert.equal(mascarar(`falhou (cmd --token ${s})`), 'falhou (cmd --token ***)');
+  assert.equal(mascarar(`[senha: ${s}]`), '[senha: ***]');
+  assert.equal(mascarar(`((API_KEY=${s}))`), '((API_KEY=***))');
+  for (const t of [`token=${s}(x)`, `senha=ab(${s})`, `--token a(${s})`, `token=${s})${s}`]) assert.ok(!mascarar(t).includes(s), `${t} → ${mascarar(t)}`);
+});
+
 test('mascarar: texto hostil termina rápido', () => {
   for (const p of ['-token', 'token', 'a-', 'a.', '--token ', 'token   ', 'token"', 'eyJ', '-eyJaaaaaaaa', 'a://', 'a://b:c', '-----BEGIN A ', 'sk-', '"', ' ', 'Bearer  ', 'ab12']) {
     const ini = Date.now();

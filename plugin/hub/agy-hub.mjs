@@ -94,7 +94,7 @@ const comandos = {
     const { mkdirSync: mk } = await import('node:fs');
     mk(dn(gi), { recursive: true });
     const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
-    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
+    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', '.agy-sdlc/despertadores.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
     if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
     saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, evidencias: det.evidencias, avisos: det.avisos, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
@@ -258,6 +258,8 @@ const comandos = {
     }
     if (flags.parar) {
       const { pararEstudio } = await import('./lib/unidade.mjs');
+      const { pausarLigado } = await import('../estudio/vigia-portal.mjs');
+      pausarLigado(repo); // o dono parou: o vigia do portal não religa
       return saida(pararEstudio(repo));
     }
 
@@ -554,6 +556,32 @@ const comandos = {
     const feitos = itens.map((i) => criarIntentRascunho(repo, i));
     for (const f of feitos.filter((x) => x.criado)) evento(repo, { tipo: 'gatilho', slug: f.slug, origem: tipo });
     saida({ ok: true, criados: feitos.filter((x) => x.criado).map((x) => x.slug), ja_existiam: feitos.filter((x) => !x.criado).map((x) => x.slug) });
+  },
+
+  // Despertador do orquestrador: agenda uma nota e encerra o turno; o Estúdio acorda na hora.
+  //   despertar --em +20m|17:15 --nota "..." | --listar | --cancelar <id>
+  async despertar() {
+    const repo = repoAdotado();
+    const d = await import('./lib/despertador.mjs');
+    if (flags.listar) return saida({ ok: true, despertadores: d.listar(repo) });
+    if (flags.cancelar) {
+      const n = d.remover(repo, [String(flags.cancelar)]);
+      if (!n) throw new Error(`nenhum despertador ${flags.cancelar}`);
+      return saida({ ok: true, cancelado: String(flags.cancelar) });
+    }
+    if (!flags.em) throw new Error('use: despertar --em +20m|17:15 --nota "..." | --listar | --cancelar <id>');
+    saida({ ok: true, despertador: d.criar(repo, { em: flags.em, nota: flags.nota }) });
+  },
+
+  // Aviso ao dono fora do Estúdio (push nos aparelhos inscritos pelo portal e webhook).
+  //   aviso --testar [--idioma pt|en|es]   (mensagens em pt por padrão)
+  async aviso() {
+    if (!flags.testar) throw new Error('use: aviso --testar');
+    const { avisar } = await import('./lib/avisos.mjs');
+    const { txt } = await import('./lib/vigia-textos.mjs');
+    const r = await avisar({ titulo: txt('teste.titulo'), texto: txt('teste.texto'), gravidade: 'info' });
+    const { traduzir } = await import('./lib/vigia-textos.mjs');
+    saida({ ok: r.ok, configurado: r.configurado, envios: r.envios, ...(r.erro ? { erro: r.erro } : r.configurado ? {} : { codigo: 'sem_canal', erro: traduzir(txt('aviso.semCanal'), flags.idioma) }) }, r.ok ? 0 : 1);
   },
 
   // Métricas de confiança: aprovadas de primeira, tentativas, tempo do pedido à entrega, reversões na base.
