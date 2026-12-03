@@ -1,6 +1,6 @@
 # Batuta: full text of the site
 
-> Batuta is an open-source Claude Code plugin. Claude plans and approves; AI agents on Antigravity CLI and OpenCode code, review, test in a browser and document. Version 0.34.0. Source: https://github.com/giovani-junior-dev/batuta
+> Batuta is an open-source Claude Code plugin. Claude plans and approves; AI agents on Antigravity CLI and OpenCode code, review, test in a browser and document. Version 0.35.0. Source: https://github.com/giovani-junior-dev/batuta
 
 # Batuta
 

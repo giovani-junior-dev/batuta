@@ -1230,15 +1230,26 @@
     if (!a.fixo) q(12, 40, 20, 2, 'rgba(0, 0, 0, .28)');
     (DESENHOS[a.tipo] || DESENHOS.hub)(a.g, q, s);
   }
+  // Só se mexe quem está trabalhando ou pensando (e a batuta do topo enquanto alguém trabalha). Parado, bloqueado, com
+  // falha, entregue ou ocioso fica no último quadro. Sem ninguém animando, o laço não pede quadro: render() o acorda.
   let relogioAvatar = 0, lacoAvatar = 0;
+  const animando = () => [...avatares.values()].filter((a) => a.anima && a.cv.isConnected);
   function animarAvatares(agora) {
+    lacoAvatar = 0;
+    const vivos = animando();
+    if (!vivos.length || document.hidden) return;
     lacoAvatar = requestAnimationFrame(animarAvatares);
     if (agora - relogioAvatar < 80) return; // ~12 quadros por segundo: passo de pixel art
     const dt = Math.min(0.25, (agora - relogioAvatar) / 1000); relogioAvatar = agora;
-    if (document.hidden) return;
-    for (const a of avatares.values()) if (a.cv.isConnected) desenharAvatar(a, agora / 1000, dt);
+    for (const a of vivos) desenharAvatar(a, agora / 1000, dt);
     if (logoBatuta) desenharAvatar(logoBatuta, agora / 1000, dt);
   }
+  function acordarAvatares() {
+    if (semMovimento || lacoAvatar || document.hidden || !animando().length) return;
+    relogioAvatar = performance.now() - 80; // sem salto de tempo acumulado enquanto dormia
+    lacoAvatar = requestAnimationFrame(animarAvatares);
+  }
+  document.addEventListener('visibilitychange', acordarAvatares);
   // Logo do topo: a mesma batuta, sempre soltando notas. Fica fora do mapa, que é limpo junto com as sessões.
   let logoBatuta = null;
   {
@@ -1247,7 +1258,6 @@
       logoBatuta = novoAvatar('hub'); logoBatuta.fixo = true; logoBatuta.proxima = Infinity;
       lugar.replaceChildren(logoBatuta.cv);
       desenharAvatar(logoBatuta, performance.now() / 1000, 0);
-      if (!semMovimento && !lacoAvatar) lacoAvatar = requestAnimationFrame(animarAvatares);
     }
   }
   const ritmoDe = (estadoNo) => (estadoNo === 'ativo' ? 'rapido' : ['ok', 'concluido'].includes(estadoNo) ? 'calmo' : 'normal');
@@ -1260,9 +1270,9 @@
       a.caixa = el('span', 'avatar'); a.caixa.append(a.cv, el('span', 'status'));
       avatares.set(chave, a);
       desenharAvatar(a, performance.now() / 1000, 0);
-      if (!semMovimento && !lacoAvatar) lacoAvatar = requestAnimationFrame(animarAvatares);
     }
     a.ritmo = ritmoDe(n.estado);
+    a.anima = n.estado === 'ativo' || n.estado === 'aprovando';
     a.caixa.dataset.estado = n.estado;
     a.caixa.title = `${tituloDe(n)}: ${statusDe(n)}`;
     return a.caixa;
@@ -1736,6 +1746,7 @@
   }
 
   function render() {
+    queueMicrotask(acordarAvatares); // depois que as listas trocaram os avatares
     $('#vazio').hidden = !!estado.grafo;
     atualizarCards();
     observarMudancas();
@@ -1804,8 +1815,19 @@
       // Posições locais (arraste) ficam por cima do layout salvo até a troca de demanda ou Reorganizar.
       estado.detalheEm = 0;
       render();
+      ultimoEstado = s;
+      for (const fn of ouvintes) avisarModulo(fn, s);
     };
   }
+  // ---------- módulos de tela (public/mod) ----------
+  const ouvintes = [];
+  let ultimoEstado = null;
+  // Erro num módulo não pode parar a tela nem os outros módulos.
+  const avisarModulo = (fn, s) => { try { fn(s); } catch (e) { console.error('módulo do Estúdio:', e); } };
+  window.Estudio = {
+    api, t, el, $, lembrar, lembrado, selecionar,
+    aoEstado(fn) { ouvintes.push(fn); if (ultimoEstado) avisarModulo(fn, ultimoEstado); },
+  };
   // Idioma: aplica os textos fixos, liga o seletor e redesenha tudo ao trocar.
   window.I18N.aplicar();
   const seletor = $('#idioma');

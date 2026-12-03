@@ -206,5 +206,16 @@
     aplicar();
     window.dispatchEvent(new CustomEvent('idioma'));
   }
-  window.I18N = { t, aplicar, mudar, get idioma() { return idioma; }, get locale() { return LOCALES[idioma]; }, IDIOMAS };
+  /** Textos de um módulo de tela: somar({ en: {...}, pt: {...}, es: {...} }). Chave repetida é erro de quem escreve. */
+  function somar(textos) {
+    for (const i of IDIOMAS) {
+      for (const [k, v] of Object.entries(textos[i] || {})) {
+        if (k in D[i]) throw new Error(`texto repetido: ${k} (${i})`);
+        D[i][k] = v;
+      }
+    }
+    // Sem aplicar() aqui: reaplicar na página inteira desfaz textos que o Estúdio troca sozinho (ex.: a conexão).
+    // O módulo aplica só nos elementos dele: I18N.aplicar(raizDoModulo).
+  }
+  window.I18N = { t, aplicar, somar, mudar, get idioma() { return idioma; }, get locale() { return LOCALES[idioma]; }, IDIOMAS };
 })();

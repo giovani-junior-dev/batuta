@@ -15,6 +15,7 @@ import { demandas } from './modelo.mjs';
 import { apagarProjeto, infoGit, podeApagar, previaApagar } from '../hub/lib/projeto-info.mjs';
 import { sistema } from '../hub/lib/sistema.mjs';
 import { pararEstudio, varrerOrfaos } from '../hub/lib/unidade.mjs';
+import { arquivoModulo, carregarRotas, paginaComModulos } from './modulos.mjs';
 import { estudioAtivo } from './server.mjs';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
@@ -87,7 +88,7 @@ document.getElementById('ligar').onclick = async (e) => {
 };
 </script></body>`;
 
-export async function iniciarPortal(porta = 4700, { novoToken = false } = {}) {
+export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRotas = join(AQUI, 'rotas-portal') } = {}) {
   const ant = lerJson(arqPortal(), null);
   let token = !novoToken && /^[0-9a-f]{48}$/.test(tokenDe(ant?.url) || '') ? tokenDe(ant.url) : randomBytes(24).toString('hex');
   const extras = String(process.env.AGY_SDLC_ESTUDIO_ORIGENS || '').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter((o) => /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o));
@@ -120,6 +121,7 @@ export async function iniciarPortal(porta = 4700, { novoToken = false } = {}) {
     return repo ? { nome: m[1], repo, resto: m[2] ?? null } : null;
   };
 
+  const modulos = await carregarRotas(pastaRotas, { porta, json, lerCorpo, ocupados, ligar, parar, resumo });
   const srv = createServer(async (req, res) => {
     // Alvo inválido ("//") faz new URL lançar; sem isto a exceção derruba o portal e todos os projetos.
     const url = urlDoPedido(req, porta);
@@ -127,12 +129,17 @@ export async function iniciarPortal(porta = 4700, { novoToken = false } = {}) {
     try {
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'" });
-        return res.end(readFileSync(PAGINA));
+        return res.end(paginaComModulos(PAGINA, join(AQUI, 'public'), 'mod-portal'));
       }
       const estatico = ESTATICOS_PORTAL[url.pathname];
       if (req.method === 'GET' && estatico) {
         res.writeHead(200, { 'content-type': estatico.tipo, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
         return res.end(readFileSync(join(AQUI, 'public', estatico.arq)));
+      }
+      const modulo = req.method === 'GET' ? arquivoModulo(join(AQUI, 'public'), url.pathname, ['mod-portal']) : null;
+      if (modulo) {
+        res.writeHead(200, { 'content-type': `text/${modulo.endsWith('.css') ? 'css' : 'javascript'}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        return res.end(readFileSync(modulo));
       }
       if (url.pathname.startsWith('/api/')) {
         if (!autorizado(req, url)) return json(res, 403, { erro: 'token ou origem inválidos' });
@@ -208,6 +215,7 @@ export async function iniciarPortal(porta = 4700, { novoToken = false } = {}) {
             return json(res, r.ok ? 200 : 500, { ...r, projeto: await resumo(m[1], repo) });
           } finally { ocupados.delete(m[1]); }
         }
+        if (await modulos.atender(req, res, url, true) || await modulos.atender(req, res, url, false)) return;
         return json(res, 404, { erro: 'não encontrado' });
       }
 

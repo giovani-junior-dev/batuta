@@ -28,7 +28,7 @@ async function estudioAtivo() {
 
 async function garantirEstudio() {
   if (team.estudio?.auto === false || process.env.AGY_SDLC_ESTUDIO_AUTO === '0') return { desligado: true };
-  if (!['@lydell/node-pty', 'ws'].every((d) => existsSync(join(plugin, 'estudio', 'node_modules', ...d.split('/'))))) return { faltaDep: true };
+  if (!['@lydell/node-pty', 'ws', 'three'].every((d) => existsSync(join(plugin, 'estudio', 'node_modules', ...d.split('/'))))) return { faltaDep: true };
   let r = await estudioAtivo();
   if (r) return { url: r.url };
   // Sobe totalmente destacado: o hook não espera o servidor, só o registro aparecer.

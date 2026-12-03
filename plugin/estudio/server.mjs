@@ -1,11 +1,12 @@
 // Servidor do Estúdio: página + API + SSE + terminal real do orquestrador (node-pty) por WebSocket.
 // Só escuta em 127.0.0.1 e exige token em tudo (o terminal é um shell: nenhuma página de fora pode usá-lo).
 import { createServer } from 'node:http';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream, appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 import { demandas, detalheAgente, grafoDemanda, grafoVazio } from './modelo.mjs';
 import { listarEvidencias } from '../hub/lib/evidencias.mjs';
@@ -26,6 +27,7 @@ import { raizWorktrees } from '../hub/lib/worktrees.mjs';
 import { confiarPasta } from '../hub/lib/worker-tui.mjs';
 import * as navegador from '../hub/lib/navegador.mjs';
 import { nomeDoProjeto } from '../hub/lib/projetos.mjs';
+import { arquivoModulo, carregarRotas, paginaComModulos } from './modulos.mjs';
 import { connect as conectarSocket } from 'node:net';
 import { execFile, execFileSync } from 'node:child_process';
 
@@ -56,6 +58,22 @@ export function arquivoNovnc(caminho) {
   const rel = caminho.slice('/vendor/novnc/'.length);
   if (!/^(core|vendor)\/[\w./-]+\.js$/.test(rel) || rel.split('/').includes('..')) return null;
   return join(NOVNC, rel);
+}
+// Módulo three da Fábrica 3D: só os dois arquivos que a página importa.
+export function arquivoThree(caminho) {
+  const m = /^\/vendor\/three\/(three\.(?:module|core)\.js)$/.exec(caminho);
+  return m ? join(AQUI, 'node_modules', 'three', 'build', m[1]) : null;
+}
+// 2,1 MB sem compressão levavam mais de 40 s num túnel lento: vai em gzip e, nas próximas vezes, só confirma a versão (304).
+const threeGz = new Map();
+function servirThree(req, res, arq) {
+  const etag = `"three-${createHash('sha256').update(`${arq}|${statSync(arq).size}|${statSync(arq).mtimeMs}`).digest('hex').slice(0, 16)}"`;
+  const cab = { 'content-type': TIPOS['.js'], 'cache-control': 'private, no-cache', etag, vary: 'accept-encoding', 'x-content-type-options': 'nosniff', 'content-security-policy': CSP };
+  if (String(req.headers['if-none-match'] || '').split(/\s*,\s*/).some((e) => e.replace(/^W\//, '') === etag)) { res.writeHead(304, cab); return res.end(); }
+  if (!/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { res.writeHead(200, cab); return res.end(readFileSync(arq)); }
+  if (threeGz.get(arq)?.etag !== etag) threeGz.set(arq, { etag, corpo: gzipSync(readFileSync(arq)) });
+  res.writeHead(200, { ...cab, 'content-encoding': 'gzip' });
+  return res.end(threeGz.get(arq).corpo);
 }
 /** Roda `agy-hub mcp ...` em outro processo (o `agy mcp list` demora e não pode travar os terminais). */
 function hubMcp(repo, args) {
@@ -393,7 +411,7 @@ function envLimpo(extra = {}) {
   return { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...extra };
 }
 
-export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } = {}) {
+export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pastaRotas = join(AQUI, 'rotas') } = {}) {
   // Mesmo link depois de reiniciar: reaproveita o token anterior (a aba aberta reconecta sozinha).
   // --novo-token troca (por exemplo, se o link vazou).
   let token = null;
@@ -671,6 +689,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
   };
   const pastaRun = (slug, run, agente) => (NOME.test(slug) && NOME.test(run) && NOME.test(agente) ? join(repo, 'specs', slug, 'runs', run, agente) : null);
 
+  const modulos = await carregarRotas(pastaRotas, { repo, porta, json, lerCorpo, lerTeam: () => lerTeam(repo), orq, enviarAoOrq, terminais, alertasRecentes });
   const srv = createServer(async (req, res) => {
     // Alvo inválido ("//", "\\") faz new URL lançar; sem isto a exceção derruba o processo inteiro.
     const url = urlDoPedido(req, porta);
@@ -680,13 +699,23 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
         const arq = ESTATICOS[url.pathname];
         if (!existsSync(arq)) return json(res, 500, { erro: `falta ${url.pathname} (rode npm install em plugin/estudio)` });
         res.writeHead(200, { 'content-type': TIPOS[extname(arq)] || 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'" });
-        return res.end(readFileSync(arq));
+        return res.end(url.pathname === '/' ? paginaComModulos(arq, join(AQUI, 'public'), 'mod') : readFileSync(arq));
+      }
+      const modulo = req.method === 'GET' ? arquivoModulo(join(AQUI, 'public'), url.pathname, ['mod', 'fabrica']) : null;
+      if (modulo) {
+        res.writeHead(200, { 'content-type': TIPOS[extname(modulo)], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': CSP });
+        return res.end(readFileSync(modulo));
       }
       if (req.method === 'GET' && url.pathname.startsWith('/vendor/novnc/')) {
         const arq = arquivoNovnc(url.pathname);
         if (!arq || !existsSync(arq)) return json(res, 404, { erro: 'nao encontrado' });
         res.writeHead(200, { 'content-type': TIPOS['.js'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': CSP });
         return res.end(readFileSync(arq));
+      }
+      if (req.method === 'GET' && url.pathname.startsWith('/vendor/three/')) {
+        const arq = arquivoThree(url.pathname);
+        if (!arq || !existsSync(arq)) return json(res, 404, { erro: 'nao encontrado' });
+        return servirThree(req, res, arq);
       }
       if (!url.pathname.startsWith('/api/')) return json(res, 404, { erro: 'nao encontrado' });
       if (!autorizado(req, url)) return json(res, 403, { erro: 'token ou origem inválidos' });
@@ -734,6 +763,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
         const r = await hubMcp(repo, ['--remover', String(b.nome), '--motores', motoresDe(b.motores).join(',')]);
         return json(res, r.ok ? 200 : 400, r);
       }
+      if (await modulos.atender(req, res, url, true)) return;
       ultimoUso = Date.now();
 
       if (url.pathname === '/api/demandas') return json(res, 200, { repo, demandas: demandas(repo) });
@@ -1006,6 +1036,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false } =
         term.parar();
         return json(res, 200, { ok: true });
       }
+      if (await modulos.atender(req, res, url, false)) return;
       return json(res, 404, { erro: 'rota desconhecida' });
     } catch (e) {
       return json(res, 500, { erro: e.message });
