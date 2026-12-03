@@ -2,6 +2,23 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.37.0] - 2026-12-02
+
+### Added
+- **Cross reviewer.** With no fixed engine for the reviewer, the hub picks an installed engine that is not paused by quota and differs from the one that built: one model's code is reviewed by another. If that engine fails, the review reruns on the usual one. In the **Team** dialog the reviewer gets an **Automatic** option (`team.json` → `revisao.cruzada`).
+- **Review swarm.** On large demands (over 400 lines or 15 files, not counting SPEC, intent and lockfiles), architecture, tests and security lenses run in parallel next to the conformance reviewer. Gaps are merged without duplicates and any lens with a gap fails the review. In the 3D Factory each lens shows at the Review station (`revisao.enxame`: `auto`, `sempre` or `nunca`).
+- **Review suggestions.** What does not block goes to `specs/<slug>/sugestoes.json`, and in the Studio each suggestion can become a draft intent.
+
+### Changed
+- **Delivery only ships the reviewed commit.** After review only text and images in `docs/` may be added (md, txt, png, jpg, gif, webp, mmd, pdf); new code, executables, links or submodules send the demand back to review. On the third round trip the demand is blocked with the `entrega_volta` alert.
+- **Checked GitHub delivery.** The PR merge uses the exact commit that was checked (`--match-head-commit`); if the PR changed, delivery stops.
+- **Nothing is discarded on delivery.** Uncommitted changes in the integration folder are saved as a patch in `specs/<slug>/runs/` before any restore; without a copy, delivery stops.
+- **A malformed review fails** instead of passing.
+
+### Fixed
+- A delivery blocked by a conflict or a verify timeout got stuck on resume; it now returns to done and the unverified merge is undone.
+- Saving the **Team** dialog before the model list loaded wrote empty rows.
+
 ## [0.36.0] - 2026-12-02
 
 ### Added

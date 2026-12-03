@@ -184,7 +184,11 @@ export function configTime(repo) {
       const motor = motorDe(team, p);
       const proprio = modelos[motor][p] || null;
       const v = ver(motor, proprio, esf[p]);
-      return [p, { motor, modelo: v.modelo, esforco: NIVEIS.includes(esf[p]) ? esf[p] : (proprio ? v.esforco : null), efetivo: proprio || modelos[motor].padrao }];
+      // Reviewer automático: o motor muda a cada revisão, então o esforço não sai do sufixo do modelo de um deles.
+      if (p === 'reviewer' && !MOTORES.includes(team.motores?.reviewer)) {
+        return [p, { motor, auto: true, modelo: null, esforco: NIVEIS.includes(esf[p]) ? esf[p] : null, efetivo: proprio || modelos[motor].padrao, porMotor: Object.fromEntries(MOTORES.map((m) => [m, modelos[m][p] || modelos[m].padrao])) }];
+      }
+      return [p, { motor, auto: false, modelo: v.modelo, esforco: NIVEIS.includes(esf[p]) ? esf[p] : (proprio ? v.esforco : null), efetivo: proprio || modelos[motor].padrao }];
     })),
     esforcoOrq: NIVEIS_ORQ.includes(team.estudio?.esforco_orq) ? team.estudio.esforco_orq : null,
   };
@@ -219,6 +223,8 @@ export function salvarTime(repo, b, catalogo = null) {
     modelos[motor] = { ...(modelos[motor] || {}), padrao: motor === 'agy' ? idAgy(mod, esforco.padrao) : mod };
   }
   for (const [papel, v] of Object.entries(b.porPapel || {})) {
+    // Reviewer automático: sem motor fixo, vale a revisão cruzada (revisao.mjs); o modelo é o de cada motor.
+    if (papel === 'reviewer' && v?.motor === 'auto') { delete motores.reviewer; guardarEsforco(papel, v.esforco); continue; }
     if (!PAPEIS.includes(papel) || !MOTORES.includes(v?.motor)) throw new Error('papel ou motor inválido');
     motores[papel] = v.motor;
     guardarEsforco(papel, v.esforco);

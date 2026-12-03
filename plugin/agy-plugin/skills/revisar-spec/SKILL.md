@@ -5,6 +5,8 @@ description: Define o método de revisão de conformidade com a SPEC, item a ite
 
 # Revisar contra a SPEC
 
+Esta é a revisão de conformidade. Se o prompt nomear uma lente, siga o prompt: só o assunto da lente, com `gaps` e `sugestoes`; valem daqui as regras de evidência (seção 3) e de gaps (seção 5).
+
 ## 1. Quebrar a SPEC em itens
 
 - Leia a SPEC inteira. Liste cada requisito verificável com o id que a SPEC usa (C1 para contrato, B3 para comportamento, A2 para critério de aceite, ou o que ela definir).

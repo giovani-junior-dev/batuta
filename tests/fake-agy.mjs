@@ -1,8 +1,9 @@
 // agy falso: fala ACP por stdio como o `agy acp`, para testar o hub sem cota.
 // Cenário em FAKE_AGY_CENARIO (JSON): { "review": ["reprovado","aprovado"], "e2e": ["aprovado"],
+//   "lentes": { "seguranca": { "veredito", "gaps", "sugestoes" } }, "mudo_lente": { "testes": 2 } (sessões sem resultado),
 //   "cair_dev": 1 (cai na 1a chamada de dev), "sem_resultado_reviewer": true, "dono_gap": "dev-2" }
 // Estado entre processos em FAKE_AGY_ESTADO (arquivo JSON com contadores).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { contarFake, lerEstadoFake } from './estado-fake.mjs';
 import { dirname, join } from 'node:path';
 
@@ -14,6 +15,7 @@ const contar = (k) => contarFake(estadoArq, k);
 if (process.env.OPENCODE_CONFIG_CONTENT && estadoArq) contar(`opencode:${JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).permission?.bash || '?'}`);
 
 const ehOpencode = !!process.env.OPENCODE_CONFIG_CONTENT;
+if (estadoArq) contar(`pid:${process.pid}`);
 const IDS_AGY = ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-3.8-flash-low', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-high', 'gpt-oss-120b-medium'];
 const sessoes = new Map();
 let nextReq = 1000;
@@ -47,7 +49,15 @@ async function prompt(sid, texto) {
 
   let papel = s.papel;
   if (/^# Tarefa de dev-(\d+)/m.test(texto)) { papel = 'dev'; s.n = extrair(texto, /^# Tarefa de dev-(\d+)/m); s.wt = extrair(texto, /seu worktree git\): ([^\n]+)/); }
-  else if (/^# Revisão/m.test(texto)) papel = 'reviewer';
+  else if (/^# Revisão/m.test(texto)) {
+    papel = 'reviewer';
+    const nome = extrair(texto, /^# Revisão [(]lente: ([^)]+)[)]/m);
+    s.lente = nome === 'segurança' ? 'seguranca' : nome;
+    contar(`revisor:${s.lente || 'conformidade'}:${ehOpencode ? 'opencode' : 'agy'}`);
+    s.mudo = !!s.lente && !!cenario.mudo_lente?.[s.lente] && contar(`lente_sessao:${s.lente}`) <= cenario.mudo_lente[s.lente];
+    if (cenario.sabotar_lente && s.lente === cenario.sabotar_lente) s.sabotar = true;
+    if (cenario.opencode_quebrado && ehOpencode) { setTimeout(() => process.exit(3), 30); return new Promise(() => {}); }
+  }
   else if (/^# Teste end-to-end/m.test(texto)) { papel = 'tester'; s.mudo = !!cenario.sem_resultado_tester && contar('tester_sessao') <= cenario.sem_resultado_tester; }
   else if (/^# Documentação/m.test(texto)) { papel = 'document'; s.wt = extrair(texto, /Pasta \(integração\): ([^\n]+)/); }
   s.papel = papel;
@@ -65,16 +75,19 @@ async function prompt(sid, texto) {
     await pedirPermissao(sid, { name: 'run_command', kind: 'execute', title: 'git push', rawInput: { CommandLine: 'git push origin main' } });
   }
 
+  if (cenario.demora_lente_ms?.[s.lente]) await new Promise((r) => setTimeout(r, cenario.demora_lente_ms[s.lente]));
   if (cenario.demora_dev_ms && papel === 'dev' && /^# Tarefa de dev/m.test(texto)) await new Promise((r) => setTimeout(r, cenario.demora_dev_ms));
-  const pular = (papel === 'reviewer' && cenario.sem_resultado_reviewer && !/Falta o resultado/.test(texto)) || (papel === 'tester' && s.mudo) || (papel === 'dev' && cenario.mudo_dev);
+  const pular = (papel === 'reviewer' && cenario.sem_resultado_reviewer && !/Falta o resultado/.test(texto)) || (papel === 'tester' && s.mudo) || (papel === 'reviewer' && s.lente && s.mudo) || (papel === 'dev' && cenario.mudo_dev);
   if (resultado && !pular) {
     let r = { papel, status: 'ok', resumo: `fake ${papel}` };
     if (papel === 'dev') r = { ...r, arquivos: [`arquivo-dev-${s.n}.txt`], testes: { comando: 'fake', passou: true, saida: 'ok' } };
     if (papel === 'dev' && cenario.bloquear_dev2_vezes && s.n === '2' && lerEstado()['dev-2'] <= cenario.bloquear_dev2_vezes) r = { papel, status: 'bloqueado', resumo: 'contradição', bloqueio: 'tarefa contradiz a SPEC' };
-    if (papel === 'reviewer') {
+    if (papel === 'reviewer' && s.lente) r = { ...r, lente: s.lente, veredito: 'aprovado', gaps: [], sugestoes: [], ...(cenario.lentes?.[s.lente] || {}) };
+    if (papel === 'reviewer' && !s.lente) {
       const v = (cenario.review || ['aprovado'])[contar('review') - 1] || 'aprovado';
       r = { ...r, veredito: v, itens: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', evidencia: 'x:1' }], gaps: v === 'aprovado' ? [] : [{ dono: cenario.dono_gap || 'dev-2', descricao: 'contador no plural errado', evidencia: 'app.js:10' }], ...(cenario.licoes_reviewer ? { licoes: cenario.licoes_reviewer } : {}) };
     }
+    if (papel === 'reviewer' && !s.lente && cenario.gaps_reviewer) r = { ...r, veredito: 'aprovado', gaps: cenario.gaps_reviewer };
     if (papel === 'tester') {
       // Imita o Playwright MCP, que grava snapshots em <cwd>/.playwright-mcp.
       // Com --caps devtools, também vídeo e a pasta do trace.
@@ -96,6 +109,8 @@ async function prompt(sid, texto) {
     }
     mkdirSync(dirname(resultado), { recursive: true });
     writeFileSync(resultado, JSON.stringify(r));
+    // Disco que falha no hub: o sessao.json vira pasta, e gravar o fim da sessão quebra.
+    if (s.sabotar) { rmSync(join(dirname(resultado), 'sessao.json'), { force: true }); mkdirSync(join(dirname(resultado), 'sessao.json', 'x'), { recursive: true }); setTimeout(() => {}, 600000); }
   }
   update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'feito.' } });
   return { stopReason: 'end_turn' };

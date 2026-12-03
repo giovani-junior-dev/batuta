@@ -2,6 +2,23 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.37.0] - 2026-12-02
+
+### Adicionado
+- **Revisor cruzado.** Sem motor fixo para o reviewer, o hub escolhe um motor instalado, fora da pausa de cota e diferente do que construiu: o código de um modelo é revisado por outro. Se esse motor falhar, a revisão é refeita no de sempre. No diálogo **Time**, o reviewer ganha a opção **Automático** (`team.json` → `revisao.cruzada`).
+- **Enxame de revisão.** Em demandas grandes (mais de 400 linhas ou 15 arquivos, sem contar SPEC, intent e lockfiles), além do reviewer de conformidade rodam em paralelo lentes de arquitetura, testes e segurança. Os gaps são unidos sem duplicados e uma lente com gap reprova tudo. Na Fábrica 3D, cada lente aparece na estação Revisão (`revisao.enxame`: `auto`, `sempre` ou `nunca`).
+- **Sugestões da revisão.** O que não bloqueia vai para `specs/<slug>/sugestoes.json`, e no Estúdio cada sugestão pode virar um intent em rascunho.
+
+### Alterado
+- **A entrega só leva o commit revisado.** Depois da revisão só pode entrar texto e imagem em `docs/` (md, txt, png, jpg, gif, webp, mmd, pdf); código, executável, link ou submódulo novo devolve a demanda ao review. Na terceira volta, a demanda bloqueia com o alerta `entrega_volta`.
+- **Entrega por GitHub conferida.** O merge da PR usa o commit exato que foi conferido (`--match-head-commit`); se a PR mudou, a entrega para.
+- **Nada é descartado na entrega.** Mudança não commitada na pasta de integração é guardada em patch em `specs/<slug>/runs/` antes de qualquer restauração; sem cópia, a entrega para.
+- **Revisão mal formatada reprova**, em vez de passar.
+
+### Corrigido
+- Entrega bloqueada por conflito ou tempo do verify ficava presa ao retomar; agora volta a concluída e o merge sem verify é desfeito.
+- Salvar o diálogo **Time** antes de a lista de modelos carregar gravava linhas vazias.
+
 ## [0.36.0] - 2026-12-02
 
 ### Adicionado

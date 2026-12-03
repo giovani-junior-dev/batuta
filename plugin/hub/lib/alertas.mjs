@@ -24,6 +24,7 @@ export const ALERTAS = {
   modo_acp: { nivel: 'info', acao: 'o Estúdio não respondeu e o agente rodou sem tela (ACP); funciona, mas não aparece no card' },
   preparo: { nivel: 'erro', acao: 'o preparo do worktree falhou (team.json → preparar); corrija o comando e retome' },
   tempo: { nivel: 'erro', acao: 'o agente passou do tempo máximo; veja o que ele fez e decida entre relançar e dividir a tarefa' },
+  entrega_volta: { nivel: 'erro', acao: 'a entrega achou código não revisado vezes demais; veja o que entra na branch depois da revisão (hook do projeto, commit à mão, outro processo), corrija a causa e rode retomar <slug>' },
   permissao: { nivel: 'atencao', acao: 'o agente insiste em ações proibidas pela política; mande uma mensagem dizendo o que ele pode usar' },
 };
 

@@ -6,7 +6,7 @@
   // Rótulos que dependem do idioma: título, subtítulo, persona e status de cada nó.
   const SUBS = { conformidade: 'sub.conformidade', 'histórico': 'sub.historico', playwright: 'sub.playwright' };
   const tituloDe = (n) => (n.id === 'orq' ? t('orq.titulo') : n.titulo);
-  const subDe = (n, g = estado.grafo) => (n.tipo === 'hub' ? t('sub.integracao', { branch: g?.branch || '' }) : SUBS[n.sub] ? t(SUBS[n.sub]) : n.sub || '');
+  const subDe = (n, g = estado.grafo) => (n.tipo === 'hub' ? t('sub.integracao', { branch: g?.branch || '' }) : `${n.lente ? t(`sub.lente.${n.lente}`) : SUBS[n.sub] ? t(SUBS[n.sub]) : n.sub || ''}${n.mesmoMotor ? ` · ${t('sub.mesmoMotor')}` : ''}`);
   const personaDe = (n) => (n.tipo === 'hub' ? t('persona.hub') : n.id === 'orq' ? t('persona.orq') : n.persona || '');
   const statusDe = (n) => (n.statusChave ? t(`status.${n.statusChave}`) : n.status || '');
   const estadoDe = (e) => (e ? t(`estado.${e}`) : '');
@@ -1321,22 +1321,25 @@
     const status = $('#time-status');
     status.textContent = t('time.carregando');
     $('#time-linhas').replaceChildren();
+    $('#time-salvar').disabled = true; // sem a lista, salvar gravaria o diálogo vazio por cima do time
     dlg.showModal();
     let cfg;
     try { cfg = await api('api/time?modelos=1'); } catch (e) { status.textContent = e.message; return; }
     status.textContent = '';
-    const linha = (rotulo, motorAtual, modeloAtual, esforcoAtual, chave) => {
+    const linha = (rotulo, motorAtual, modeloAtual, esforcoAtual, chave, auto = false) => {
       const tr = el('tr');
       tr.dataset.chave = chave;
       const selMotor = el('select', 'time-motor');
       selMotor.setAttribute('aria-label', `${rotulo} · ${t('time.motor')}`);
-      for (const m of cfg.motores) selMotor.append(Object.assign(el('option', '', NOMES_MOTOR[m] || m), { value: m, selected: m === motorAtual }));
+      for (const m of cfg.motores) selMotor.append(Object.assign(el('option', '', NOMES_MOTOR[m] || m), { value: m, selected: !auto && m === motorAtual }));
+      if (chave === 'reviewer') selMotor.prepend(Object.assign(el('option', '', t('time.motorAuto')), { value: 'auto', selected: auto }));
       const selModelo = el('select', 'time-modelo');
       selModelo.setAttribute('aria-label', `${rotulo} · ${t('time.modelo')}`);
       const preencher = (manter) => {
         const motor = selMotor.value;
         const lista = cfg.disponiveis?.[motor] || [];
         selModelo.replaceChildren();
+        if (motor === 'auto') { selModelo.append(Object.assign(el('option', '', t('time.modeloAuto', { modelos: Object.entries(cfg.porPapel.reviewer.porMotor || cfg.padrao.modelos).map(([m, x]) => `${NOMES_MOTOR[m] || m}: ${x}`).join(' · ') })), { value: '' })); return; }
         if (chave !== 'padrao') selModelo.append(Object.assign(el('option', '', t('time.usarPadrao', { modelo: cfg.padrao.modelos[motor] })), { value: '' }));
         const opcoes = [...new Set([...(manter ? [manter] : []), ...(chave === 'padrao' ? [cfg.padrao.modelos[motor]] : []), ...lista])].filter(Boolean);
         // Lista longa (OpenCode tem centenas): agrupa por provedor, o que vem antes da primeira "/".
@@ -1386,7 +1389,7 @@
       return tr;
     };
     const linhas = [linha(t('time.padrao'), cfg.padrao.motor, cfg.padrao.modelos[cfg.padrao.motor], cfg.padrao.esforco, 'padrao')];
-    for (const p of cfg.papeis) linhas.push(linha(t(`time.papel.${p}`), cfg.porPapel[p].motor, cfg.porPapel[p].modelo, cfg.porPapel[p].esforco, p));
+    for (const p of cfg.papeis) linhas.push(linha(t(`time.papel.${p}`), cfg.porPapel[p].motor, cfg.porPapel[p].modelo, cfg.porPapel[p].esforco, p, cfg.porPapel[p].auto));
     $('#time-linhas').replaceChildren(...linhas);
     $('#time-reserva').value = cfg.reserva || '';
     const selOrq = $('#time-esforco-orq');
@@ -1399,6 +1402,7 @@
       sel.value = po.reserva || '';
     } catch (e) { /* sem perfis */ }
     if (!cfg.disponiveis?.opencode?.length) status.textContent = t('time.semLista');
+    $('#time-salvar').disabled = false;
   };
   $('#time')?.addEventListener('click', () => { abrirTime().catch(() => {}); });
   // Métricas de confiança: aprovadas de primeira, tentativas, horas do pedido à entrega, reversões.
@@ -1650,6 +1654,7 @@
   $('#time-cancelar')?.addEventListener('click', () => $('#time-dialogo').close());
   $('#time-form')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    if ($('#time-salvar').disabled) return;
     const corpo = { porPapel: {}, padrao: { modelos: {} }, reserva: $('#time-reserva').value, esforcoOrq: $('#time-esforco-orq').value || null };
     for (const tr of $('#time-linhas').children) {
       const motor = tr.querySelector('.time-motor').value;

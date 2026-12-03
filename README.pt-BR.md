@@ -129,6 +129,7 @@ O orquestrador é sempre o Claude Code; o que muda é o LLM por trás dele, por 
 - **Cards dos agy:** o terminal de cada sessão (dev-N, reviewer, tester, document) e do hub, ao vivo a partir dos eventos ACP. Você arrasta os cards pela barra de título e o layout fica salvo.
 - **Fios:** o caminho do pipeline. Ficam animados quando há mensagem em trânsito (tarefa, gaps de correção, diff, app no ar, aprovação).
 - **Fábrica 3D:** o botão **Fluxo | Fábrica** troca os cards por um galpão em 3D onde cada agente fica na estação da etapa dele, com o estado na pose e a ação atual na placa. Só visualização; o 3D só é baixado por quem escolhe Fábrica.
+- **Revisão cruzada e enxame:** o reviewer roda num motor diferente do que construiu e, em demandas grandes, lentes de arquitetura, testes e segurança revisam em paralelo (`team.json` → `revisao`).
 - **Lições:** botão que lista as regras do projeto que o reviewer e o tester aprenderam e que entram no prompt das próximas demandas; dá para esquecer uma.
 - **Inspetor:** abas terminal, permissões, resultado.json e tarefa (prompt). Dele, você manda uma mensagem à sessão, que entra como orientação no próximo turno, ou cutuca e relança a sessão.
 - **Barras laterais:** as duas recolhem.

@@ -30,6 +30,8 @@ export const TEAM_PADRAO = {
   motores: { padrao: 'agy' },
   // Lições da revisão (licoes.mjs): o que a revisão aprende entra no prompt das próximas demandas. ativo: false desliga.
   licoes: { ativo: true, max: 20 },
+  // Revisão (revisao.mjs): motor do reviewer diferente do build e, acima dos limites, várias lentes em paralelo.
+  revisao: { cruzada: true, enxame: 'auto', lentes: ['arquitetura', 'testes', 'seguranca'], limite_linhas: 400, limite_arquivos: 15 },
 };
 
 export function lerTeam(repo) {
@@ -42,6 +44,7 @@ export function lerTeam(repo) {
     modelos: normalizarModelos(t.modelos),
     motores: { padrao: 'agy', ...(t.motores || {}) },
     licoes: { ...TEAM_PADRAO.licoes, ...(t.licoes || {}) },
+    revisao: { ...TEAM_PADRAO.revisao, ...(t.revisao || {}) },
   };
 }
 
@@ -77,7 +80,7 @@ const assinatura = (gaps) => JSON.stringify((gaps || []).map((g) => `${g.dono}|$
  */
 export function transicionar(repo, p, team, r) {
   const estagio = p.estagio;
-  p.historico.push({ estagio, tentativa: p.tentativa_build, resultado: r.resultado, motivo: r.motivo || '', inicio: r.inicio, fim: r.fim || agora(), run: r.run || null });
+  p.historico.push({ estagio, tentativa: p.tentativa_build, resultado: r.resultado, motivo: r.motivo || '', inicio: r.inicio, fim: r.fim || agora(), run: r.run || null, ...(r.commit_revisado ? { commit_revisado: r.commit_revisado } : {}), ...(r.motores?.length ? { motores: r.motores } : {}) });
   evento(repo, { slug: p.slug, tipo: 'estagio', estagio, tentativa: p.tentativa_build, resultado: r.resultado, motivo: r.motivo || '', inicio: r.inicio, fim: r.fim || agora() });
 
   if (r.resultado === 'erro') {

@@ -96,6 +96,15 @@ export function confiarPasta(pasta) {
 }
 
 export async function rodarAgenteTui(o, estudio) {
+  const ptyId = o.ptyId || `${o.nome}.${Date.now()}`;
+  try { return await rodarSessaoTui({ ...o, ptyId }, estudio); } catch (e) {
+    // Erro no meio (disco cheio, EPERM) não deixa a TUI do agente aberta.
+    await fetch(`${estudio.base}/api/pty/encerrar`, { method: 'POST', headers: { 'x-estudio-token': estudio.token, 'content-type': 'application/json' }, body: JSON.stringify({ id: ptyId }), signal: AbortSignal.timeout(15000) }).catch(() => {});
+    throw e;
+  }
+}
+
+async function rodarSessaoTui(o, estudio) {
   const { papel, nome, cwd, runDir } = o;
   const wd = { sem_evento_min: 8, cutucadas: 2, relancamentos: 2, max_min: 90, ...(o.watchdog || {}) };
   const persona = o.persona || PERSONA[papel];
@@ -103,7 +112,7 @@ export async function rodarAgenteTui(o, estudio) {
   const resultadoArq = join(runDir, 'resultado.json');
   const logArq = join(runDir, 'agy-tui.log');
   const settingsArq = join(runDir, 'agy-settings.json');
-  const ptyId = o.ptyId || `${nome}.${Date.now()}`;
+  const { ptyId } = o;
   const sessao = { papel, nome, persona, cwd, modo: 'tui', pty: ptyId, modelo: o.modelo || null, esforco: null, inicio: agora(), fim: null, sessionId: null, cutucadas: 0, relancamentos: 0 };
   const salvarSessao = () => gravarJson(join(runDir, 'sessao.json'), sessao);
   gravarTexto(join(runDir, 'prompt.md'), o.prompt);
@@ -164,7 +173,7 @@ export async function rodarAgenteTui(o, estudio) {
     sessao.fim = agora(); Object.assign(sessao, extra); salvarSessao();
     try { await api('/api/pty/encerrar', { id: ptyId }); } catch { /* já saiu */ }
     // Servidores/smokes que o agente subiu em segundo plano e não encerrou seguram arquivos do worktree (EPERM depois).
-    const sobra = encerrarProcessosEm(cwd);
+    const sobra = o.pastaDividida ? [] : encerrarProcessosEm(cwd); // dividida: o estágio limpa no fim
     if (sobra.length) anexarJsonl(eventos, { tipo: 'limpeza', encerrados: sobra.length, exemplos: sobra.slice(0, 3).map((p) => p.cmd) });
   };
 
