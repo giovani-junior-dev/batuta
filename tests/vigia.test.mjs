@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { traduzir, TEXTOS } from '../plugin/hub/lib/vigia-textos.mjs';
@@ -502,9 +502,48 @@ test('Estúdio real: acordar inicia o orquestrador e cola o resumo de estado; de
   }
 });
 
-test('portal e Estúdio reais: ligar marca, queda religa, parar do dono desmarca e não volta', { timeout: 120000 }, async () => {
+test('portal fechado: a volta em curso termina, nada mais é religado depois e o fechar espera por isso', async () => {
+  limparProjetos();
+  const a = projeto('fecha-a'); const b = projeto('fecha-b');
+  for (const r of [a, b]) marcarLigado(registrarProjeto(r));
+  const ligados = []; let soltar; const trava = new Promise((ok) => { soltar = ok; });
+  const v = criarVigia({ ocupados: new Set(), parar: () => ({}), estudioAtivo: async () => null, buscar: async () => Response.json({}), avisar: async () => ({ ok: true, configurado: true, envios: [] }),
+    ligar: async (repo) => { ligados.push(repo); if (ligados.length === 1) await trava; return { ok: true }; } });
+  const volta = v.passar();
+  for (let i = 0; i < 50 && !ligados.length; i++) await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(ligados.length, 1, 'o primeiro está subindo');
+  const fechado = v.encerrar();
+  soltar(); await fechado; await volta;
+  await new Promise((ok) => setTimeout(ok, 200));
+  assert.equal(ligados.length, 1, 'o segundo, que esperava na fila, não sobe depois do fechar');
+  await v.passar({ subida: true });
+  assert.equal(ligados.length, 1, 'vigia encerrado não começa volta nova');
+  const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
+  const { portaLivre } = await import('../plugin/estudio/server.mjs');
+  const p = await iniciarPortal(await portaLivre(43500 + Math.floor(Math.random() * 400), 200));
+  assert.ok(p.fechar() instanceof Promise, 'o fechar do portal devolve a espera do vigia');
+});
+
+/** Processos (fora este) cuja linha de comando contém `trecho`. Windows: CIM; Linux e macOS: ps. */
+function processosCom(trecho) {
+  if (process.platform === 'win32') {
+    const saida = execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${trecho.replace(/'/g, "''")}*' } | ForEach-Object { $_.ProcessId }`], { windowsHide: true, encoding: 'utf8' });
+    return saida.split(/\s+/).filter(Boolean).map(Number).filter((p) => p !== process.pid);
+  }
+  return execFileSync('ps', ['-eo', 'pid=,args='], { windowsHide: true, encoding: 'utf8' }).split('\n').filter((l) => l.includes(trecho)).map((l) => Number(l.trim().split(/\s+/)[0])).filter((p) => p && p !== process.pid);
+}
+function matar(pids) {
+  for (const pid of pids) {
+    if (process.platform === 'win32') { try { execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], { windowsHide: true, stdio: 'ignore' }); } catch { /* já saiu */ } }
+    else { try { process.kill(pid, 'SIGKILL'); } catch { /* já saiu */ } }
+  }
+}
+
+test('portal e Estúdio reais: ligar marca, queda religa, parar do dono desmarca e não volta', { timeout: 240000 }, async () => {
   limparProjetos();
   const repo = projeto('ciclo'); const nome = registrarProjeto(repo);
+  const antes = processosCom('agy-vigia-').length;
+  const marca = basename(dirname(repo)); // agy-vigia-XXXXXX: pasta única deste teste, em qualquer forma do caminho
   const { estudioAtivo, portaLivre } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
   const { pararEstudio } = await import('../plugin/hub/lib/unidade.mjs');
@@ -523,8 +562,18 @@ test('portal e Estúdio reais: ligar marca, queda religa, parar do dono desmarca
     assert.equal((await api('parar')).ok, true); assert.equal(lerLigados()[nome], undefined); await esperarFora();
     p.fechar(); p = await iniciarPortal(porta); await new Promise((ok) => setTimeout(ok, 3000));
     assert.equal(await estudioAtivo(repo), null, 'o dono parou: fica parado');
-  } finally { try { pararEstudio(repo); } catch { /* já parado */ } p.fechar(); delete process.env.AGY_SDLC_PORTAL_PORTA; }
+  } finally {
+    // Mesmo com falha no meio: espera o vigia (um religar em curso termina de subir), para o Estúdio pelo registro e
+    // encerra o que ainda rodar com a pasta deste projeto na linha de comando (Estúdio religado com pid que o teste não viu).
+    await p.fechar();
+    try { pararEstudio(repo); } catch { /* já parado */ }
+    for (let i = 0; i < 25 && processosCom(marca).length; i++) await new Promise((ok) => setTimeout(ok, 200));
+    matar(processosCom(marca));
+    delete process.env.AGY_SDLC_PORTAL_PORTA;
+  }
   assert.ok(existsSync(join(process.env.AGY_SDLC_HOME, 'vigia.jsonl')));
+  assert.deepEqual(processosCom(marca), [], 'nada deste projeto ficou vivo');
+  assert.ok(processosCom('agy-vigia-').length <= antes, 'nenhum processo agy-vigia a mais do que antes do teste');
 });
 
 // ---------- A14: idioma do dono ----------

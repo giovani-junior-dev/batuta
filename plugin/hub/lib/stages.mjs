@@ -15,6 +15,7 @@ import { marcarForaDoAr, modeloDe, motorDe, motorForaDoAr, motorReserva } from '
 import { alertar } from './alertas.mjs';
 import { evento } from './pipeline.mjs';
 import { empacotarEvidencias } from './evidencias.mjs';
+import { aplicarPassagem, marcarInicio, runsInterrompidos } from './passagem.mjs';
 import { guardarLicoes, licoesDaDemanda } from './licoes.mjs';
 import { consolidar, deveEnxamear, escolhaAutomatica, falhasDe, gapsDe, gravarSugestoes, lentesDoEnxame, mascararGap, motorDaLente, motorDoReviewer, motoresDisponiveis, motoresDoBuild, motorUsado, tamanhoDoDiff } from './revisao.mjs';
 
@@ -90,21 +91,26 @@ function noReserva(team, o, reserva) {
   const m = modeloDe({ ...team, motores: { ...(team.motores || {}), [o.papel]: reserva } }, o.papel);
   return { ...o, motor: reserva, modelo: m.modelo, reservas: m.reservas, esforco: m.esforco };
 }
+// Passagem de bastão: toda sessão que continua a tarefa de outra recebe o resumo do que já foi feito. "o.anteriores" são
+// os runs que falharam antes deste (executarComRepeticao) e "o.motivoAnterior", o porquê.
 async function executar(repo, team, o) {
+  o = marcarInicio(o);
+  // Sem queda neste estágio, valem os runs que ficaram interrompidos antes da retomada.
+  const anteriores = o.anteriores?.length ? o.anteriores : runsInterrompidos(o.runDir);
   const reserva = motorReserva(team);
   const motor = o.motor || 'agy';
   let r;
   if (reserva && reserva !== motor && motorForaDoAr(repo, motor)) {
     anexarJsonl(join(o.runDir, 'eventos.jsonl'), { tipo: 'reserva', de: motor, para: reserva, motivo: `${motor} fora do ar (cota/API); indo direto ao reserva` });
-    r = await executarNoMotor(repo, team, noReserva(team, o, reserva));
+    r = await executarNoMotor(repo, team, aplicarPassagem(noReserva(team, o, reserva), { runs: anteriores, motivo: o.motivoAnterior || `${motor} fora do ar (cota ou API)` }));
   } else {
-    r = await executarNoMotor(repo, team, o);
+    r = await executarNoMotor(repo, team, aplicarPassagem(o, { runs: o.anteriores, motivo: o.motivoAnterior }));
     if (!r.ok && !r.trocar && FALHA_DE_API.test(r.erro || '')) {
       marcarForaDoAr(repo, motor, r.erro, r.cota?.reset_ms);
       if (reserva && reserva !== motor) {
         anexarJsonl(join(o.runDir, 'eventos.jsonl'), { tipo: 'reserva', de: motor, para: reserva, motivo: r.erro });
         await alertar(o.runDir, 'reserva', `${o.nome}: ${motor} falhou (${r.erro}); refazendo no ${reserva}`);
-        r = await executarNoMotor(repo, team, noReserva(team, o, reserva));
+        r = await executarNoMotor(repo, team, aplicarPassagem(noReserva(team, o, reserva), { runs: [...anteriores, o.runDir], motivo: `cota ou API: ${r.erro}` }));
       } else if (r.cota) {
         const volta = r.cota.reset_ms ? new Date(Date.now() + r.cota.reset_ms).toISOString() : null;
         await alertar(o.runDir, 'cota', `${o.nome}: cota do ${motor} esgotada${volta ? ` (volta às ${volta})` : ''} e o time não tem motor reserva. Configure em Time → Motor reserva, ou troque o motor deste agente no painel.`);
@@ -115,7 +121,7 @@ async function executar(repo, team, o) {
   for (let n = 0; r.trocar && n < 5; n++) {
     const { motor: m, modelo } = r.trocar;
     const base = noReserva(team, o, m);
-    r = await executarNoMotor(repo, team, modelo ? { ...base, modelo, reservas: [] } : base);
+    r = await executarNoMotor(repo, team, aplicarPassagem(modelo ? { ...base, modelo, reservas: [] } : base, { runs: [...anteriores, o.runDir], motivo: 'troca pedida pelo dono' }));
   }
   return r;
 }
@@ -144,8 +150,10 @@ const INFRA_REPETIVEL = /terminou sem resultado|caiu|nao retomou|travado|nao abr
 async function executarComRepeticao(repo, team, p, c, estagio, nome, runInicial, montar) {
   const max = Number.isInteger(team.max_repeticoes_infra) ? team.max_repeticoes_infra : 2;
   let run = runInicial;
+  const anteriores = [];
+  let motivoAnterior = null;
   for (let k = 0; ; k++) {
-    const o = montar(run);
+    const o = { ...montar(run), base: p.branch, anteriores: [...anteriores], motivoAnterior };
     const r = await executar(repo, team, o);
     if (o.aoTerminar) o.aoTerminar(o.runDir);
     if (r.ok || !INFRA_REPETIVEL.test(r.erro || '')) return { ...r, run, runDir: o.runDir };
@@ -155,6 +163,9 @@ async function executarComRepeticao(repo, team, p, c, estagio, nome, runInicial,
       await alertar(o.runDir, 'infra_esgotado', `${nome} falhou por infra ${k + 1}x (${r.erro}); estágio parado sem gastar tentativa de build`);
       return { ...r, ok: false, erro: `infra: ${nome} sem resultado depois de ${k + 1} execuções (${r.erro})`, run, runDir: o.runDir };
     }
+    if (!anteriores.length) anteriores.push(...runsInterrompidos(o.runDir));
+    anteriores.push(o.runDir);
+    motivoAnterior = `queda: ${r.erro}`;
     run = novoRun(c, estagio, p.tentativa_build);
     anexarJsonl(join(o.runDir, 'eventos.jsonl'), { tipo: 'repeticao_infra', motivo: r.erro, proximo: run });
     await alertar(o.runDir, 'infra_repeticao', `${nome}: ${r.erro}; repetindo em ${run} (${k + 1}/${max})`);

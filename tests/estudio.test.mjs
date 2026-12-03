@@ -373,3 +373,24 @@ test('estudio --detach: ao reiniciar, volta à porta da última vez (mesmo link)
     try { process.kill(r.pid); } catch { /* já saiu */ }
   }
 });
+
+test('estudio: sem conseguir gravar o registro, o servidor fecha a porta e falha (não fica vivo sem ninguém achar)', { timeout: 60000 }, async () => {
+  const { repo } = projeto();
+  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(join(repo, '.agy-sdlc', 'estudio-servidor.json')); // renomear por cima de uma pasta sempre falha
+  const porta = await portaLivre(18990);
+  await assert.rejects(iniciarEstudio(repo, porta, {}), /estudio-servidor\.json/);
+  assert.equal(await portaLivre(porta, 1), porta, 'a porta foi liberada');
+});
+
+test('estudio --detach: Estúdio que não se registra em 20 s é encerrado, e o erro diz o pid', { timeout: 90000 }, () => {
+  const { repo, env } = projeto();
+  let erro = '';
+  try { execFileSync(process.execPath, [HUB, 'estudio', '--detach'], { windowsHide: true, cwd: repo, env: { ...process.env, ...env, AGY_SDLC_ESTUDIO_REGISTRAR: '0' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { erro = String(e.stdout); }
+  const pid = Number((erro.match(/pid (\d+) encerrado/) || [])[1]);
+  assert.ok(pid > 0, erro);
+  let vivo = true;
+  for (let i = 0; i < 50 && vivo; i++) { try { process.kill(pid, 0); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } catch { vivo = false; } }
+  assert.equal(vivo, false, 'o filho não fica para trás');
+});

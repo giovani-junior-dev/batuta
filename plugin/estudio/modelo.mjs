@@ -59,6 +59,7 @@ export function linhasDeEventos(ev) {
     else if (e.tipo === 'permissao') out.push({ t: `${hora}  ${e.decisao === 'negar' ? 'negado' : 'permitido'}  ${e.regra} · ${String(e.alvo || '').slice(0, 90)}`, tipo: e.decisao === 'negar' ? 'negado' : 'permitido' });
     else if (e.tipo === 'texto') { for (const l of String(e.trecho || '').trim().split('\n').slice(-4)) if (l.trim()) out.push({ t: `${hora}  ${l.slice(0, 160)}`, tipo: 'fala' }); }
     else if (e.tipo === 'cutucada') out.push({ t: `${hora}  ⟳ ${e.motivo}`, tipo: 'aviso' });
+    else if (e.tipo === 'passagem') out.push({ t: `${hora}  ⇄ passagem ${e.de} → ${e.para} · ${e.erro ? `sem resumo: ${e.erro}` : `${e.arquivos} arquivo(s), ${e.passos} passo(s)`}`, tipo: 'aviso' });
     else if (e.tipo === 'relancado') out.push({ t: `${hora}  ⟳ relançado (${e.motivo})`, tipo: 'aviso' });
     else if (e.tipo === 'licoes') out.push({ t: `${hora}  ${e.motivo ? `lições não registradas: ${e.motivo}` : `lições registradas: ${e.registradas}`}`, tipo: e.motivo ? 'aviso' : 'meta' });
     else if (e.tipo === 'revisao_mesmo_motor') out.push({ t: `${hora}  revisão no mesmo motor de quem construiu (${e.motor})`, tipo: 'aviso' });

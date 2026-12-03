@@ -69,6 +69,27 @@ async function prompt(sid, texto) {
     update(sid, { sessionUpdate: 'tool_call', toolCallId: `t${vez}`, name: 'write_file', kind: 'edit', title: `Write ${alvo}`, status: 'pending' });
     const r = await pedirPermissao(sid, { name: 'write_file', kind: 'edit', title: `File ${alvo}`, locations: [{ path: alvo }], rawInput: { Path: alvo } });
     if (r?.outcome?.optionId === 'allow') writeFileSync(alvo, `dev-${s.n} vez ${vez}\n`);
+    // Comando barrado pelo sistema (sandbox), com segredo no título e na saída.
+    if (cenario.falha_sandbox) update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'sb', title: cenario.falha_sandbox, status: 'failed', rawOutput: `EPERM: operation not permitted; ${cenario.falha_sandbox}` });
+    // Dev que para na 1a sessão depois de editar: 'cota' (só o agy), 'cair' ou 'mudo' (termina sem resultado).
+    if (cenario.parar_apos_editar && vez === 1 && !ehOpencode) {
+      update(sid, { sessionUpdate: 'tool_call_update', toolCallId: `t${vez}`, name: 'write_file', title: cenario.titulo_dev || `Write ${alvo}`, status: 'completed' });
+      // Como o OpenCode: o fim do passo vem com outro título, e passos de mesmo nome correm juntos.
+      if (cenario.passos_opencode) {
+        for (const id of ['pa', 'pb', 'pc']) update(sid, { sessionUpdate: 'tool_call', toolCallId: id, kind: 'edit', title: 'edit', status: 'pending' });
+        update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'pb', title: 'Edit b.txt', status: 'failed' });
+        update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'pa', title: 'Edit a.txt', status: 'completed' });
+      }
+      update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: cenario.fala_dev || 'editei o arquivo, falta o teste' } });
+      if (cenario.parar_apos_editar === 'cair') { setTimeout(() => process.exit(3), 50); return new Promise(() => {}); }
+      if (cenario.parar_apos_editar === 'mudo') { s.mudo = true; return { stopReason: 'end_turn' }; }
+      update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h0m0s.' } });
+      return { stopReason: 'end_turn' };
+    }
+    if (cenario.cota_agy_vez === vez && !ehOpencode) {
+      update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ Individual quota reached. Resets in 2h0m0s.' } });
+      return { stopReason: 'end_turn' };
+    }
     // Dev que deixa "para depois" na 1a vez (o hub tem que reprovar o build).
     if (cenario.todo_dev) writeFileSync(join(s.wt, `codigo-dev-${s.n}.js`), vez === 1 ? 'export const x = 1; // TODO terminar depois\n' : 'export const x = 1;\n');
     // Tenta um comando proibido: o hub tem que negar.
@@ -77,7 +98,7 @@ async function prompt(sid, texto) {
 
   if (cenario.demora_lente_ms?.[s.lente]) await new Promise((r) => setTimeout(r, cenario.demora_lente_ms[s.lente]));
   if (cenario.demora_dev_ms && papel === 'dev' && /^# Tarefa de dev/m.test(texto)) await new Promise((r) => setTimeout(r, cenario.demora_dev_ms));
-  const pular = (papel === 'reviewer' && cenario.sem_resultado_reviewer && !/Falta o resultado/.test(texto)) || (papel === 'tester' && s.mudo) || (papel === 'reviewer' && s.lente && s.mudo) || (papel === 'dev' && cenario.mudo_dev);
+  const pular = (papel === 'reviewer' && cenario.sem_resultado_reviewer && !/Falta o resultado/.test(texto)) || (['tester', 'dev'].includes(papel) && s.mudo) || (papel === 'reviewer' && s.lente && s.mudo) || (papel === 'dev' && cenario.mudo_dev);
   if (resultado && !pular) {
     let r = { papel, status: 'ok', resumo: `fake ${papel}` };
     if (papel === 'dev') r = { ...r, arquivos: [`arquivo-dev-${s.n}.txt`], testes: { comando: 'fake', passou: true, saida: 'ok' } };
@@ -128,6 +149,7 @@ process.stdin.on('data', async (d) => {
     if (m.id !== undefined && !m.method) { const r = esperando.get(m.id); if (r) { esperando.delete(m.id); r(m.result); } continue; }
     const responder = (result) => out({ jsonrpc: '2.0', id: m.id, result });
     if (m.method === 'initialize') responder({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
+    else if (m.method === 'session/new' && cenario.demora_abrir_ms && !m.adiado) { m.adiado = true; setTimeout(() => process.stdin.emit('data', Buffer.from(JSON.stringify(m) + '\n')), cenario.demora_abrir_ms); }
     else if (m.method === 'session/new') {
       const sid = `fake-${Math.random().toString(36).slice(2, 10)}`; sessoes.set(sid, { cwd: m.params.cwd });
       // agy: o esforço vem no fim do id do modelo; OpenCode: a lista de modelos não traz níveis.

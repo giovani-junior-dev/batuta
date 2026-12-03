@@ -2,6 +2,20 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.39.0] - 2026-12-03
+
+### Added
+- **Baton pass between sessions.** When the same task restarts in another session (engine switch for quota, switch you asked for, or a retry after an infrastructure failure), the new session gets a summary of what the previous one did: where it came from and why, changed files, last steps and the agent's last words. No model, up to 6,000 characters, with secrets masked.
+  - The new session checks the diff before editing and does not redo what is done.
+  - If nothing was done, the prompt stays as before.
+
+### Fixed
+- **An engine switch asked in the TUI is not repeated** in the next session, and a message in the same batch arrives only once.
+- **A message you send while the session opens is no longer lost.**
+- **Slow git no longer turns into a wrong list in the handoff.** Each operation has a single 60 s budget (`AGY_SDLC_GIT_TIMEOUT_MS`); when it runs out, the session goes on with the original prompt.
+- **A Studio that cannot write its own registry shuts down** instead of staying alive with no owner. On Windows, the write retries when the file is in use.
+- **The portal no longer restarts any queued Studio while it closes.**
+
 ## [0.38.0] - 2026-12-03
 
 ### Added

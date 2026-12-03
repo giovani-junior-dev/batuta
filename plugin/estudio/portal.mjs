@@ -277,7 +277,8 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
   const url = `http://127.0.0.1:${porta}/?t=${token}`;
   const supervisor = iniciarSupervisor(ocupados, vigia);
   if (process.env.AGY_SDLC_ESTUDIO_REGISTRAR !== '0') gravarJson(arqPortal(), { url, porta, pid: process.pid, inicio: new Date().toISOString() }, { privado: true });
-  const fechar = () => { if (supervisor) clearInterval(supervisor); srv.close(); };
+  // Devolve a espera do vigia: um Estúdio que ele estava religando termina de subir antes, e nada sobe depois.
+  const fechar = () => { if (supervisor) clearInterval(supervisor); srv.close(); return vigia.encerrar(); };
   process.once('SIGINT', () => { fechar(); process.exit(0); });
   process.once('SIGTERM', () => { fechar(); process.exit(0); });
   return { url, token, porta, fechar, srv };

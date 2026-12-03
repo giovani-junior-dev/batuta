@@ -9,6 +9,7 @@ import { alertar } from './alertas.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
 import { execFileSync } from 'node:child_process';
 import { agyBin } from './acp.mjs';
+import { mascarar } from './mascarar.mjs';
 import { COTA, ajustarEsforco, avisoDeCota, niveisAgy, resetDaCota, separarSufixoAgy } from './motores.mjs';
 
 /** Ids de modelo do `agy models` (o esforço vem no fim do id). Vazio se não deu para listar. */
@@ -44,6 +45,12 @@ const ERRO_API = /⚠\s*([A-Z_]+)\s*\(code (\d{3})\)/;
 const PRONTO = /for shortcuts|Auto mode: edits/i;
 const PERGUNTA = /Allow (calling this tool|access to this file)\?|Do you want to (proceed|allow)/i;
 const NEGAR_CMD = ['git push', 'git pull', 'git fetch', 'git commit', 'git merge', 'git rebase', 'git reset', 'git checkout', 'git switch', 'git stash', 'git clean', 'git tag', 'git remote', 'git worktree', 'gh', 'rm', 'rmdir', 'del', 'Remove-Item', 'curl', 'wget', 'Invoke-WebRequest', 'Invoke-RestMethod', 'ssh', 'scp', 'npm publish', 'format', 'shutdown'];
+/** Passo do transcript do agy → evento do run, com o texto mascarado antes de cortar (null = não vira evento). */
+export function eventoDoTranscript(s) {
+  if (s.type === 'USER_INPUT') return null;
+  if (s.type === 'PLANNER_RESPONSE' && s.content) return { tipo: 'texto', mascarado: true, trecho: mascarar(s.content).slice(-1500) };
+  return { tipo: 'passo', ferramenta: s.type, titulo: mascarar(String(s.content || s.error || s.type).slice(0, 20000)).split('\n').find((l) => l.trim() && !/^(Created|Completed) At/.test(l))?.slice(0, 140) || s.type, status: s.status === 'ERROR' ? 'failed' : 'completed' };
+}
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const BRAIN = () => join(homedir(), '.gemini', 'antigravity-cli', 'brain');
 
@@ -113,8 +120,14 @@ async function rodarSessaoTui(o, estudio) {
   const logArq = join(runDir, 'agy-tui.log');
   const settingsArq = join(runDir, 'agy-settings.json');
   const { ptyId } = o;
-  const sessao = { papel, nome, persona, cwd, modo: 'tui', pty: ptyId, modelo: o.modelo || null, esforco: null, inicio: agora(), fim: null, sessionId: null, cutucadas: 0, relancamentos: 0 };
+  const sessao = { papel, nome, persona, cwd, commitInicio: o.commitInicio || null, modo: 'tui', pty: ptyId, modelo: o.modelo || null, esforco: null, inicio: agora(), fim: null, sessionId: null, cutucadas: 0, relancamentos: 0 };
   const salvarSessao = () => gravarJson(join(runDir, 'sessao.json'), sessao);
+  // Pedidos do controle.jsonl já atendidos: os que a sessão anterior deste run leu (troca, mensagem). Run novo começa
+  // do zero: o que o dono gravou enquanto a sessão abria vale para ela.
+  const controleArq = join(runDir, 'controle.jsonl');
+  let anterior = null;
+  try { anterior = lerJson(join(runDir, 'sessao.json'), null); } catch { anterior = {}; }
+  sessao.controleLidos = !anterior ? 0 : Number.isInteger(anterior.controleLidos) ? anterior.controleLidos : lerJsonl(controleArq).length;
   gravarTexto(join(runDir, 'prompt.md'), o.prompt);
   anexarJsonl(eventos, { tipo: 'inicio', papel, nome, persona, cwd, modo: 'tui' });
 
@@ -199,8 +212,6 @@ async function rodarSessaoTui(o, estudio) {
 
   // A tarefa vai por arquivo (prompt.md): colar texto longo no terminal perde caracteres (ex.: "©") e polui a tela.
   await enviar(`Sua tarefa completa está no arquivo ${join(runDir, 'prompt.md')} . Leia esse arquivo inteiro agora e execute exatamente o que ele pede, incluindo gravar o resultado.json no caminho indicado nele.`, 'tarefa enviada');
-  const controleArq = join(runDir, 'controle.jsonl');
-  let controleLidos = lerJsonl(controleArq).length; // pedidos de sessões anteriores (troca, mensagem) já foram atendidos
   let passosVistos = 0;
   let ultimaMudanca = Date.now();
   let ociosoDesde = null;
@@ -219,13 +230,12 @@ async function rodarSessaoTui(o, estudio) {
     const passos = transcript();
     if (passos.length > passosVistos) {
       for (const s of passos.slice(passosVistos)) {
-        if (s.type === 'PLANNER_RESPONSE' && s.content) anexarJsonl(eventos, { tipo: 'texto', trecho: String(s.content).slice(-1500) });
+        const ev = eventoDoTranscript(s);
+        if (ev) anexarJsonl(eventos, ev);
         // Só comando que falhou (não texto do agente que cita "sandbox"/"EPERM", nem leitura de arquivo que contém a palavra).
         const conteudo = String(s.content || s.error || '');
         const comandoFalhou = s.status === 'ERROR' || /exited with code [1-9]|saiu com (?:o )?c[oó]digo [1-9]/i.test(conteudo);
-        if (s.type !== 'USER_INPUT' && s.type !== 'PLANNER_RESPONSE' && s.type !== 'SYSTEM_MESSAGE' && comandoFalhou && NEGADO_SISTEMA.test(conteudo)) await alertar(runDir, 'sandbox', String(s.content || s.error).split('\n').filter((l) => NEGADO_SISTEMA.test(l)).slice(0, 3).join(' | ').slice(0, 600));
-        if (s.type === 'PLANNER_RESPONSE' && s.content) { /* texto do agente */ }
-        else if (s.type !== 'USER_INPUT') anexarJsonl(eventos, { tipo: 'passo', ferramenta: s.type, titulo: String(s.content || s.error || s.type).split('\n').find((l) => l.trim() && !/^(Created|Completed) At/.test(l))?.slice(0, 140) || s.type, status: s.status === 'ERROR' ? 'failed' : 'completed' });
+        if (s.type !== 'USER_INPUT' && s.type !== 'PLANNER_RESPONSE' && s.type !== 'SYSTEM_MESSAGE' && comandoFalhou && NEGADO_SISTEMA.test(conteudo)) await alertar(runDir, 'sandbox', mascarar(String(s.content || s.error)).split('\n').filter((l) => NEGADO_SISTEMA.test(l)).slice(0, 3).join(' | ').slice(0, 600));
       }
       passosVistos = passos.length;
       ultimaMudanca = Date.now();
@@ -233,7 +243,10 @@ async function rodarSessaoTui(o, estudio) {
 
     // Controle do Estúdio (mensagem/cutucada). Relançar = o Estúdio encerra o pty; tratado abaixo.
     const ctl = lerJsonl(controleArq);
-    for (const c of ctl.slice(controleLidos)) {
+    // Conta cada pedido como lido antes de atender: o "trocar" sai daqui com return, e a sessão seguinte do mesmo
+    // run começa depois dele (salvo no sessao.json pelo fechar), sem trocar de novo nem repetir o resto do lote.
+    for (const c of ctl.slice(sessao.controleLidos)) {
+      sessao.controleLidos++;
       anexarJsonl(eventos, { tipo: 'controle', acao: c.acao, texto: c.texto || '' });
       if (c.acao === 'mensagem' && c.texto) await enviar(`Orientação do orquestrador: ${String(c.texto).slice(0, 4000)}\nContinue a MESMA tarefa considerando isso. No fim, grave o resultado em ${resultadoArq}.`, 'orientação do orquestrador');
       if ((c.acao === 'assumir' && !assumido) || (c.acao === 'devolver' && assumido)) {
@@ -249,7 +262,6 @@ async function rodarSessaoTui(o, estudio) {
       }
       if (c.acao === 'cutucar') await enviar(`Continue a tarefa agora, sem refazer o que já fez. No fim, grave o resultado em ${resultadoArq}.`, 'cutucada');
     }
-    controleLidos = ctl.length;
 
     const t = await tela();
     if (!t.vivo) {

@@ -104,6 +104,7 @@ export function criarVigia({ ocupados, ligar, parar, estudioAtivo, buscar = glob
   let memoria = ler('vigia-memoria.json', {});
   const vistos = new Map(); // nome → { achados, vigiado } da última volta
   let passando = null;
+  let encerrado = false; // portal fechado: nenhuma volta nova, nada sai da fila
   let fila = Promise.resolve(); // um Estúdio sobe de cada vez: dois juntos disputariam a mesma porta livre
   const guardar = () => { try { gravarJson(arq('vigia-memoria.json'), memoria); } catch { /* tenta na próxima */ } };
 
@@ -117,6 +118,7 @@ export function criarVigia({ ocupados, ligar, parar, estudioAtivo, buscar = glob
 
   const religar = (a, repo) => (fila = fila.then(() => religarAgora(a, repo)));
   async function religarAgora(a, repo) {
+    if (encerrado) return null;
     // Entre ler os sinais e agir, o dono pode ter parado o projeto.
     const estado = lerLigados()[a.projeto]?.estado;
     if (ocupados.has(a.projeto) || !(estado === 'ligado' || (a.codigo === 'V6' && estado === 'ocioso'))) return null;
@@ -178,7 +180,10 @@ export function criarVigia({ ocupados, ligar, parar, estudioAtivo, buscar = glob
   }
 
   return {
+    /** Portal fechando: não começa nada novo e devolve a espera do que estava em curso (volta e fila de religar). */
+    encerrar() { encerrado = true; return Promise.all([passando, fila]).then(() => {}, () => {}); },
     passar({ subida = false } = {}) {
+      if (encerrado) return Promise.resolve();
       passando ||= (async () => { if (subida) await semear(); await volta(subida); })().catch((e) => registrar({ tipo: 'erro', motivo: String(e?.message || e) })).finally(() => { passando = null; });
       return passando;
     },

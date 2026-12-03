@@ -306,7 +306,9 @@ const comandos = {
         if (r) { if (flags.abrir) abrir(r.url); return saida({ ok: true, url: r.url, pid: r.pid, detach: true }); }
         await new Promise((ok) => setTimeout(ok, 300));
       }
-      throw new Error(`o Estúdio não subiu em 20 s (veja ${join(repo, '.agy-sdlc', 'estudio.log')})`);
+      // Pelo objeto do filho, não pelo número: se ele já saiu, o pid pode ser de outro processo agora.
+      if (filho.exitCode === null && filho.signalCode === null) filho.kill();
+      throw new Error(`o Estúdio não subiu em 20 s; pid ${filho.pid} encerrado (veja ${join(repo, '.agy-sdlc', 'estudio.log')})`);
     }
 
     // Mesmo link: volta à porta da última vez, se estiver livre. Sem isso, dois projetos reiniciados juntos trocam de porta.

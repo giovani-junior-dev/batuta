@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 export const agora = () => new Date().toISOString();
@@ -20,7 +20,12 @@ export function gravarJson(arq, obj, { privado = false } = {}) {
   mkdirSync(dirname(arq), { recursive: true });
   const tmp = `${arq}.tmp-${process.pid}`;
   writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', { encoding: 'utf8', ...(privado ? { mode: 0o600 } : {}) });
-  renameSync(tmp, arq);
+  for (let i = 0; ; i++) {
+    try { renameSync(tmp, arq); return; } catch (e) {
+      if (i >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) { try { unlinkSync(tmp); } catch { /* já saiu */ } throw e; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
 }
 
 /** URL do pedido HTTP, ou null quando o alvo é inválido ("//", "\\"): new URL lançaria e derrubaria o servidor. */
