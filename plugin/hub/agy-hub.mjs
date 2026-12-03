@@ -14,6 +14,7 @@ import { limparWorktrees, prepararWorktree } from './lib/worktrees.mjs';
 import { listarAlertas } from './lib/alertas.mjs';
 import { detectarProjeto } from './lib/detectar.mjs';
 import { confiar as confiarProjeto } from './lib/confiados.mjs';
+import { guardarLicoes, origemExterna } from './lib/licoes.mjs';
 
 const [cmd, ...resto] = process.argv.slice(2);
 const flags = {};
@@ -93,7 +94,7 @@ const comandos = {
     const { mkdirSync: mk } = await import('node:fs');
     mk(dn(gi), { recursive: true });
     const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
-    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
+    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
     if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
     saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, evidencias: det.evidencias, avisos: det.avisos, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
@@ -125,7 +126,7 @@ const comandos = {
     const intentArq = join(repo, 'intent', `${slug}.md`);
     if (existsSync(intentArq)) { mkdirSync(join(c.integracao, 'intent'), { recursive: true }); cpSync(intentArq, join(c.integracao, 'intent', `${slug}.md`)); }
     commitar(c.integracao, `docs(${slug}): intent, SPEC e tarefas aprovadas`);
-    const p = criarPipeline(repo, slug, adw, base, { commit_inicial: git(c.integracao, ['rev-parse', 'HEAD'], { permitirFalha: true })?.trim() || null });
+    const p = criarPipeline(repo, slug, adw, base, { commit_inicial: git(c.integracao, ['rev-parse', 'HEAD'], { permitirFalha: true })?.trim() || null, ...(origemExterna(repo, slug) ? { origem_externa: true } : {}) });
     saida({ ok: true, slug, adw, base, branch, integracao: c.integracao, devs: tarefas.map((t) => `dev-${t.n}`), estagio: p.estagio });
   },
 
@@ -171,10 +172,14 @@ const comandos = {
     const slug = exigirSlug(pos[0]);
     const p = lerPipeline(repo, slug);
     if (p.estagio !== 'aprovar') throw new Error(`"${slug}" não está em aprovar`);
-    const gaps = lerJson(flags.gaps);
-    if (!Array.isArray(gaps) || !gaps.length) throw new Error('--gaps deve apontar para um JSON com lista de { dono, descricao }');
-    const p2 = transicionar(repo, p, lerTeam(repo), { resultado: 'fail', motivo: 'reprovado pelo orquestrador', gaps, inicio: p.atualizado });
-    saida({ ok: true, slug, estado: p2.estado, estagio: p2.estagio, tentativa_build: p2.tentativa_build });
+    // Lista de gaps, ou { gaps: [...], licoes: ["regra geral do projeto", ...] }.
+    const arq = lerJson(flags.gaps);
+    const gaps = Array.isArray(arq) ? arq : arq?.gaps;
+    if (!Array.isArray(gaps) || !gaps.length) throw new Error('--gaps deve apontar para um JSON com lista de { dono, descricao } ou { gaps, licoes }');
+    const team = lerTeam(repo);
+    const p2 = transicionar(repo, p, team, { resultado: 'fail', motivo: 'reprovado pelo orquestrador', gaps, inicio: p.atualizado });
+    const licoes = arq.licoes ? guardarLicoes(repo, team, arq.licoes, { slug, run: null, papel: 'orquestrador' }) : null;
+    saida({ ok: true, slug, estado: p2.estado, estagio: p2.estagio, tentativa_build: p2.tentativa_build, ...(licoes ? { licoes } : {}) });
   },
 
   async retomar() {

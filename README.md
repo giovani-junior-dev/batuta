@@ -77,7 +77,7 @@ The portal also stops a Studio idle for 60 minutes (no open page, nothing runnin
 
 ## Highlights
 
-- **Studio:** a browser control room per project, with the orchestrator in a real terminal and a live card per agent. The **Flow | Factory** switch shows the same team as a 3D building, each agent at the station of its stage.
+- **Studio:** a browser control room per project, with the orchestrator in a real terminal and a live card per agent. The **Flow | Factory** switch shows the same team as a 3D building, each agent at the station of its stage. The **Lessons** button lists the project rules the reviewer and tester learned, which go into the next demands' prompts.
 - **Away mode:** the team keeps going while you are away, logs its decisions and wakes itself up after a pause.
 - **Engines per role:** agy or OpenCode, each with its own model and reasoning effort, plus a backup engine when a quota runs out.
 - **Take over:** drive any agent yourself from its card; the pipeline continues when the result is written.

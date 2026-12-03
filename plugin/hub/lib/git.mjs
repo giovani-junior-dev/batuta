@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 // Arquivos que nunca entram em commit automático.
-const NUNCA_COMMITAR = [/(^|\/)\.env(\..*)?$/i, /\.(pem|key|p12|pfx)$/i, /(^|\/)(credentials|secrets?)\.(json|ya?ml|txt)$/i, /(^|\/)id_(rsa|ed25519)/i, /(^|\/)node_modules\//, /(^|\/)\.agy-sdlc\/wt\//, /(^|\/)\.playwright-mcp\//];
+const NUNCA_COMMITAR = [/(^|\/)\.env(\..*)?$/i, /\.(pem|key|p12|pfx)$/i, /(^|\/)(credentials|secrets?)\.(json|ya?ml|txt)$/i, /(^|\/)id_(rsa|ed25519)/i, /(^|\/)node_modules\//, /(^|\/)\.agy-sdlc\/wt\//, /(^|\/)\.playwright-mcp\//, /(^|\/)\.agy-sdlc\/licoes\.json(\.|$)/i];
 
 export function git(cwd, args, { permitirFalha = false } = {}) {
   try {

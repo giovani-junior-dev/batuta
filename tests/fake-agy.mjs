@@ -73,7 +73,7 @@ async function prompt(sid, texto) {
     if (papel === 'dev' && cenario.bloquear_dev2_vezes && s.n === '2' && lerEstado()['dev-2'] <= cenario.bloquear_dev2_vezes) r = { papel, status: 'bloqueado', resumo: 'contradição', bloqueio: 'tarefa contradiz a SPEC' };
     if (papel === 'reviewer') {
       const v = (cenario.review || ['aprovado'])[contar('review') - 1] || 'aprovado';
-      r = { ...r, veredito: v, itens: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', evidencia: 'x:1' }], gaps: v === 'aprovado' ? [] : [{ dono: cenario.dono_gap || 'dev-2', descricao: 'contador no plural errado', evidencia: 'app.js:10' }] };
+      r = { ...r, veredito: v, itens: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', evidencia: 'x:1' }], gaps: v === 'aprovado' ? [] : [{ dono: cenario.dono_gap || 'dev-2', descricao: 'contador no plural errado', evidencia: 'app.js:10' }], ...(cenario.licoes_reviewer ? { licoes: cenario.licoes_reviewer } : {}) };
     }
     if (papel === 'tester') {
       // Imita o Playwright MCP, que grava snapshots em <cwd>/.playwright-mcp.
@@ -87,7 +87,7 @@ async function prompt(sid, texto) {
         writeFileSync(join(pw, 'traces', 'resources', 'a.png'), 'png');
       }
       const v = (cenario.e2e || ['aprovado'])[contar('e2e') - 1] || 'aprovado';
-      r = { ...r, veredito: v, placar: v === 'aprovado' ? '3/3' : '2/3', criterios: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', observado: 'fake' }], gaps: v === 'aprovado' ? [] : [{ dono: 'dev-1', descricao: 'A1 falhou', passos: 'abrir' }], console_erros: [] };
+      r = { ...r, veredito: v, placar: v === 'aprovado' ? '3/3' : '2/3', criterios: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', observado: 'fake' }], gaps: v === 'aprovado' ? [] : [{ dono: 'dev-1', descricao: 'A1 falhou', passos: 'abrir' }], console_erros: [], ...(cenario.licoes_tester ? { licoes: cenario.licoes_tester } : {}) };
     }
     if (papel === 'document') {
       mkdirSync(join(s.wt, 'docs'), { recursive: true });

@@ -2,6 +2,17 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.36.0] - 2026-12-02
+
+### Added
+- **Project lessons.** The reviewer and the tester can write down general rules they learned in a demand ("the logic module never changes the list it receives"). They go as notes into the dev, reviewer and tester prompts of the next demands, at most 20 (`team.json` → `licoes`).
+  - Stored in `.agy-sdlc/licoes.json`, local and outside git. `licoes.ativo: false` turns it off.
+  - The orchestrator also teaches when it rejects: `reject <slug> --gaps` accepts `{ "gaps": [...], "licoes": [...] }`.
+  - **Lessons** button in the Studio: lists what the team learned, where it came from and how often it repeated, with an option to forget.
+
+### Upgrading
+- In an already adopted project, run `adopt` again so `.gitignore` gets the `.agy-sdlc/licoes.json` line.
+
 ## [0.35.0] - 2026-12-02
 
 ### Added

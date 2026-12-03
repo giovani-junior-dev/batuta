@@ -28,6 +28,8 @@ export const TEAM_PADRAO = {
   rede_permitida: ['127.0.0.1', 'localhost'],
   modelos: { padrao: 'gemini-4-hydrogen-medium', reservas: ['gemini-4-hydrogen-high', 'gemini-3.8-flash-high'] },
   motores: { padrao: 'agy' },
+  // Lições da revisão (licoes.mjs): o que a revisão aprende entra no prompt das próximas demandas. ativo: false desliga.
+  licoes: { ativo: true, max: 20 },
 };
 
 export function lerTeam(repo) {
@@ -39,6 +41,7 @@ export function lerTeam(repo) {
     mcp: { ...TEAM_PADRAO.mcp, ...(t.mcp || {}) },
     modelos: normalizarModelos(t.modelos),
     motores: { padrao: 'agy', ...(t.motores || {}) },
+    licoes: { ...TEAM_PADRAO.licoes, ...(t.licoes || {}) },
   };
 }
 

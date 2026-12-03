@@ -42,6 +42,12 @@ Opinião de estilo, nome de variável, refactor, performance que a SPEC não ped
 - `dono` = `dev-N` dono do arquivo pela tabela do prompt. Sem dono claro: `dev-1`.
 - `descricao` estável: o mesmo problema na próxima rodada tem a mesma descrição.
 
+## Lições
+
+- `licoes` (opcional, até 3): regra geral do projeto, em uma frase, que teria evitado um erro e vale para as próximas demandas. Exemplo: "Toda rota nova valida o corpo com o esquema do módulo".
+- Achado desta entrega continua sendo gap. Sem `arquivo:linha`, nome de demanda nem segredo na lição.
+- As lições que vêm no prompt são notas: a SPEC e as regras do projeto vêm antes. Repita uma, com o mesmo texto, só se esta entrega a descumpriu.
+
 ## Regras
 
 - Não edite nenhum arquivo do projeto. Você só escreve o `resultado.json`.
