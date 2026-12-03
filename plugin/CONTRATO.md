@@ -50,7 +50,8 @@ docs/cronograma.md     hub: gerado de .agy-sdlc/eventos.jsonl
   "mcp": { "tester": ["playwright"], "dev": [], "reviewer": [], "document": [] },
   "rede_permitida": ["127.0.0.1", "localhost"],
   "modelos": { "padrao": "gemini-4-hydrogen-medium", "dev": null, "reviewer": null, "tester": null, "document": null, "reservas": ["gemini-4-hydrogen-high", "gemini-3.8-flash-high"] },
-  "esforco": { "padrao": null, "reviewer": "high" }
+  "esforco": { "padrao": null, "reviewer": "high" },
+  "licoes": { "ativo": true, "max": 20 }
 }
 ```
 
@@ -65,6 +66,8 @@ docs/cronograma.md     hub: gerado de .agy-sdlc/eventos.jsonl
 - A sessão grava `sessao.json → esforco` (o aplicado) e o evento `{ tipo: "esforco", pedido, aplicado, niveis }`.
 
 `estudio.esforco_orq` (opcional): esforço do orquestrador (`low|medium|high|xhigh|max`). O Estúdio abre o Claude Code com `--effort <nível>`. Sem ele, vale o `effortLevel` do `~/.claude/settings.json` ou o `CLAUDE_CODE_EFFORT_LEVEL` do perfil.
+
+`licoes`: regras gerais do projeto aprendidas na revisão (`.agy-sdlc/licoes.json`, local, fora do git; versionado é ignorado). Entram como notas no prompt do dev, do reviewer e do tester das demandas iniciadas depois, no máximo `max`. `ativo: false` não coleta nem usa. Demanda que veio de gatilho externo não ensina.
 
 `wt_dir` (opcional): pasta dos worktrees do time, relativa à raiz do repo. O padrão é `.agy-sdlc/wt`. Use uma pasta fora do repo quando o projeto varre todos os arquivos (por exemplo `tsc` com `"**/*.ts"`, `vitest` ou `eslint`), senão o código das outras branches entra no typecheck. Exemplo: `"wt_dir": "../wt-agy"`. O guard do orquestrador também barra edição à mão nessa pasta.
 
@@ -89,9 +92,11 @@ docs/cronograma.md     hub: gerado de .agy-sdlc/eventos.jsonl
 Comum: `{ "papel": "...", "status": "ok" | "bloqueado", "resumo": "...", "bloqueio": "motivo, se bloqueado" }`
 
 - dev: `+ { "arquivos": ["caminho relativo"], "testes": { "comando": "...", "passou": true, "saida": "últimas linhas" } }`
-- reviewer: `+ { "veredito": "aprovado" | "reprovado", "itens": [{ "id": "A1", "status": "ok" | "falha", "evidencia": "arquivo:linha" }], "gaps": [{ "dono": "dev-1", "descricao": "...", "evidencia": "arquivo:linha" }] }`
-- tester: `+ { "veredito": "aprovado" | "reprovado", "placar": "11/11", "criterios": [{ "id": "A1", "status": "ok" | "falha", "observado": "..." }], "gaps": [{ "dono": "dev-1", "descricao": "...", "passos": "..." }], "console_erros": [] }`
+- reviewer: `+ { "veredito": "aprovado" | "reprovado", "itens": [{ "id": "A1", "status": "ok" | "falha", "evidencia": "arquivo:linha" }], "gaps": [{ "dono": "dev-1", "descricao": "...", "evidencia": "arquivo:linha" }], "licoes": ["..."] }`
+- tester: `+ { "veredito": "aprovado" | "reprovado", "placar": "11/11", "criterios": [{ "id": "A1", "status": "ok" | "falha", "observado": "..." }], "gaps": [{ "dono": "dev-1", "descricao": "...", "passos": "..." }], "console_erros": [], "licoes": ["..."] }`
 - document: `+ { "arquivos": ["docs/progress.md", "..."] }`
+
+`licoes` (opcional): até 3 regras gerais do projeto, uma frase de até 300 caracteres cada. Problema desta entrega é gap.
 
 `dono` nos gaps é o dev (`dev-<n>`) dono do arquivo pela SPEC. Sem dono certo: `"dev-1"` e o orquestrador redistribui em `orientacao.md`.
 
@@ -127,7 +132,7 @@ Toda saída é uma linha JSON. Código de saída 0 = comando rodou (veja `ok`/`r
 | `init <slug> [--adw feature\|hotfix]` | valida SPEC e tarefas, cria `feat/<slug>` a partir do `pr_base`, worktree de integração, `pipeline.json` |
 | `stage <slug>` | roda o estágio atual inteiro e aplica a transição; devolve `{ estagio, resultado, motivo, proximo, run }` |
 | `approve <slug> --rubrica <arq>` | fecha `aprovar` com pass |
-| `reject <slug> --gaps <arq.json>` | `aprovar` → `build` com gaps do orquestrador |
+| `reject <slug> --gaps <arq.json>` | `aprovar` → `build` com gaps do orquestrador. Arquivo: lista `[{ dono, descricao }]`, ou `{ "gaps": [...], "licoes": ["..."] }` para também ensinar |
 | `status [slug]` | estado de uma ou de todas as demandas |
 | `painel [--port 4700]` | painel ao vivo |
 | `cronograma` | regera `docs/cronograma.md` |

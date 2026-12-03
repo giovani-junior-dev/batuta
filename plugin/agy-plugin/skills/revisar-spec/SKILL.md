@@ -37,6 +37,12 @@ Para cada falha, um gap:
 - `descricao`: o problema e o que a SPEC pede, em uma ou duas frases. Mesma redação se o problema se repetir.
 - `evidencia`: `arquivo:linha`.
 
-## 6. Não é seu
+## 6. Lições
+
+- Lição é regra geral do projeto em uma frase, que vale para as próximas demandas; vai em `licoes` (até 3, 300 caracteres cada). Sem nada geral a ensinar, deixe de fora.
+- Achado desta entrega continua sendo gap, mesmo que também vire lição.
+- Lição recebida no prompt é nota: não muda a SPEC nem o veredito. Descumprida de novo nesta entrega: repita com o mesmo texto.
+
+## 7. Não é seu
 
 Estilo, nomes, refactor, performance não pedida, bug de runtime que só aparece no navegador (isso é do tester). Não edite arquivos e não instale pacotes.

@@ -22,6 +22,7 @@ Você é o último revisor. O reviewer e o tester agy já aprovaram, mas você n
 ## Decisão
 - **Tudo ok:** grave `specs/<slug>/aprovacao.md` com uma linha por item do checklist (ok + evidência) e rode `HUB approve <slug> --rubrica specs/<slug>/aprovacao.md`.
 - **Algo falhou:** grave os gaps `[{ "dono": "dev-N", "descricao": "o que corrigir e o que a SPEC pede", "evidencia": "arquivo:linha" }]` e rode `HUB reject <slug> --gaps <arq>`. A demanda volta ao build, com só os donos refazendo.
+  - **Lição (opcional):** se a falha mostra uma regra geral do projeto que vale para as próximas demandas, use `{ "gaps": [...], "licoes": ["Toda rota nova valida o corpo com o esquema do módulo"] }`. Até 3, uma frase de até 300 caracteres cada, sem segredo. Achado desta entrega fica só nos gaps.
 - **Falha que não é de dev** (SPEC errada, escopo novo): corrija a SPEC ou a tarefa dentro do intent e rejeite com um gap `dono: "*"`. Se for escopo novo, é da lista fechada: pergunte ao dono.
 
 Nunca conserte o código você mesmo. O hook barra, e consertar tira a evidência de que o time entrega.

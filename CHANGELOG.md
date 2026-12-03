@@ -2,6 +2,17 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.36.0] - 2026-12-02
+
+### Adicionado
+- **Lições do projeto.** O reviewer e o tester podem anotar regras gerais que aprenderam numa demanda ("o módulo de lógica nunca altera a lista recebida"). Elas entram como notas no prompt do dev, do reviewer e do tester das próximas demandas, no máximo 20 (`team.json` → `licoes`).
+  - Ficam em `.agy-sdlc/licoes.json`, local e fora do git. `licoes.ativo: false` desliga.
+  - O orquestrador também ensina ao reprovar: `reject <slug> --gaps` aceita `{ "gaps": [...], "licoes": [...] }`.
+  - Botão **Lições** no Estúdio: lista o que o time aprendeu, de onde veio e quantas vezes repetiu, com a opção de esquecer.
+
+### Atualizar
+- Em projeto já adotado, rode `adopt` de novo para o `.gitignore` ganhar a linha de `.agy-sdlc/licoes.json`.
+
 ## [0.35.0] - 2026-12-02
 
 ### Adicionado

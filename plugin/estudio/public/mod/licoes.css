@@ -1,0 +1,9 @@
+.licoes-lista { list-style: none; margin: 0; padding: 0; max-height: min(56vh, 560px); overflow-y: auto; }
+.licoes-lista:empty { display: none; }
+.licoes-lista li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 2px; border-top: 1px solid var(--borda); }
+.licoes-lista li > div { min-width: 0; }
+.licoes-lista .botao { flex: none; }
+.licoes-texto { margin: 0; font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.licoes-dados { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0 0; color: var(--mut); font-size: 12px; overflow-wrap: anywhere; }
+.licoes-nova { padding: 0 7px; border-radius: 999px; background: var(--destaque-fundo); color: var(--destaque); }
+@media (max-width: 520px) { .licoes-lista li { flex-direction: column; align-items: flex-start; } }

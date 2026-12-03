@@ -47,6 +47,7 @@ export function linhasDeEventos(ev) {
     else if (e.tipo === 'texto') { for (const l of String(e.trecho || '').trim().split('\n').slice(-4)) if (l.trim()) out.push({ t: `${hora}  ${l.slice(0, 160)}`, tipo: 'fala' }); }
     else if (e.tipo === 'cutucada') out.push({ t: `${hora}  ⟳ ${e.motivo}`, tipo: 'aviso' });
     else if (e.tipo === 'relancado') out.push({ t: `${hora}  ⟳ relançado (${e.motivo})`, tipo: 'aviso' });
+    else if (e.tipo === 'licoes') out.push({ t: `${hora}  ${e.motivo ? `lições não registradas: ${e.motivo}` : `lições registradas: ${e.registradas}`}`, tipo: e.motivo ? 'aviso' : 'meta' });
     else if (e.tipo === 'controle') out.push({ t: `${hora}  ✉ orquestrador: ${String(e.texto || e.acao).slice(0, 140)}`, tipo: 'aviso' });
     else if (e.tipo === 'fim') out.push({ t: `${hora}  ✓ resultado: ${e.status}`, tipo: e.status === 'ok' ? 'ok' : 'aviso' });
     else if (e.tipo === 'erro') out.push({ t: `${hora}  ✗ ${e.fase}: ${e.erro}`, tipo: 'erro' });

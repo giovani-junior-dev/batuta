@@ -15,6 +15,7 @@ import { marcarForaDoAr, modeloDe, motorForaDoAr, motorReserva } from './motores
 import { alertar } from './alertas.mjs';
 import { evento } from './pipeline.mjs';
 import { empacotarEvidencias } from './evidencias.mjs';
+import { guardarLicoes, licoesDaDemanda } from './licoes.mjs';
 
 export const caminhos = (repo, slug) => {
   const wtBase = join(raizWorktrees(repo), slug);
@@ -180,6 +181,7 @@ export async function build(repo, p, team) {
   const run = novoRun(c, 'build', t);
   const orientacao = existsSync(c.orientacao) ? readFileSync(c.orientacao, 'utf8') : '';
   const gaps = p.gaps_pendentes || [];
+  const licoes = licoesDaDemanda(repo, p.slug, team);
   const comGap = new Set(gaps.map((g) => g.dono));
   // Na 1a tentativa (ou gap sem dono certo) todos rodam; depois, só os devs com correção pedida.
   // Jogar fora: reprovações seguidas desde o último recomeço → todos recomeçam do commit inicial da demanda.
@@ -204,7 +206,7 @@ export async function build(repo, p, team) {
       const runDir = runDirDe(c, rr, `dev-${tar.n}`);
       return {
         papel: 'dev', nome: `dev-${tar.n}`, cwd: wt, runDir, ptyId: `${p.slug}.${rr}.dev-${tar.n}`,
-        prompt: promptDev({ slug: p.slug, n: tar.n, tentativa: t, wt, spec: c.spec, tarefa: tar.texto, gaps, orientacao, refazer, resultado: join(runDir, 'resultado.json') }),
+        prompt: promptDev({ slug: p.slug, n: tar.n, tentativa: t, wt, spec: c.spec, tarefa: tar.texto, gaps, orientacao, refazer, licoes, resultado: join(runDir, 'resultado.json') }),
         permissoes: { ...permBase(repo, team), escrita: [wt, runDir], mcp: team.mcp.dev || [] },
         watchdog: team.watchdog, ...modeloDe(team, 'dev'),
       };
@@ -279,8 +281,9 @@ export async function review(repo, p, team) {
   encerrarProcessosEm(caminhos(repo, p.slug).integracao); // sobras de estágio anterior seguram arquivos (EPERM)
   const tarefas = lerTarefas(repo, p.slug);
   const a = await agenteUnico(repo, p, team, 'reviewer', ({ c, resultado }) =>
-    promptReviewer({ slug: p.slug, wt: c.integracao, spec: c.spec, base: p.base, tarefas, resultado }));
+    promptReviewer({ slug: p.slug, wt: c.integracao, spec: c.spec, base: p.base, tarefas, licoes: licoesDaDemanda(repo, p.slug, team), resultado }));
   if (!a.r) return a;
+  guardarLicoes(repo, team, a.r.licoes, { slug: p.slug, run: a.run, papel: 'reviewer' }, runDirDe(caminhos(repo, p.slug), a.run, 'reviewer'));
   const falhas = (a.r.itens || []).filter((i) => i.status === 'falha').length;
   if (a.r.veredito === 'aprovado' && !falhas) return { resultado: 'pass', motivo: `revisão aprovada (${(a.r.itens || []).length} itens)`, inicio: a.inicio, run: a.run };
   const gaps = (a.r.gaps || []).length ? a.r.gaps : [{ dono: '*', descricao: `revisão reprovou ${falhas} item(ns) sem gap detalhado: ${a.r.resumo}` }];
@@ -317,9 +320,10 @@ export async function e2e(repo, p, team) {
     if (!(await esperarHealth(url, team.run.timeout_s || 60))) return { resultado: 'erro', motivo: `app não respondeu em ${url} (cmd: ${cmd})`, inicio };
     const tarefas = lerTarefas(repo, p.slug);
     const a = await agenteUnico(repo, p, team, 'tester', ({ c: cc, resultado }) =>
-      promptTester({ slug: p.slug, wt: cc.integracao, spec: cc.spec, url, criterios: 'seção "Critérios de aceite"', tarefas, resultado }),
+      promptTester({ slug: p.slug, wt: cc.integracao, spec: cc.spec, url, criterios: 'seção "Critérios de aceite"', tarefas, licoes: licoesDaDemanda(repo, p.slug, team), resultado }),
       { origens: origensPermitidas([url]), aoTerminar: (runDir) => guardarPlaywright(c.integracao, runDir) });
     if (!a.r) return a;
+    guardarLicoes(repo, team, a.r.licoes, { slug: p.slug, run: a.run, papel: 'tester' }, runDirDe(c, a.run, 'tester'));
     const falhas = (a.r.criterios || []).filter((x) => x.status === 'falha');
     if (a.r.veredito === 'aprovado' && !falhas.length) return { resultado: 'pass', motivo: `e2e ${a.r.placar || 'aprovado'}`, inicio: a.inicio, run: a.run };
     const gaps = (a.r.gaps || []).length ? a.r.gaps : falhas.map((f) => ({ dono: '*', descricao: `critério ${f.id} falhou: ${f.observado}` }));
