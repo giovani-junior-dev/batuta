@@ -1,0 +1,16 @@
+.vigia-selo { background: none; font-family: inherit; cursor: pointer; }
+.vigia-selo:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(110,168,254,.35); }
+.vigia-selo.em-dia { color: var(--mut); }
+.vigia-selo.agindo { color: var(--ambar); border-color: rgba(227,162,58,.35); }
+.vigia-selo.avisou { color: var(--vermelho); border-color: rgba(242,97,90,.4); }
+.card-topo { flex-wrap: wrap; }
+.vigia-dlg h4 { margin: 4px 0 6px; font-size: 14px; }
+.vigia-dlg p { margin: 0 0 10px; }
+.vigia-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.vigia-lista li { display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--borda); background: rgba(255,255,255,.02); font-size: 12.5px; overflow-wrap: anywhere; }
+.vigia-lista li.vigia-aparelho { display: flex; align-items: center; gap: 10px; }
+.vigia-aparelho .btn { margin-left: auto; }
+.vigia-avisos .acoes { margin-bottom: 12px; }
+.vigia-token { display: grid; gap: 12px; text-align: left; }
+.vigia-token p { margin: 0; }
+.vigia-token .btn { justify-self: start; }

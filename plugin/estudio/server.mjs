@@ -23,6 +23,9 @@ import { criarIntentRascunho } from '../hub/lib/gatilhos.mjs';
 import { ARQ_SERVIDOR_OC, MOTORES, NIVEIS, NIVEIS_ORQ, PAPEIS, ajustarEsforco, envOpencodeTime, motorDe, niveisAgy, normalizarModelos, opencodeBin, separarSufixoAgy } from '../hub/lib/motores.mjs';
 import { deveAcordar, estagioRodando, lerAusente, pendencias, retomarAusente } from '../hub/lib/ausente.mjs';
 import { textoAlerta } from '../hub/lib/alertas.mjs';
+import { comEstado } from '../hub/lib/resumo-estado.mjs';
+import * as despertador from '../hub/lib/despertador.mjs';
+import { criarOrqEstado, naCaixa as estaNaCaixa } from './orq-estado.mjs';
 import { raizWorktrees } from '../hub/lib/worktrees.mjs';
 import { confiarPasta } from '../hub/lib/worker-tui.mjs';
 import * as navegador from '../hub/lib/navegador.mjs';
@@ -264,14 +267,15 @@ class Terminal {
   }
   get vivo() { return !!this.proc; }
   iniciar() {
-    if (this.proc) return;
+    if (this.proc || this.encerrado) return; // Estúdio fechando: uma acordada em curso não abre terminal novo
     if (this.antesDeIniciar) try { this.antesDeIniciar(); } catch { /* segue mesmo assim */ }
     const pty = exigir('@lydell/node-pty');
     this.proc = pty.spawn(this.cmd, this.args, { name: 'xterm-256color', cols: this.cols, rows: this.rows, cwd: this.cwd, env: this.env, useConptyDll: false });
-    this.inicio = new Date().toISOString(); this.fim = null; this.codigo = null;
+    this.inicio = new Date().toISOString(); this.fim = null; this.codigo = null; this.desdeInicio = '';
     this.proc.onData((d) => {
       this.ultimaSaida = Date.now();
       this.buffer = (this.buffer + d).slice(-600000);
+      this.desdeInicio = (this.desdeInicio + d).slice(-60000);
       this.agendarGravacao();
       for (const c of this.clientes) c.send(JSON.stringify({ tipo: 'saida', dados: d }));
     });
@@ -295,6 +299,8 @@ class Terminal {
     this.cols = Math.min(Math.max(cols, 20), 400); this.rows = Math.min(Math.max(rows, 5), 200);
     if (this.proc) try { this.proc.resize(this.cols, this.rows); } catch { /* saindo */ }
   }
+  /** O que saiu desde que este processo abriu (o buffer guarda também as sessões anteriores). */
+  saidaRecente() { return this.desdeInicio || ''; }
   /** Texto visível recente, sem códigos ANSI (para o hub detectar prontidão, perguntas e erros). */
   tela(n = 8000) {
     return this.buffer.slice(-n * 3).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b[()][A-Za-z0-9]/g, '').slice(-n);
@@ -308,7 +314,7 @@ class Terminal {
       if (m.tipo === 'iniciar' && this.sobDemanda) {
         if (this.aoPedirInicio) { try { this.aoPedirInicio(m); } catch (e) { ws.send(JSON.stringify({ tipo: 'erro', texto: e.message })); } } else this.iniciar();
       }
-      else if (m.tipo === 'entrada' && typeof m.dados === 'string') this.escrever(m.dados);
+      else if (m.tipo === 'entrada' && typeof m.dados === 'string') { this.aoDigitar?.(m.dados); this.escrever(m.dados); }
       else if (m.tipo === 'tamanho' && Number.isInteger(m.cols) && Number.isInteger(m.rows)) this.redimensionar(m.cols, m.rows);
     });
     ws.on('close', () => this.clientes.delete(ws));
@@ -475,27 +481,33 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     if (!lote.length) return;
     const texto = lote.map((a) => textoAlerta(a, hubArq)).join('\n\n');
     if (!orq.vivo) { if (lerAusente(repo)) orq.iniciar(); else return; } // sem orquestrador aberto e dono presente: fica no registro e na tela
-    await enviarAoOrq(texto, false).catch(() => {});
+    await enviarAoOrq(texto, false, { soClaude: true }).catch(() => {}); // sem o Claude pronto, o alerta fica no registro e na tela
   }
   /** Espera a TUI do Claude ficar quieta (pronta para digitar) e cola o texto com Enter. */
-  async function enviarAoOrq(texto, novo) {
-    const fim = Date.now() + 60000;
+  async function enviarAoOrq(texto, novo, { soClaude = false } = {}) {
+    const fim = Date.now() + (novo ? 90000 : 60000);
     let ultimoTam = -1, quietoDesde = Date.now();
     while (Date.now() < fim) {
       await new Promise((r) => setTimeout(r, 400));
       if (orq.buffer.length !== ultimoTam) { ultimoTam = orq.buffer.length; quietoDesde = Date.now(); }
-      else if (Date.now() - quietoDesde > (novo ? 3000 : 800)) break;
+      else if (Date.now() - quietoDesde > (novo ? 3000 : 800) && (!soClaude || orqEstado.pronto())) break;
+      // Terminal fechado, ou só o shell depois de abrir: não adianta esperar mais.
+      if (soClaude && !orqEstado.vivo()) break;
     }
     // Texto de agente ou de alerta pode trazer ESC e outros controles; um ESC[201~ no meio encerraria a colagem e
     // o resto viraria tecla digitada. Dentro da colagem só passam texto, tab e quebra de linha.
     texto = String(texto).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+    // Sem a tela do Claude pronta (saiu e sobrou o shell, ainda abrindo, pergunta aberta), colar rodaria o texto como comando
+    // ou escolheria pelo dono.
+    if (soClaude && !orqEstado.pronto()) throw new Error('o Claude não está pronto no terminal do orquestrador');
     orq.escrever(`\x1b[200~${texto}\x1b[201~`);
     // Texto longo demora a entrar na caixa: Enter cedo demais fica perdido e a mensagem não sai.
     // Envia o Enter e confere; se o começo do texto continua na caixa de digitação, envia de novo.
     const inicio = texto.replace(/\s+/g, '').slice(0, 24);
-    const naCaixa = () => { const t = orq.tela().replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, ''); const i = t.lastIndexOf('❯'); return i >= 0 && t.slice(i).replace(/\s+/g, '').includes(inicio) && !/esc to interrupt/i.test(t.slice(i)); };
+    const naCaixa = () => estaNaCaixa(orq.tela().replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, ''), inicio);
     for (let tentativa = 0; tentativa < 4; tentativa++) {
       await new Promise((r) => setTimeout(r, 900 + tentativa * 600));
+      if (soClaude && !orqEstado.vivo()) throw new Error('o Claude fechou antes de receber a mensagem');
       orq.escrever('\r');
       await new Promise((r) => setTimeout(r, 1500));
       if (!naCaixa()) break;
@@ -509,7 +521,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     const itens = pendencias(repo, a);
     if (!itens.length) return;
     const texto = `[agy-sdlc · modo ausente] O Estúdio reabriu o orquestrador e ainda há trabalho: ${itens.map((i) => `${i.slug} (${i.situacao})`).join('; ')}. Continue de onde parou com /agy-sdlc:run ${itens[0].slug}, sem perguntar.`;
-    setTimeout(() => { if (!orq.envioManual) enviarAoOrq(texto, true).catch(() => {}); }, 500);
+    setTimeout(() => { if (!orq.envioManual) enviarAoOrq(comEstado(repo, texto), true, { soClaude: true }).catch(() => {}); }, 500);
   }
   orq.antesDeIniciar = () => {
     setTimeout(continuarSeAusente, 0);
@@ -517,6 +529,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     const nova = !!orq.novaConversa; orq.novaConversa = false;
     // Ambiente do perfil gravado; se a chave sumiu, volta ao Claude original e avisa (nunca herda provedor).
     const reg = lerRegOrq();
+    if (reg.paradoPeloDono) gravarRegOrq({ paradoPeloDono: null });
     try { orq.env = envOrq(reg.perfil || null); orq.perfil = reg.perfil || null; }
     catch (e) { orq.env = envOrq(null); orq.perfil = null; gravarRegOrq({ perfil: null }); avisarOrq(`perfil ${reg.perfil} indisponível (${e.message}); iniciado com o Claude original`); }
     let c = montarCmdOrq(true, nova); // recalcula: se a sessão já existe agora, retoma em vez de abrir outra
@@ -570,23 +583,57 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     pararOrq();
     setTimeout(() => {
       orq.iniciar();
-      enviarAoOrq(`[agy-sdlc] A cota do Claude acabou e o Estúdio reiniciou você com o perfil ${rotuloDe(reg.reserva)}, na mesma conversa. Continue de onde parou, sem perguntar.`, true).catch(() => {});
+      enviarAoOrq(comEstado(repo, `[agy-sdlc] A cota do Claude acabou e o Estúdio reiniciou você com o perfil ${rotuloDe(reg.reserva)}, na mesma conversa. Continue de onde parou, sem perguntar.`), true, { soClaude: true }).catch(() => {});
     }, 3000);
   }, 5000).unref();
+  // Mensagem automática que acorda o orquestrador (vigia, despertador): só entra se o terminal estiver livre, no máximo 6 em 10 min.
+  const orqEstado = criarOrqEstado({ orq, ocupado: (t) => ocupado(t), lerReg: lerRegOrq, gravarReg: gravarRegOrq });
+  let acordadasEm = [];
+  /** Por que não dá para acordar agora (código de vigia-textos.mjs, rec.<código>), ou null. */
+  function recusaAcordar() {
+    if (orq.envioManual) return 'envio';
+    const e = orqEstado.estado();
+    if (e.digitando) return 'digitando';
+    if (e.ocupado) return 'ocupado';
+    if (e.pergunta) return 'pergunta';
+    acordadasEm = acordadasEm.filter((x) => Date.now() - x < 10 * 60000);
+    return acordadasEm.length >= 6 ? 'teto' : null;
+  }
+  /** Inicia o orquestrador se preciso e manda o texto com o resumo de estado. Quem chama confere recusaAcordar antes. */
+  async function acordarOrq(texto) {
+    orq.envioManual = true; // a mensagem já leva a instrução: o "continuar" automático não entra
+    acordadasEm.push(Date.now());
+    try {
+      const novo = !orqEstado.vivo();
+      if (novo && orq.vivo) { pararOrq(); for (let i = 0; i < 25 && orq.vivo; i++) await new Promise((r) => setTimeout(r, 200)); } // só sobrou o shell
+      orq.iniciar();
+      await enviarAoOrq(comEstado(repo, texto), novo, { soClaude: true });
+    } finally { orq.envioManual = false; }
+  }
+  // Despertador (agy-hub despertar): vencido, acorda o orquestrador com a nota. Terminal ocupado: tenta de novo no próximo minuto.
+  // Orquestrador que o dono fechou não reabre por causa dele: a nota espera. Três envios sem sucesso: sai da lista e vira alerta na tela.
+  const falhasDespertador = new Map();
+  function tocarDespertador() {
+    const v = despertador.vencidos(repo);
+    if (!v.length || recusaAcordar() || orqEstado.estado().paradoPeloDono) return;
+    const tirar = (l) => { if (l.length) try { despertador.remover(repo, l.map((d) => d.id)); } catch { /* arquivo em uso: no próximo minuto */ } };
+    acordarOrq(despertador.textoDespertador(v)).then(() => tirar(v), (e) => {
+      const desistir = v.filter((d) => { const n = (falhasDespertador.get(d.id) || 0) + 1; falhasDespertador.set(d.id, n); return n >= 3; });
+      tirar(desistir);
+      for (const d of desistir) avisarOrq(`o despertador não conseguiu acordar o orquestrador (${e.message}): ${d.nota}`, 'erro');
+    });
+  }
   // Modo ausente parado: o Estúdio acorda o orquestrador (ele não tem relógio). Ver deveAcordar em ausente.mjs:
   // hora marcada (--retomar-em), projeto que andou, ou nova tentativa a cada 30 min enquanto houver pendência.
   setInterval(() => {
+    try { tocarDespertador(); } catch { /* arquivo em uso: no próximo minuto */ }
     let a; let w;
     // ausente.json versionado veio pelo repositório: não é autorização do dono desta máquina.
     try { a = versionado(repo, '.agy-sdlc/ausente.json') ? null : lerAusente(repo); w = a?.parado ? deveAcordar(repo, a) : null; } catch { return; }
-    if (!w || ocupado(orq)) return;
+    if (!w || ocupado(orq) || orq.envioManual || orqEstado.digitando()) return;
     retomarAusente(repo, a, w);
     try { appendFileSync(join(repo, '.agy-sdlc', 'eventos.jsonl'), JSON.stringify({ t: new Date().toISOString(), tipo: 'ausente_retomado', motivo: w.motivo }) + '\n'); } catch { /* sem eventos */ }
-    const novo = !orq.vivo;
-    orq.envioManual = true;
-    orq.iniciar();
-    enviarAoOrq(`[agy-sdlc · modo ausente] Retomando sozinho: ${w.motivo}. Rode agy-hub ausente --status e siga as pendências sem perguntar. Se ainda não der (cota, bloqueio), pare de novo com ausente --parar --motivo "..." --retomar-em <hora>.`, novo)
-      .catch(() => {}).finally(() => { orq.envioManual = false; });
+    acordarOrq(`[agy-sdlc · modo ausente] Retomando sozinho: ${w.motivo}. Rode agy-hub ausente --status e siga as pendências sem perguntar. Se ainda não der (cota, bloqueio), pare de novo com ausente --parar --motivo "..." --retomar-em <hora>.`).catch(() => {});
   }, Number(process.env.AGY_SDLC_ACORDAR_MS) || 60000).unref();
   terminais.set('orq', orq);
   const [agyExe, ...agyPre] = agyBin();
@@ -689,13 +736,14 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     const motivo = clientesSse > 0 ? 'página aberta'
       : demandas(repo).some((d) => d.estado === 'rodando' || d.estado === 'aguardando_aprovacao') ? 'demanda em andamento'
         : lerAusente(repo) ? 'modo ausente'
+          : despertador.listar(repo).length && !orqEstado.estado().paradoPeloDono ? 'despertador marcado'
           : [...terminais.values()].some((x) => x.vivo && Date.now() - (x.ultimaSaida || 0) < 120000) ? 'terminal em uso' : null;
     if (motivo) ultimoUso = Date.now();
     return { ocioso: !motivo, motivo, min: Math.round((Date.now() - ultimoUso) / 600) / 100 };
   };
   const pastaRun = (slug, run, agente) => (NOME.test(slug) && NOME.test(run) && NOME.test(agente) ? join(repo, 'specs', slug, 'runs', run, agente) : null);
 
-  const modulos = await carregarRotas(pastaRotas, { repo, porta, json, lerCorpo, lerTeam: () => lerTeam(repo), orq, enviarAoOrq, terminais, alertasRecentes });
+  const modulos = await carregarRotas(pastaRotas, { repo, porta, json, lerCorpo, lerTeam: () => lerTeam(repo), orq, enviarAoOrq, terminais, alertasRecentes, vezAgora, orqEstado, recusaAcordar, acordarOrq });
   const srv = createServer(async (req, res) => {
     // Alvo inválido ("//", "\\") faz new URL lançar; sem isto a exceção derruba o processo inteiro.
     const url = urlDoPedido(req, porta);
@@ -850,6 +898,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         return json(res, 200, { ok: true, reserva: perfil });
       }
       if (req.method === 'POST' && url.pathname === '/api/orq/parar') {
+        orqEstado.marcarParadoPeloDono(); // o vigia não reabre o que o dono fechou
         pararOrq();
         return json(res, 200, { ok: true });
       }
@@ -944,9 +993,8 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         if (!texto || texto.length > 8000) return json(res, 400, { erro: 'texto inválido' });
         const novo = !orq.vivo;
         orq.envioManual = true; // este pedido já leva a instrução: o "continuar" automático não entra
-        orq.iniciar();
-        await enviarAoOrq(texto, novo);
-        orq.envioManual = false;
+        const recente = novo || Date.now() - (Date.parse(orq.inicio) || 0) < 120000; // acabou de abrir: pode ainda não ser o Claude
+        try { orq.iniciar(); await enviarAoOrq(texto, novo, { soClaude: recente }); } finally { orq.envioManual = false; }
         return json(res, 200, { ok: true, iniciado: novo });
       }
       if (req.method === 'POST' && url.pathname === '/api/tui/reabrir') {
@@ -1078,19 +1126,19 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   // Registro do servidor do projeto: o hook de início de sessão reaproveita em vez de subir outro.
   const registro = join(repo, '.agy-sdlc', 'estudio-servidor.json');
   if (process.env.AGY_SDLC_ESTUDIO_REGISTRAR !== '0') {
-    gravarJson(registro, { url, porta, pid: process.pid, inicio: new Date().toISOString(), ...(process.env.AGY_SDLC_UNIT ? { unit: process.env.AGY_SDLC_UNIT } : {}) }, { privado: true });
+    gravarJson(registro, { url, porta, pid: process.pid, inicio: new Date().toISOString(), versao: VERSAO_ESTUDIO, ...(process.env.AGY_SDLC_UNIT ? { unit: process.env.AGY_SDLC_UNIT } : {}) }, { privado: true });
     try { registrarProjeto(repo); } catch { /* sem portal: segue */ }
     // Esquenta a lista de modelos do painel Time (em segundo plano; fora dos testes).
     if (!process.env.NODE_TEST_CONTEXT) modelosDisponiveis().catch(() => {});
   }
   const fechar = () => {
-    for (const x of terminais.values()) x.parar();
+    for (const x of terminais.values()) { x.encerrado = true; x.parar(); }
     srv.close();
     // O registro fica (guarda o token para o próximo início usar o mesmo link); "no ar" é decidido pelo pid vivo.
   };
   process.once('SIGINT', () => { fechar(); process.exit(0); });
   process.once('SIGTERM', () => { fechar(); process.exit(0); });
-  return { url, token, porta, fechar, srv };
+  return { url, token, porta, fechar, srv, orq };
 }
 
 /** Primeira porta livre a partir de `inicio`. */

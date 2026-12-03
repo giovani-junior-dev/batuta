@@ -17,7 +17,7 @@ const NEGAR_COMANDO = [
   // Código embutido em interpretador que abre rede, roda processo ou apaga arquivo.
   /\b(node|nodejs|deno|bun|python3?|py|perl|ruby|php)(\.exe)?\s+(?:-\S+\s+)*-(e|p|c|-eval|-print)\b[\s\S]*\b(fetch|https?|net|tls|dgram|WebSocket|XMLHttpRequest|socket|urllib|requests|child_process|exec(Sync|File)?|spawn(Sync)?|fork|subprocess|system|popen|rmSync|rmdirSync|unlink(Sync)?|rimraf|shutil|remove)\b/i,
   // Segredos e rotas de controle do Estúdio: nenhum agente lê o token nem fala com o orquestrador por fora.
-  /(estudio-servidor|opencode-servidor)\.json|\.agy-sdlc[\\/]portal\.json|x-(estudio|portal)-token|\/api\/(orq|pty)\b/i,
+  /(estudio-servidor|opencode-servidor)\.json|\.agy-sdlc[\\/](portal|avisos)\.json|x-(estudio|portal)-token|\/api\/(orq|pty|vigia)\b/i,
   /\b(format|diskpart|shutdown|reg\s+(add|delete)|bcdedit|takeown|icacls|setx)\b/i,
   /\b(curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b/i,
   /\bnpm\s+(publish|login|adduser|token)\b/i,
@@ -34,8 +34,8 @@ function caminhos(tc) {
   return [...new Set(out)];
 }
 
-// Arquivos com segredo que nenhum papel lê: token do Estúdio e do portal, senha do servidor do OpenCode.
-const SEGREDO = /([\\/](estudio-servidor|opencode-servidor)\.json|[\\/]\.agy-sdlc[\\/]portal\.json)$/i;
+// Arquivos com segredo que nenhum papel lê: token do Estúdio e do portal, chave dos avisos, senha do servidor do OpenCode.
+const SEGREDO = /([\\/](estudio-servidor|opencode-servidor)\.json|[\\/]\.agy-sdlc[\\/](portal|avisos)\.json)$/i;
 
 // O reviewer só lê: não escreve por redirecionamento do shell (2>&1, >/dev/null e > NUL continuam livres).
 const ESCREVE_POR_SHELL = /(^|[^\d&>])>>?\s*(?!&|\/dev\/null\b|nul\b|\$null\b)[^\s|&;]|\b(Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|tee|mv|cp|touch|mkdir)\b|\bsed\s+-i/i;

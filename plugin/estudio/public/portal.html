@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Projetos · Batuta</title>
 <link rel="icon" href="marcas/batuta.svg" type="image/svg+xml">
+<link rel="manifest" href="app.webmanifest" crossorigin="use-credentials">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <style>
@@ -389,6 +390,7 @@
     }
     if (p.vivo) acoes.append(el('span', 'mut mono', `:${p.porta}`));
     c.append(acoes);
+    for (const fn of window.Portal?.cards || []) fn({ card: c, topo, acoes, projeto: p, executar });
     return c;
   }
 
@@ -400,9 +402,10 @@
   }
 
   async function carregar() {
+    if (!token && window.Portal?.semToken) { window.Portal.semToken($('#lista')); return; }
     if (!token) { $('#lista').replaceChildren(el('div', 'erro-geral', 'Abra o portal pelo link com o token (…/?t=…).')); return; }
     try { const novo = (await api('api/projetos')).projetos; if (JSON.stringify(novo) !== JSON.stringify(ultimo) || !$('#lista .card')) { ultimo = novo; if (!menuAberto) render(); } }
-    catch (e) { $('#lista').replaceChildren(el('div', 'erro-geral', e.message)); }
+    catch (e) { if (/token/.test(e.message) && window.Portal?.semToken) window.Portal.semToken($('#lista'), e.message); else $('#lista').replaceChildren(el('div', 'erro-geral', e.message)); }
   }
 
   async function executar(nome, qual) {
@@ -511,7 +514,7 @@
   setInterval(() => { if (!acao) carregar(); }, 5000);
   setInterval(carregarSistema, 3000);
   // Módulos de tela (public/mod-portal).
-  window.Portal = { api, el, $, icone, botao, toast };
+  window.Portal = { api, el, $, icone, botao, toast, render, cards: [], projetos: () => ultimo, carregar };
 })();
 </script>
 <!-- modulos:js -->

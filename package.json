@@ -1,6 +1,6 @@
 {
   "name": "agy-sdlc",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "private": true,
   "description": "Plugin do Claude Code: Claude orquestra um time de agentes Antigravity CLI (agy) que executa o SDLC.",
   "type": "module",

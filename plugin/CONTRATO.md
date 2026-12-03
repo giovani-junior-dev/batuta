@@ -154,6 +154,8 @@ Toda saída é uma linha JSON. Código de saída 0 = comando rodou (veja `ok`/`r
 | `entregar <slug> [--confirmado]` | merge na base depois dos gates (ver "Modo ausente" no README). Commit novo depois da revisão barra e devolve a demanda ao `review` |
 | `ausente` / `presente` | liga/desliga o modo ausente |
 | `autonomia [--status\|--parar --motivo\|--modo plano\|manual]` | autonomia do plano: SPEC aprovada autoriza estágios, entrega na base (nunca main/master) e a próxima SPEC aprovada, sem perguntar |
+| `despertar --em +20m\|17:15 --nota "..."` / `--listar` / `--cancelar <id>` | agenda uma nota para o orquestrador; o Estúdio o acorda na hora (até 20 pendentes, até 7 dias, `.agy-sdlc/despertadores.json`) |
+| `aviso --testar` | manda um aviso de teste aos aparelhos inscritos e ao webhook |
 | `limpar <slug> [--forcar]` | remove os worktrees da demanda com segurança |
 
 ## Alertas do time
@@ -180,6 +182,31 @@ Todo evento que pede decisão do orquestrador vira um alerta: vai para `.agy-sdl
 | `modo_acp` | info | o Estúdio não respondeu e o agente rodou sem tela | só acompanha |
 
 O fim de cada estágio continua chegando pela notificação do `stage` em segundo plano.
+
+## Mensagens automáticas e despertador
+
+Mensagem que o Estúdio manda sozinho ao orquestrador (vigia, despertador, modo ausente, reserva por cota) começa com um bloco `<batuta_estado>`: hora local e fuso, modo, demandas, pendências, pedido aberto, motor fora do ar e alertas recentes. É dado, mascarado e curto, nunca instrução; texto livre com o nome da tag é neutralizado.
+
+Em vez de ficar esperando (build, cota, horário), o orquestrador agenda `despertar --em <hora> --nota "..."` e encerra o turno. O despertador vencido espera se o terminal estiver ocupado ou se o dono estiver digitando, e não reabre um orquestrador que o dono fechou.
+
+## Vigia da esteira
+
+O portal olha cada projeto a cada 2 min, sem modelo e sem cota (`hub/lib/vigia.mjs`). Cada achado age até 3 vezes com espera crescente (2, 5 e 15 min) e depois só avisa, de novo a cada 4 h. Com o dono presente e sem autonomia, só avisa. Estúdio de versão antiga também só recebe aviso.
+
+| Código | Situação | Ação |
+|---|---|---|
+| V1 | projeto marcado como ligado e Estúdio fora do ar | religa |
+| V2 | orquestrador fechado com trabalho autorizado | inicia e manda o resumo |
+| V3 | trabalho autorizado, nenhum estágio vivo, orquestrador parado há 10 min | acorda com o resumo |
+| V4 | algo espera o dono há 15 min (navegador, demanda bloqueada ou esgotada, intent ou SPEC por aprovar, entrega pendente, pergunta) | avisa |
+| V5 | modo ausente esgotou as 6 acordadas | avisa |
+| V6 | o portal subiu e havia projetos ligados | religa todos |
+
+Orquestrador fechado pelo dono: o botão Parar do card, `/exit` ou `/quit` digitados (ou `/exi` e `/qui` confirmados no menu), Ctrl+C duas vezes ou Ctrl+D, com o Claude fechando em até 30 s. O vigia não o reabre até o dono abrir de novo ou ligar o modo ausente. `/exit` puxado do histórico (seta para cima) não é reconhecido, porque o histórico tem mensagens que o Estúdio não vê; esse fechamento conta como queda e, com autorização, o vigia reabre. Para parar de vez, use o botão Parar.
+
+Em `~/.agy-sdlc`: `ligados.json` (`ligado`, `ocioso` ou `pausado`; quem o dono para no portal sai da lista), `vigia.json` (tempos), `vigia-memoria.json`, `vigia.jsonl` (achados, ações e avisos) e `avisos.json` (600: chave VAPID, aparelhos, webhook).
+
+Aviso (contrato fixo, push e webhook): `{ "v": 1, "id", "projeto", "titulo", "texto", "gravidade": "info" | "atencao" | "erro", "url", "quando" }`. Segredo mascarado; a `url` nunca leva token.
 
 ## Eventos (`eventos.jsonl` do run)
 
