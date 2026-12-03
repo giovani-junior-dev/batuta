@@ -1,0 +1,20 @@
+.caixa-botao { position: relative; }
+.caixa-num { position: absolute; top: -6px; right: -6px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: var(--vermelho); color: #fff; font: 700 10px/16px "JetBrains Mono", monospace; text-align: center; pointer-events: none; }
+.caixa-lista { list-style: none; margin: 0; padding: 0; max-height: min(60vh, 600px); overflow-y: auto; }
+.caixa-lista:empty { display: none; }
+.caixa-item { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 2px 10px 10px; border-top: 1px solid var(--borda); border-left: 3px solid var(--borda-forte); }
+.caixa-item.alta { border-left-color: var(--vermelho); }
+.caixa-item.media { border-left-color: var(--laranja); }
+.caixa-item.baixa { border-left-color: var(--destaque); }
+.caixa-item.visto { opacity: .72; }
+.caixa-item > div { min-width: 0; }
+.caixa-item p { margin: 0; overflow-wrap: anywhere; }
+.caixa-cab { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; }
+.caixa-g { font-weight: 700; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
+.caixa-g.alta { color: var(--vermelho); } .caixa-g.media { color: var(--laranja); } .caixa-g.baixa { color: var(--destaque); }
+.caixa-slug { font-family: "JetBrains Mono", monospace; color: var(--texto-2); }
+.caixa-desde { color: var(--mut); font-size: 12px; }
+.caixa-titulo { font-size: 13.5px; line-height: 1.45; margin-top: 2px !important; white-space: pre-wrap; }
+.caixa-detalhe { color: var(--mut); font-size: 12px; white-space: pre-wrap; }
+.caixa-acoes { display: flex; flex: none; align-items: center; gap: 8px; }
+@media (max-width: 520px) { .caixa-item { flex-direction: column; align-items: flex-start; } }

@@ -182,8 +182,10 @@
   const LOCALES = { en: 'en-US', pt: 'pt-BR', es: 'es-ES' };
   let salvo = null;
   try { salvo = JSON.parse(localStorage.getItem('estudio-idioma')); } catch (e) { salvo = null; }
-  // Padrão: inglês (projeto open source). O idioma escolhido no seletor fica salvo por navegador.
-  let idioma = IDIOMAS.includes(salvo) ? salvo : 'en';
+  // O idioma escolhido no seletor fica salvo por navegador. Sem escolha, o do navegador (pt, en ou es); senão inglês
+  // (projeto open source). A mesma regra vale no portal (mod-portal/caixa.js e vigia.js).
+  const doNavegador = typeof navigator === 'undefined' ? '' : String(navigator.language || '').slice(0, 2).toLowerCase();
+  let idioma = IDIOMAS.includes(salvo) ? salvo : IDIOMAS.includes(doNavegador) ? doNavegador : 'en';
 
   /** Texto da chave no idioma atual (cai para inglês, depois para a própria chave). {var} é trocado por vars.var. */
   function t(chave, vars = {}) {

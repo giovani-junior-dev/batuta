@@ -33,9 +33,9 @@
       tokenExplica: 'Pega el enlace del portal o solo el token. Queda guardado en este dispositivo.', token: 'Token del portal', entrar: 'Entrar', tokenRuim: 'Token inválido: son 48 caracteres, o el enlace entero con ?t=.',
     },
   };
-  // O idioma é o escolhido no Estúdio (mesma origem); sem escolha, o do portal.
-  let idioma = 'pt';
-  try { const s = JSON.parse(localStorage.getItem('estudio-idioma')); if (TEXTOS[s]) idioma = s; } catch (e) { /* padrão */ }
+  // Idioma: o escolhido no Estúdio (mesma origem); sem escolha, o do navegador (pt, en ou es); senão inglês.
+  let idioma = 'en'; let salvo = null;
+  try { salvo = JSON.parse(localStorage.getItem('estudio-idioma')); } catch (e) { /* sem escolha */ } { const n = String(navigator.language || '').slice(0, 2).toLowerCase(); idioma = TEXTOS[salvo] ? salvo : TEXTOS[n] ? n : 'en'; }
   const t = (k) => TEXTOS[idioma][k] || TEXTOS.pt[k] || k;
 
   let estado = { projetos: {}, registros: [] };
