@@ -1,0 +1,20 @@
+.freios-botao { position: relative; }
+.freios-botao.freios-ativo::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--laranja); box-shadow: 0 0 0 2px rgba(245, 165, 36, .25); }
+.freios-secao { display: grid; gap: 8px; }
+.freios-secao h3 { margin: 0; font: 600 13px/1.3 "IBM Plex Sans", system-ui, sans-serif; color: var(--texto-2); }
+.freios-linha, .freios-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.freios-linha { justify-content: space-between; }
+.freios-estado { margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; min-width: 0; }
+.freios-alerta { color: var(--laranja-claro); }
+.freios-tabela td:nth-child(2), .freios-tabela td:nth-child(3) { width: 130px; }
+.freios-tabela input { width: 100%; height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--borda-forte); background: #141a22; color: var(--texto); font: inherit; }
+.freios-rotulo { font-size: 12.5px; color: var(--mut); }
+.freios-protegidos { width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid var(--borda-forte); background: #141a22; color: var(--texto); font: 12.5px/1.5 "IBM Plex Mono", ui-monospace, monospace; resize: vertical; }
+.freios-sempre { overflow-wrap: anywhere; }
+.freios-parar select { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--borda-forte); background: #141a22; color: var(--texto); font: inherit; }
+.freios-entregas { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.freios-entregas li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; overflow-wrap: anywhere; }
+.freios-vazio { color: var(--mut); }
+.freios-perigo { color: #ff9b94; border-color: rgba(248, 81, 73, .4); }
+.freios-dialogo input:focus-visible, .freios-dialogo textarea:focus-visible, .freios-dialogo select:focus-visible { outline: 2px solid var(--destaque); outline-offset: 1px; }
+@media (max-width: 520px) { .freios-tabela td:nth-child(2), .freios-tabela td:nth-child(3) { width: auto; } .freios-acoes .botao { width: 100%; } }

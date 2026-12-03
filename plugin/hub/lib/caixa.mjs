@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { suaVez } from '../../estudio/painel-orq.mjs';
+import { lerPausa } from './freios.mjs';
 import { mascarar } from './mascarar.mjs';
 import { lerTeam } from './pipeline.mjs';
 import { lerPedido } from './navegador.mjs';
@@ -70,15 +71,20 @@ const mtime = (arq) => { try { return statSync(arq).mtimeMs; } catch { return nu
 // Valor derivado de um arquivo, refeito só quando a data ou o tamanho mudam: o portal lê todos os projetos a cada
 // consulta. Arquivo que não existe dá `padrao`; erro de leitura sobe (a fonte conta como falha).
 const caches = new Map();
-function cacheado(arq, fazer, padrao) {
+// Data de arquivo tem resolução grossa (no Linux, o tique do relógio do kernel, alguns ms): duas gravações do mesmo
+// tamanho no mesmo tique ficam com a mesma chave. Como no "racy git", só confia no cache se o arquivo já era velho
+// (RECENTE ms) quando foi lido; mudado há pouco, lê de novo.
+const RECENTE = 2000;
+export function cacheado(arq, fazer, padrao) {
   let s;
   try { s = statSync(arq); } catch { caches.delete(arq); return padrao; }
   // ino e ctime pegam o arquivo trocado (gravação atômica por rename) com o mesmo tamanho e a mesma data.
   const chave = `${s.ino}|${s.ctimeMs}|${s.mtimeMs}|${s.size}`;
   const c = caches.get(arq);
-  if (c?.chave === chave) return c.valor;
+  if (c?.chave === chave && Math.max(s.mtimeMs, s.ctimeMs) < c.lido - RECENTE) return c.valor;
+  const lido = Date.now();
   const valor = fazer(arq);
-  caches.delete(arq); caches.set(arq, { chave, valor });
+  caches.delete(arq); caches.set(arq, { chave, valor, lido });
   if (caches.size > 2000) caches.delete(caches.keys().next().value);
   return valor;
 }
@@ -195,6 +201,14 @@ registrarFonte((repo) => {
     for (const s of listarSugestoes(repo, slug)) if (!s.intent) out.push({ tipo: 'sugestao', gravidade: 'baixa', slug, marca: s.id, titulo: s.texto, detalhe: s.lente, desde: s.criada });
   }
   return out;
+});
+
+// F7: pausa dos freios em vigor, um item por motivo (limite do dia, bloqueios seguidos, verify da base). Média e sem
+// push: o V7 do vigia já avisa. lerPausa só lê (item vencido não entra; quem limpa o arquivo é o hub).
+registrarFonte(function pausa(repo, agora) {
+  return (lerPausa(repo, agora)?.itens || []).map((i) => ({
+    tipo: 'pausa', gravidade: 'media', marca: `${i.tipo}${i.limite ? `.${i.limite}` : ''}@${i.desde || ''}`, titulo: i.motivo, detalhe: i.escopo === 'entregas' ? 'entregas automáticas' : 'tudo', desde: i.desde, link: '',
+  }));
 });
 
 // realpath custa uma ida ao disco por projeto e por consulta: guardado por caminho (pasta que sumiu não entra).

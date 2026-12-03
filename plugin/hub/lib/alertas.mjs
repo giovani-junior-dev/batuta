@@ -26,6 +26,10 @@ export const ALERTAS = {
   tempo: { nivel: 'erro', acao: 'o agente passou do tempo máximo; veja o que ele fez e decida entre relançar e dividir a tarefa' },
   entrega_volta: { nivel: 'erro', acao: 'a entrega achou código não revisado vezes demais; veja o que entra na branch depois da revisão (hook do projeto, commit à mão, outro processo), corrija a causa e rode retomar <slug>' },
   permissao: { nivel: 'atencao', acao: 'o agente insiste em ações proibidas pela política; mande uma mensagem dizendo o que ele pode usar' },
+  pausa: { nivel: 'erro', acao: 'o hub pausou (freios): nada novo começa e o que roda termina; não tente contornar. Pausa por limite some na virada do dia; as outras só o dono retoma (agy-hub retomar). Avise o dono com o motivo e pare' },
+  parada: { nivel: 'erro', acao: 'a parada geral venceu com demanda no meio; nada novo começa até o dono retomar (agy-hub retomar). Avise o dono do que ficou no meio' },
+  verify_base: { nivel: 'erro', acao: 'depois do merge, o verify falhou na base: as entregas automáticas estão pausadas e há um intent de correção em rascunho. Reverter o merge é decisão do dono; avise-o e não entregue mais nada' },
+  protegido: { nivel: 'atencao', acao: 'a demanda toca área protegida: só o dono entrega (Estúdio → Freios → Entregar como dono, ou o terminal dele); deixe a pendência e siga' },
 };
 
 /** Descobre projeto, demanda, execução e agente a partir da pasta do run (specs/<slug>/runs/<run>/<agente>). */
@@ -43,7 +47,7 @@ const ultimos = new Map(); // evita repetir o mesmo alerta da mesma sessão
  * Registra e entrega um alerta. `detalhe` é o texto específico (o motivo do bloqueio, o fim da tela...).
  * Nunca lança: alerta é melhor esforço e não pode derrubar o worker.
  */
-export async function alertar(runDir, codigo, detalhe = '') {
+export async function alertar(runDir, codigo, detalhe = '', { semRun = false } = {}) {
   try {
     const { repo, slug, run, agente } = doRun(runDir);
     const chave = `${runDir}|${codigo}`;
@@ -52,7 +56,7 @@ export async function alertar(runDir, codigo, detalhe = '') {
     const def = ALERTAS[codigo] || { nivel: 'atencao', acao: '' };
     const a = { slug, run, agente, codigo, nivel: def.nivel, detalhe: String(detalhe).slice(0, 1200), acao: def.acao };
     anexarJsonl(join(repo, '.agy-sdlc', 'alertas.jsonl'), a);
-    anexarJsonl(join(runDir, 'eventos.jsonl'), { tipo: 'alerta', codigo, nivel: def.nivel, detalhe: a.detalhe });
+    if (!semRun) anexarJsonl(join(runDir, 'eventos.jsonl'), { tipo: 'alerta', codigo, nivel: def.nivel, detalhe: a.detalhe });
     if (def.nivel === 'info') return; // informativo: fica no registro, não interrompe o orquestrador
     const est = lerJson(join(repo, '.agy-sdlc', 'estudio-servidor.json'), null);
     if (!est?.url) return;
@@ -62,6 +66,11 @@ export async function alertar(runDir, codigo, detalhe = '') {
       body: JSON.stringify(a), signal: AbortSignal.timeout(8000),
     }).catch(() => {});
   } catch { /* melhor esforço */ }
+}
+
+/** Alerta do projeto sem sessão de agente (freios do hub): mesmo registro e mesma entrega ao orquestrador. */
+export function alertarRepo(repo, codigo, detalhe = '', slug = '-') {
+  return alertar(join(repo, 'specs', slug, 'runs', 'hub', 'hub'), codigo, detalhe, { semRun: true });
 }
 
 /** Alertas do projeto (os mais novos por último). */

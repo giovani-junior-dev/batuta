@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { demandas, lerAusente, modoAutonomia, pendencias, PROTEGIDAS } from '../hub/lib/ausente.mjs';
 import { listarAlertas } from '../hub/lib/alertas.mjs';
 import { lerTeam } from '../hub/lib/pipeline.mjs';
+import { protegidosDaBranch } from '../hub/lib/freios.mjs';
 
 const ler = (arq) => { try { return readFileSync(arq, 'utf8'); } catch { return ''; } };
 // Mesma regra do hub: vale a primeira linha que começa com "Status:".
@@ -15,7 +16,7 @@ const status = (txt) => {
 const linha = (txt, rotulo) => (String(txt || '').split('\n').find((x) => x.startsWith(`${rotulo}:`)) || '').slice(rotulo.length + 1).trim();
 const titulo = (txt) => (String(txt || '').split('\n').find((x) => /^#\s/.test(x)) || '').replace(/^#\s+(Intent:\s*)?/i, '').trim();
 
-/** O que depende do dono: intent em rascunho, SPEC por aprovar, entrega em branch protegida. `lista`: demandas já lidas. */
+/** O que depende do dono: intent em rascunho, SPEC por aprovar, entrega em branch protegida ou que toca área protegida. `lista`: demandas já lidas. */
 export function suaVez(repo, lista = demandas(repo)) {
   const itens = [];
   const dir = join(repo, 'intent');
@@ -35,7 +36,13 @@ export function suaVez(repo, lista = demandas(repo)) {
     }
   }
   for (const d of lista) {
-    if (d.estado === 'concluido' && !d.entrega && PROTEGIDAS.includes(d.base)) itens.push({ slug: d.slug, tipo: 'entrega-protegida', base: d.base });
+    if (d.estado !== 'concluido' || d.entrega) continue;
+    if (PROTEGIDAS.includes(d.base)) { itens.push({ slug: d.slug, tipo: 'entrega-protegida', base: d.base }); continue; }
+    // Área protegida (freios): a entrega também é do dono.
+    let area = null;
+    try { area = protegidosDaBranch(repo, d.base, d.branch || `feat/${d.slug}`, lerTeam(repo)); } catch { area = null; }
+    // null: o git não deixou conferir; o hub barra a entrega automática, então ela também é do dono.
+    if (area === null || area.length) itens.push({ slug: d.slug, tipo: 'entrega-protegida', base: d.base, area: area ? area.slice(0, 10) : null });
   }
   return itens;
 }

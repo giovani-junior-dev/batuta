@@ -273,8 +273,8 @@ test('motores: o dono troca o motor de um agente no meio da tarefa → recomeça
   let out = ''; p.stdout.on('data', (d) => { out += d; });
   const fim = new Promise((ok) => p.on('exit', ok));
   const sessao = join(repo, 'specs', 'x', 'runs', 'build-1', 'dev-1', 'sessao.json');
-  for (let i = 0; i < 100 && !existsSync(sessao); i++) await new Promise((r) => setTimeout(r, 100));
-  await new Promise((r) => setTimeout(r, 1000));
+  // Sessão aberta de verdade (com id): só então a troca tem o que refazer.
+  await esperar(() => sessaoDe(sessao)?.sessionId, 'a sessão do dev-1 abrir');
   const c = hub('controle', 'x', 'dev-1', 'trocar', '--motor', 'opencode', '--modelo', 'opencode-go/glm-5.3-flash');
   assert.equal(c.acao, 'trocar');
   await fim;
@@ -284,6 +284,17 @@ test('motores: o dono troca o motor de um agente no meio da tarefa → recomeça
   assert.equal(s.motor, 'opencode', 'refeito no motor escolhido');
   assert.match(readFileSync(join(repo, 'specs', 'x', 'runs', 'build-1', 'dev-1', 'eventos.jsonl'), 'utf8'), /"tipo":"trocado"/);
 });
+
+
+/** Espera a condição (verificada a cada 100 ms) até `ms`; termina assim que ela vale. Estourou: falha com `oque`. */
+async function esperar(cond, oque, ms = 60000) {
+  const fim = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > fim) throw new Error(`esperei ${ms / 1000} s e não aconteceu: ${oque}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+const sessaoDe = (arq) => { try { return JSON.parse(readFileSync(arq, 'utf8')); } catch { return null; } };
 
 test('assumir: com o dono no controle o hub não cutuca nem cobra; o resultado gravado fecha o estágio', { timeout: 180000 }, async () => {
   const { spawn } = await import('node:child_process');
@@ -306,7 +317,7 @@ test('assumir: com o dono no controle o hub não cutuca nem cobra; o resultado g
   const p = spawn(process.execPath, [HUB, 'stage', 'x'], { cwd: repo, env, stdio: ['ignore', 'pipe', 'ignore'] });
   let out = ''; p.stdout.on('data', (d) => { out += d; });
   const fim = new Promise((ok) => p.on('exit', ok));
-  for (let i = 0; i < 100 && !existsSync(join(run, 'sessao.json')); i++) await new Promise((r) => setTimeout(r, 100));
+  await esperar(() => existsSync(join(run, 'sessao.json')), 'o sessao.json do dev-1');
   writeFileSync(join(run, 'controle.jsonl'), JSON.stringify({ acao: 'assumir' }) + '\n', { flag: 'a' });
   await new Promise((r) => setTimeout(r, 20000)); // passa do sem_evento (3 s) e do max_min (12 s)
   assert.equal(JSON.parse(readFileSync(join(run, 'sessao.json'), 'utf8')).assumido, true);

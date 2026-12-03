@@ -30,8 +30,14 @@ export function commitsDaBranch(repo, p) {
   return { ponta, fora: ponta && revisado ? foraDeDocs(repo, revisado, aprovado || ponta) : [] };
 }
 
-/** Gates: tudo o que precisa ser verdade antes do merge. Devolve a lista do que falhou (vazia = pode). */
-export function gates(p, { base, ausente, confirmado, plano = false, commits = null }) {
+export const TOCA_PROTEGIDO = 'toca área protegida: só o dono entrega';
+
+/**
+ * Gates: tudo o que precisa ser verdade antes do merge. Devolve a lista do que falhou (vazia = pode).
+ * `protegidos`: arquivos protegidos que a demanda toca (freios.mjs; null = não deu para conferir, barra); `pausa`: pausa do hub
+ * em vigor; `parada`: parada geral (dreno, imediata ou parado). Os três só o dono passa.
+ */
+export function gates(p, { base, ausente, confirmado, plano = false, commits = null, protegidos = [], pausa = null, parada = null }) {
   const falhas = [];
   if (p.estado !== 'concluido') falhas.push(`demanda não está concluída (estado: ${p.estado})`);
   if (p.entrega) falhas.push(`já entregue em ${p.entrega.quando} (${p.entrega.via})`);
@@ -45,6 +51,10 @@ export function gates(p, { base, ausente, confirmado, plano = false, commits = n
   else if (commits?.fora.length) falhas.push(`${SEM_REVISAO}: mudou além de texto e imagem em docs/ (${commits.fora.slice(0, 5).join(', ')})`);
   if (!confirmado && !ausente?.merge && !plano) falhas.push('sem autorização: SPEC não aprovada; o dono precisa confirmar (--confirmado) ou ligar o modo ausente com merge');
   if (PROTEGIDAS.includes(base) && !(confirmado || ausente?.permitir_main)) falhas.push(`a base é ${base}: merge automático nunca vai para main/master`);
+  if (protegidos === null && !confirmado) falhas.push(`${TOCA_PROTEGIDO}: não consegui conferir as áreas protegidas (git falhou ao comparar ${p.branch} com ${base})`);
+  if (protegidos?.length && !confirmado) falhas.push(`${TOCA_PROTEGIDO} (${protegidos.slice(0, 8).join(', ')}${protegidos.length > 8 ? ` e mais ${protegidos.length - 8}` : ''})`);
+  if (parada && !confirmado) falhas.push(`parada geral (${parada.modo}): só o dono entrega (--confirmado) ou retoma (agy-hub retomar)`);
+  if (pausa && !confirmado) falhas.push(`hub pausado: ${pausa.motivo}; só o dono entrega (--confirmado) ou retoma (agy-hub retomar)`);
   return falhas;
 }
 

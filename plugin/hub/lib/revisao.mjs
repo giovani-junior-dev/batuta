@@ -84,7 +84,7 @@ export function tamanhoDoDiff(wt, base, slug) {
   return { arquivos: linhas.length, linhas: linhas.reduce((s, [a, r]) => s + (Number(a) || 0) + (Number(r) || 0), 0) };
 }
 
-/** Vários revisores? `tocaProtegido`: a mudança toca área protegida (freios da F7; por enquanto, sempre falso). */
+/** Vários revisores? `tocaProtegido`: a mudança toca área protegida (freios.mjs, protegidosDaBranch). */
 export function deveEnxamear(team, diffStat, tocaProtegido = false) {
   const r = team.revisao || {};
   if (r.enxame === 'nunca' || !lentesDoEnxame(team).length) return false;

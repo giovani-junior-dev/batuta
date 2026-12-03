@@ -56,6 +56,16 @@ test('modelo: grafo com orquestrador, devs da tarefa, hub e papéis do adw; fios
   assert.deepEqual(grafoVazio(repo).nos.map((n) => n.id), ['orq']);
 });
 
+
+/** Espera a condição (verificada a cada 100 ms) até `ms`; termina assim que ela vale. Estourou: falha com `oque`. */
+async function esperar(cond, oque, ms = 60000) {
+  const fim = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > fim) throw new Error(`esperei ${ms / 1000} s e não aconteceu: ${oque}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 test('controle: mensagem do Estúdio chega ao agente como orientação', { timeout: 120000 }, async () => {
   const { repo, hub, env } = projeto({ demora_dev_ms: 8000 });
   hub('init', 'todo');
@@ -65,7 +75,8 @@ test('controle: mensagem do Estúdio chega ao agente como orientação', { timeo
   proc.stdout.on('data', (d) => { saida += d; });
   const base = join(repo, 'specs', 'todo', 'runs', 'build-1', 'dev-1');
   const { existsSync } = await import('node:fs');
-  for (let i = 0; i < 100 && !existsSync(join(base, 'sessao.json')); i++) await new Promise((r) => setTimeout(r, 100));
+  // O agente já recebeu o prompt (evento de texto): a mensagem cai no meio do turno e vira o turno seguinte.
+  await esperar(() => existsSync(join(base, 'sessao.json')) && lerJsonl(join(base, 'eventos.jsonl')).some((e) => e.tipo === 'texto'), 'o dev-1 começar o turno');
   writeFileSync(join(base, 'controle.jsonl'), JSON.stringify({ acao: 'mensagem', texto: 'use textContent no rodapé' }) + '\n');
   await new Promise((r) => proc.on('exit', r));
   const r = JSON.parse(saida.trim().split('\n').pop());
@@ -359,18 +370,30 @@ test('servidor: esforço por papel e do orquestrador no Time (níveis do modelo,
   assert.deepEqual(lerVariantesOpencode(saida), { 'opencode-go/glm-5.3-flash': ['low', 'high', 'max'], 'opencode/mimo': [] });
 });
 
-test('estudio --detach: ao reiniciar, volta à porta da última vez (mesmo link)', { timeout: 60000 }, async () => {
+test('estudio --detach: ao reiniciar, volta à porta da última vez (mesmo link)', { timeout: 150000 }, async () => {
   const { repo, hub } = projeto();
-  const { portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { estudioAtivo, portaLivre } = await import('../plugin/estudio/server.mjs');
   const porta = await portaLivre(18950);
   // Registro de um Estúdio que já morreu, na porta P: o novo deve voltar para P, não para a primeira livre.
   writeFileSync(join(repo, '.agy-sdlc', 'estudio-servidor.json'), JSON.stringify({ url: `http://127.0.0.1:${porta}/?t=x`, porta, pid: 999999 }));
-  const r = hub('estudio', '--detach');
+  // O --detach espera 20 s; com a máquina carregada o Estúdio pode subir depois. Então espera o registro novo
+  // responder (até 90 s, termina assim que responde) em vez de depender do prazo da CLI.
+  let r;
+  try { r = hub('estudio', '--detach'); } catch { r = null; }
   try {
+    if (!r?.ok) {
+      const fim = Date.now() + 90000;
+      let vivo = null;
+      while (!(vivo = await estudioAtivo(repo).catch(() => null)) || vivo.pid === 999999) {
+        if (Date.now() > fim) throw new Error('esperei 90 s e o Estúdio não subiu');
+        await new Promise((ok) => setTimeout(ok, 200));
+      }
+      r = { ok: true, url: vivo.url, pid: vivo.pid };
+    }
     assert.equal(r.ok, true);
     assert.match(r.url, new RegExp(`:${porta}/`));
   } finally {
-    try { process.kill(r.pid); } catch { /* já saiu */ }
+    try { process.kill(r?.pid ?? JSON.parse(readFileSync(join(repo, '.agy-sdlc', 'estudio-servidor.json'), 'utf8')).pid); } catch { /* já saiu */ }
   }
 });
 

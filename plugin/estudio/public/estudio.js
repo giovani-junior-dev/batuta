@@ -41,7 +41,8 @@
   const api = async (caminho, opcoes = {}) => {
     const r = await fetch(caminho, { ...opcoes, headers: { 'content-type': 'application/json', 'x-estudio-token': token, ...(opcoes.headers || {}) } });
     const corpo = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(corpo.erro || `HTTP ${r.status}`);
+    // codigo/dados: o módulo traduz o erro (a mensagem do servidor fica de reserva).
+    if (!r.ok) throw Object.assign(new Error(corpo.erro || `HTTP ${r.status}`), { codigo: corpo.codigo || null, dados: corpo.dados || {} });
     return corpo;
   };
 

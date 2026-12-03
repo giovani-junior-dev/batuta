@@ -13,7 +13,8 @@ Os devs agy trabalham **em paralelo, em worktrees separados, sem se comunicar**.
 3. **Critério testável.** Cada critério A1..An diz ação e resultado observável. O tester executa pela interface e o reviewer confere no código.
 4. **Escopo do intent, nada além.** O que ficou "Fora do escopo" no intent vai para a SPEC como "Não fazer".
 5. **Paralelo só se compensa.** De 1 a 4 devs. Tarefa pequena demais → junte. Mais de 4 → divida a demanda em duas.
-6. **Verify real.** É o comando do `team.json` (testes + build). Se a demanda cria testes, diga quais e em qual arquivo; o dono do teste é o dono do código.
+6. **Área protegida avisa antes.** Se a tabela de donos lista arquivo de área protegida (sempre: `.agy-sdlc/**`, `.claude/`, `CLAUDE.md` e `AGENTS.md` em qualquer pasta, `LICENSE*`, `COPYING*`, `NOTICE*`, `VISION.md`; mais os `protegidos` do `team.json`, ver `agy-hub freios`), escreva logo abaixo do `Status:` a linha `Entrega: precisa do dono na entrega (área protegida: <arquivos>)`. O hub barra a entrega automática dela; só o dono entrega (Estúdio → Freios → Entregar como dono, ou o terminal dele).
+7. **Verify real.** É o comando do `team.json` (testes + build). Se a demanda cria testes, diga quais e em qual arquivo; o dono do teste é o dono do código.
 
 ## Formato de `specs/<slug>/SPEC.md`
 
@@ -21,6 +22,7 @@ Os devs agy trabalham **em paralelo, em worktrees separados, sem se comunicar**.
 # SPEC — <título>
 Status: draft
 Intent: intent/<slug>.md
+Entrega: precisa do dono na entrega (área protegida: <arquivos>)   <- só quando a tabela lista arquivo protegido
 
 ## Objetivo
 <2-3 linhas: o que o usuário ganha>
@@ -64,3 +66,5 @@ Pronto quando: <testes que passam / comando>
 - [ ] Cada critério tem ação e resultado observável, e algum dev é responsável por ele.
 - [ ] O `team.json` tem `verify.cmd` e `run.cmd` que servem a esta demanda.
 - [ ] A SPEC cita nomes reais do repo.
+- [ ] Se algum arquivo da tabela é protegido (`agy-hub freios` lista os padrões), a SPEC tem a linha `Entrega: precisa do dono na entrega`.
+- [ ] Nenhum arquivo da tabela está na SPEC de outra demanda aberta (o `agy-hub init` avisa a sobreposição).

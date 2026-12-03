@@ -32,6 +32,9 @@ export const TEAM_PADRAO = {
   licoes: { ativo: true, max: 20 },
   // Revisão (revisao.mjs): motor do reviewer diferente do build e, acima dos limites, várias lentes em paralelo.
   revisao: { cruzada: true, enxame: 'auto', lentes: ['arquitetura', 'testes', 'seguranca'], limite_linhas: 400, limite_arquivos: 15 },
+  // Freios (freios.mjs): área protegida só o dono entrega (soma aos sempre protegidos); limites do dia, 0 = sem limite.
+  protegidos: [],
+  limites: { demandas_dia: 0, entregas_auto_dia: 0, sessoes_dia: 0, horas_agente_dia: 0 },
 };
 
 export function lerTeam(repo) {
@@ -45,6 +48,8 @@ export function lerTeam(repo) {
     motores: { padrao: 'agy', ...(t.motores || {}) },
     licoes: { ...TEAM_PADRAO.licoes, ...(t.licoes || {}) },
     revisao: { ...TEAM_PADRAO.revisao, ...(t.revisao || {}) },
+    protegidos: Array.isArray(t.protegidos) ? t.protegidos : [],
+    limites: { ...TEAM_PADRAO.limites, ...(t.limites || {}) },
   };
 }
 

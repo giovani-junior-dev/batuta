@@ -6,6 +6,9 @@ import { existsSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { gravarJson, lerJson } from './util.mjs';
+import { lerParada, lerPausa, protegidosDaBranch } from './freios.mjs';
+import { lerTeam } from './pipeline.mjs';
+import { git } from './git.mjs';
 
 export const arqAusente = (repo) => join(repo, '.agy-sdlc', 'ausente.json');
 // Autonomia do plano (dono presente): SPEC aprovada autoriza conduzir o plano inteiro sem pedir licença.
@@ -94,12 +97,24 @@ export function lerTrava(arq) {
 export function pendencias(repo, ausente, { plano = false } = {}) {
   const itens = [];
   const pararCmd = plano ? 'HUB autonomia --parar --motivo "<por quê>" e mande ao dono uma mensagem só' : 'HUB ausente --parar --motivo "<por quê>" [--retomar-em <hora do reset da cota, ex.: +80m ou 17:15>] (o Estúdio te acorda na hora, quando o projeto andar ou, com pendência, a cada 30 min)';
-  const podeEntregar = (d) => !d.entrega && (plano ? !PROTEGIDAS.includes(d.base) : !!ausente?.merge);
+  // Freios: pausa e parada geral são do dono. Com elas nada novo é pedido (o que roda termina); área protegida e
+  // pausa de entregas tiram a entrega automática da lista.
+  const pausa = lerPausa(repo);
+  const parada = lerParada(repo);
+  const semEstagio = !!pausa?.tudo || (!!parada && parada.modo !== 'dreno');
+  let team = null;
+  // Aqui é só a lista de pendências: sem como conferir (git falhou), quem decide é o gate do `entregar`, que barra
+  // (falha fechada) e devolve o motivo ao orquestrador.
+  const tocaProtegido = (d) => { try { team ||= lerTeam(repo); return !!protegidosDaBranch(repo, d.base, d.branch || `feat/${d.slug}`, team)?.length; } catch { return false; } };
+  // O gate já barrou por área protegida/git (espera_dono) e a branch não mudou: é do dono, não insiste.
+  const esperaDono = (d) => { if (!d.espera_dono) return false; try { return (git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${d.branch || `feat/${d.slug}`}^{commit}`], { permitirFalha: true }) || null) === (d.espera_dono.ponta ?? null); } catch { return true; } };
+  const podeEntregar = (d) => !d.entrega && !pausa && !parada && !esperaDono(d) && (plano ? !PROTEGIDAS.includes(d.base) : !!ausente?.merge) && !tocaProtegido(d);
   let ativa = false; // alguma demanda em andamento: não inicia outra (uma por vez; planejar pode)
   for (const d of demandas(repo)) {
     const rodando = estagioRodando(repo, d.slug);
     if (rodando || ['rodando', 'aguardando_aprovacao', 'bloqueado', 'esgotado'].includes(d.estado) || (d.estado === 'concluido' && podeEntregar(d))) ativa = true;
     if (rodando) continue; // um estágio em segundo plano vai acordar o orquestrador ao terminar
+    if (semEstagio && ['rodando', 'bloqueado', 'esgotado'].includes(d.estado)) continue; // o hub recusaria: espera o dono
     if (d.estado === 'rodando') itens.push({ slug: d.slug, situacao: `rodando · ${d.estagio} · tentativa ${d.tentativa_build}`, instrucao: `rode o próximo estágio: HUB stage ${d.slug} (em segundo plano) e acompanhe` });
     else if (d.estado === 'aguardando_aprovacao') itens.push({ slug: d.slug, situacao: 'aguardando a sua aprovação', instrucao: `aplique a skill aprovar e rode HUB approve ${d.slug} --rubrica ... ou HUB reject ${d.slug} --gaps ...` });
     else if (d.estado === 'bloqueado') itens.push({ slug: d.slug, situacao: `bloqueada: ${d.motivo || 'sem motivo'}`, instrucao: `analise o motivo; se der para resolver (tarefa ambígua, infra passageira), ajuste e rode HUB retomar ${d.slug}; se não der, rode ${pararCmd}` });
@@ -111,7 +126,7 @@ export function pendencias(repo, ausente, { plano = false } = {}) {
     if (plano && i.spec !== 'approved') continue; // com o dono presente, o gate do plano é dele
     if (i.spec === 'falta') itens.push({ slug: i.slug, situacao: 'intent aprovado, sem SPEC', instrucao: `escreva specs/${i.slug}/SPEC.md e as tarefas pela skill planejar-spec, revise contra o intent e grave "Status: approved (modo ausente, orquestrador)"; registre em docs/decisions.md` });
     else if (i.spec === 'draft') itens.push({ slug: i.slug, situacao: 'SPEC em rascunho', instrucao: `revise specs/${i.slug}/SPEC.md contra o intent pela skill planejar-spec, corrija o que faltar e grave "Status: approved (modo ausente, orquestrador)"; registre em docs/decisions.md` });
-    else if (!ativa) itens.push({ slug: i.slug, situacao: 'SPEC aprovada, falta iniciar', instrucao: `se o intent depende de demanda ainda não entregue, comece por ela; senão rode HUB init ${i.slug} e conduza como em /agy-sdlc:run ${i.slug}` });
+    else if (!ativa && !pausa?.tudo && !parada) itens.push({ slug: i.slug, situacao: 'SPEC aprovada, falta iniciar', instrucao: `se o intent depende de demanda ainda não entregue, comece por ela; senão rode HUB init ${i.slug} e conduza como em /agy-sdlc:run ${i.slug}` });
   }
   return itens;
 }
