@@ -53,9 +53,9 @@ export function doctor({ fix = false } = {}) {
   }
 
   const estudio = join(AQUI, '..', '..', 'estudio');
-  const temEstudio = () => ['@lydell/node-pty', 'ws'].every((d) => existsSync(join(estudio, 'node_modules', ...d.split('/'))));
+  const temEstudio = () => ['@lydell/node-pty', 'ws', 'three'].every((d) => existsSync(join(estudio, 'node_modules', ...d.split('/'))));
   if (!temEstudio() && fix) spawnSync('npm', ['install', '--no-audit', '--no-fund'], { cwd: estudio, encoding: 'utf8', timeout: 300000, shell: process.platform === 'win32', windowsHide: true });
-  add('Estúdio (node-pty, ws, xterm)', temEstudio(), temEstudio() ? 'dependências instaladas' : 'ausentes', false, temEstudio() ? null : `npm install em ${estudio} (ou doctor --fix)`);
+  add('Estúdio (node-pty, ws, xterm, three)', temEstudio(), temEstudio() ? 'dependências instaladas' : 'ausentes', false, temEstudio() ? null : `npm install em ${estudio} (ou doctor --fix)`);
 
   // Modo tui do Estúdio: o tester usa o MCP playwright registrado no próprio agy.
   if (temAgy && !process.env.AGY_SDLC_AGY_BIN) {

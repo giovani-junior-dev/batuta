@@ -1,0 +1,148 @@
+/* Fábrica 3D: alternância no topo e a camada por cima do canvas. Cores e tipos vêm das variáveis do Estúdio. */
+.fab-modo { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; border: 1px solid #29303b; background: #161b23; }
+.fab-modo-b { height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--mut); font: 600 12.5px/1 "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; }
+.fab-modo-b:hover { color: var(--texto); }
+.fab-modo-b[aria-pressed="true"] { background: #2a3240; color: var(--texto); }
+.fab-aviso { margin: 0; padding: 9px 14px; border-radius: 8px; border: 1px solid rgba(224, 178, 82, .5); background: rgba(224, 178, 82, .12); color: #f1d9a3; font-size: 13px; }
+.fab-aviso:empty { padding: 0; border: 0; height: 0; margin-bottom: -8px; }
+
+/* O Fluxo fica montado e medido por baixo (display: none zeraria o tamanho dos terminais). */
+.centro.modo-fabrica { position: relative; }
+.centro.modo-fabrica > .barra { display: none; }
+.centro.modo-fabrica > .palco { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.fabrica { --espera: #e0b252; --fab-vidro: rgba(11, 15, 21, .86); flex: 1; min-height: 0; position: relative; overflow: hidden; container-type: inline-size; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .05); background: #0c1016; }
+.fab-chao { position: absolute; inset: 0; cursor: grab; touch-action: none; }
+.fab-chao:active { cursor: grabbing; }
+.fab-chao.sobre-agente { cursor: pointer; }
+.fab-chao canvas { display: block; }
+.fab-sobre { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+
+/* Cor do status: um só lugar, usada no crachá, na lista e no cartão. */
+.fabrica [data-status] { --cor: #8b96a5; }
+.fabrica [data-status="trabalhando"] { --cor: var(--verde); }
+.fabrica [data-status="pensando"] { --cor: var(--destaque); }
+.fabrica [data-status="esperando_voce"] { --cor: var(--espera); }
+.fabrica [data-status="bloqueado"], .fabrica [data-status="falhou"] { --cor: #ff8a80; }
+.fabrica [data-status="entregou"] { --cor: var(--verde); }
+.fab-ponto { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--cor); }
+/* Âmbar é só de quem espera o dono. Sem depender só da cor: parado e entregue são anéis, bloqueado tem a barra de "proibido" e falha é um X. */
+[data-status="ocioso"] .fab-ponto, [data-status="entregou"] .fab-ponto { background: transparent; box-shadow: inset 0 0 0 2px var(--cor); }
+[data-status="bloqueado"] .fab-ponto { width: 10px; height: 10px; background: linear-gradient(#0b0f15, #0b0f15) center / 6px 2px no-repeat, var(--cor); }
+[data-status="falhou"] .fab-ponto { width: 10px; height: 10px; border-radius: 0; clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%); }
+
+/* Placa: nome e ação juntos. Nível 1 é só o nome; nível 2, a curta ("7"). */
+.fab-marca { position: absolute; left: 0; top: 0; }
+.fab-placa { display: flex; flex-direction: column; width: max-content; max-width: 230px; padding: 3px 8px 4px; border-radius: 5px; background: var(--fab-vidro); box-shadow: inset 2px 0 0 var(--cor); color: var(--texto); }
+.fab-placa-topo { display: flex; align-items: center; gap: 6px; font: 500 11.5px/1.4 "JetBrains Mono", ui-monospace, monospace; white-space: nowrap; }
+.fab-acao { font: 500 12px/1.3 "IBM Plex Sans", system-ui, sans-serif; color: var(--texto-2); overflow-wrap: anywhere; }
+.fab-marca[data-nivel="1"] .fab-acao, .fab-marca[data-nivel="2"] .fab-acao, .fab-marca[data-nivel="2"] .fab-nome, .fab-marca[data-nivel="2"] .fab-sit, .fab-marca:not([data-nivel="2"]) .fab-curto, .fab-sit:empty { display: none; }
+.fab-marca[data-nivel="2"] .fab-placa { padding: 1px 5px; }
+.fab-marca[data-nivel="2"] .fab-placa-topo { gap: 4px; }
+.fab-marca[data-nivel="3"] .fab-placa { max-width: 118px; }
+.fab-marca[data-nivel="3"] .fab-acao { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fab-sit { color: var(--cor); font: 600 11.5px/1.4 "IBM Plex Sans", system-ui, sans-serif; }
+[data-status="esperando_voce"] .fab-sit { color: inherit; }
+.fab-marca[data-status="ocioso"] .fab-placa { color: var(--mut); }
+.fab-marca[data-status="falhou"] .fab-placa, .fab-marca[data-status="bloqueado"] .fab-placa { background: #3a1515; color: #ffd9d5; }
+.fab-marca[data-status="esperando_voce"] { z-index: 1; }
+.fab-marca[data-status="esperando_voce"] .fab-placa { padding: 6px 11px; background: var(--espera); color: #1a1306; }
+.fab-marca[data-status="esperando_voce"] .fab-placa-topo { font-size: 13.5px; font-weight: 700; }
+.fab-marca[data-status="esperando_voce"] .fab-ponto { background: #1a1306; }
+.fab-fio { position: absolute; left: -1px; top: 0; width: 2px; transform-origin: 50% 0; background: var(--cor); }
+.fab-estacao { position: absolute; left: 0; top: 0; padding: 0 4px; border-radius: 3px; background: rgba(12, 16, 22, .62); color: #e9dfcb; font: 600 12px/1.45 "IBM Plex Sans", system-ui, sans-serif; white-space: nowrap; }
+.fab-estacao::first-letter { text-transform: uppercase; }
+
+/* Cartão */
+.fab-cartao { position: absolute; left: 0; top: 0; z-index: 3; width: max-content; max-width: min(300px, calc(100% - 16px)); min-width: 220px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--borda-forte); background: #0b0f15; box-shadow: 0 10px 24px rgba(0, 0, 0, .45); pointer-events: none; font-size: 12.5px; }
+.fab-cartao-topo { display: flex; align-items: center; gap: 7px; }
+.fab-cartao-topo b { font: 500 13px/1.3 "JetBrains Mono", ui-monospace, monospace; }
+.fab-cartao-papel { color: var(--mut); }
+.fab-cartao-status { margin: 4px 0 10px; color: var(--cor); font-weight: 600; }
+.fab-cartao dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.fab-cartao dt { color: var(--mut); }
+.fab-cartao dd { margin: 0; color: var(--texto-2); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.fab-cartao dd.mono { color: var(--texto); font: 12px/1.45 "JetBrains Mono", ui-monospace, monospace; }
+
+.fab-cartao.folha { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-width: none; border-width: 1px 0 0; border-radius: 12px 12px 0 0; padding: 14px 16px 16px; }
+
+/* Equipe: aberta mostra nome e situação; recolhida, só o ponto de cada um (o leitor de tela lê o mesmo texto). */
+.fab-equipe { position: absolute; left: 10px; top: 10px; z-index: 2; display: flex; flex-direction: column; width: 220px; max-height: calc(100% - 64px); border-radius: 8px; background: var(--fab-vidro); border: 1px solid rgba(255, 255, 255, .07); }
+.fab-abrir { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 0; background: none; color: var(--texto); font: 600 12px/1 "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; text-align: left; }
+.fab-total { margin-left: auto; color: var(--mut); font-variant-numeric: tabular-nums; }
+.fab-seta { width: 6px; height: 6px; border-right: 2px solid var(--mut); border-bottom: 2px solid var(--mut); transform: rotate(45deg) translate(-1px, -1px); }
+.fechada .fab-seta { transform: rotate(-45deg); }
+.fab-linhas { list-style: none; margin: 0; padding: 3px 4px 4px; overflow-y: auto; }
+.fab-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 9px; width: 100%; min-height: 32px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--texto); cursor: pointer; text-align: left; }
+.fab-linha:hover { background: rgba(255, 255, 255, .06); }
+.fab-linha[aria-current="true"] { background: #1b2330; }
+.fab-linha .fab-nome { font: 500 12px/1.3 "JetBrains Mono", ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fab-linha .fab-situacao { flex: 1; text-align: right; font-size: 11.5px; line-height: 1.25; color: var(--mut); }
+.fab-linha[data-status="esperando_voce"] .fab-situacao, .fab-linha[data-status="bloqueado"] .fab-situacao, .fab-linha[data-status="falhou"] .fab-situacao { color: var(--cor); }
+.fab-linha-acao { flex-basis: 100%; padding: 0 0 4px 17px; font-size: 11.5px; line-height: 1.3; color: var(--texto-2); overflow-wrap: anywhere; }
+.fab-linha-acao:empty { display: none; }
+/* Recolhida vira uma faixa no alto, para não tapar o chão. */
+.fab-equipe.fechada { flex-direction: row; width: auto; max-width: calc(100% - 20px); }
+.fab-equipe.fechada .fab-abrir { flex: none; width: 40px; }
+.fab-equipe.fechada .fab-linhas { display: flex; padding: 3px; overflow-x: auto; }
+.fab-equipe.fechada .fab-linha { width: 40px; }
+.fab-equipe.fechada .fab-abrir, .fab-equipe.fechada .fab-linha { justify-content: center; padding: 0; }
+.fab-equipe.fechada .fab-rotulo, .fab-equipe.fechada .fab-total, .fab-equipe.fechada .fab-nome, .fab-equipe.fechada .fab-situacao, .fab-equipe.fechada .fab-linha-acao { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* No alto, longe dos avisos do canto. */
+.fab-legenda { position: absolute; right: 10px; top: 10px; z-index: 1; display: flex; align-items: center; gap: 8px; margin: 0; max-width: calc(100% - 20px); min-height: 36px; padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .07); background: var(--fab-vidro); color: var(--texto-2); font-size: 13px; pointer-events: none; }
+.fab-legenda[data-status="falhou"], .fab-legenda[data-status="bloqueado"] { border-color: rgba(255, 138, 128, .5); background: #3a1515; color: #ffd9d5; font-weight: 600; }
+.fab-legenda[data-status="esperando_voce"] { border-color: var(--espera); background: var(--espera); color: #1a1306; font-size: 14.5px; font-weight: 700; }
+.fab-legenda[data-status="esperando_voce"] .fab-ponto { background: #1a1306; }
+.fab-camera { position: absolute; right: 10px; bottom: 10px; z-index: 2; display: flex; gap: 2px; padding: 2px; border-radius: 8px; border: 1px solid #29303b; background: #161b23; }
+.fab-botao { min-width: 30px; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--texto-2); font: 600 12px/1 "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; }
+.fab-botao:hover { background: #1d232d; color: var(--texto); }
+.fabrica button:focus-visible, .fab-modo-b:focus-visible { outline: 2px solid var(--destaque); outline-offset: 1px; }
+
+@media (pointer: coarse) {
+  .fab-linha, .fab-abrir { min-height: 44px; }
+  .fab-botao { min-width: 44px; height: 44px; }
+  .fab-modo-b { height: 40px; }
+}
+/* Pela largura da fábrica, não da janela: as laterais do Estúdio abrem e fecham. */
+/* Faixa longa: o resumo desce para a linha de baixo. */
+.resumo-abaixo .fab-legenda { right: auto; left: 10px; top: 56px; }
+@container (max-width: 640px) {
+  .fab-equipe:not(.fechada) ~ .fab-legenda { display: none; }
+}
+@container (max-width: 480px) {
+  .fab-placa { max-width: 150px; }
+  .fab-acao { font-size: 11.5px; }
+  .resumo-abaixo .fab-legenda { top: 70px; }
+}
+
+/* ---------- O resto do Estúdio enquanto a fábrica está aberta (o Fluxo não muda) ---------- */
+[data-fab-status="trabalhando"], .fab-estados [data-status="trabalhando"] { --cor: var(--verde); }
+[data-fab-status="pensando"], .fab-estados [data-status="pensando"] { --cor: var(--destaque); }
+[data-fab-status="esperando_voce"], .fab-estados [data-status="esperando_voce"] { --cor: #e0b252; }
+[data-fab-status="bloqueado"], [data-fab-status="falhou"], .fab-estados [data-status="bloqueado"], .fab-estados [data-status="falhou"] { --cor: #ff8a80; }
+[data-fab-status="entregou"], .fab-estados [data-status="entregou"] { --cor: var(--verde); }
+[data-fab-status="ocioso"], .fab-estados [data-status="ocioso"] { --cor: #8b96a5; }
+.fabrica-aberta .avatar[data-fab-status] .status, .fabrica-aberta .ponto[data-fab-status] { background: var(--cor); }
+.fabrica-aberta .avatar[data-fab-status="entregou"] .status, .fabrica-aberta .avatar[data-fab-status="ocioso"] .status, .fabrica-aberta .ponto[data-fab-status="entregou"], .fabrica-aberta .ponto[data-fab-status="ocioso"] { background: var(--painel); box-shadow: inset 0 0 0 2px var(--cor); }
+.fabrica-aberta .avatar[data-fab-status="bloqueado"] .status, .fabrica-aberta .ponto[data-fab-status="bloqueado"] { background: linear-gradient(#0b0f15, #0b0f15) center / 6px 2px no-repeat, var(--cor); }
+.fabrica-aberta .avatar[data-fab-status="falhou"] .status, .fabrica-aberta .ponto[data-fab-status="falhou"] { border-radius: 0; clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%); }
+/* Muitas sessões: a lista rola e a legenda fica inteira. */
+.fabrica-aberta .lateral.esquerda .lista-sessoes { flex: 0 1 auto; min-height: 120px; overflow-y: auto; }
+.fabrica-aberta .bloco-legenda { flex: none; }
+.fabrica-aberta .badge-estado.e-rodando { color: #7fd48c; background: #10291a; border-color: rgba(63, 185, 80, .3); }
+.fabrica-aberta .chip.espera { background: var(--destaque-fundo); color: var(--destaque); }
+.fabrica-aberta .insp-conteudo .cursor { color: var(--verde); }
+.fabrica-aberta .bloco-legenda > .legenda { display: none; }
+.fab-estados { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; font-size: 12px; color: var(--mut); }
+.fab-estados li { display: flex; align-items: center; gap: 8px; }
+body:not(.fabrica-aberta) .fab-estados { display: none; }
+/* Celular: lateral recolhida vira uma aba na borda, e a cena usa a largura toda. */
+@media (max-width: 720px) {
+  .fabrica-aberta .corpo { position: relative; }
+  .fabrica-aberta .lateral.fechada { position: absolute; top: 46%; z-index: 5; border-radius: 0 8px 8px 0 !important; }
+  .fabrica-aberta .lateral.esquerda.fechada { left: 0; }
+  .fabrica-aberta .lateral.direita.fechada { right: 0; border-radius: 8px 0 0 8px !important; }
+  .fabrica-aberta .lateral.fechada .trilho { width: 32px; padding: 0; }
+  .fabrica-aberta .lateral.fechada .trilho-pontos { display: none; }
+  .fabrica-aberta .lateral.fechada .icone { width: 32px; height: 48px; }
+}

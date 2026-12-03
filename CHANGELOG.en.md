@@ -2,6 +2,22 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.35.0] - 2026-12-02
+
+### Added
+- **3D Factory mode in the Studio.** The **Flow | Factory** switch at the top replaces the cards with a 3D building. Each agent stands at the station of its current stage: intake, build, integration, review, E2E, docs, approval, delivery or repair.
+  - Each figure shows by pose, color and symbol whether it is working, thinking, waiting for you, blocked, failed, done or idle. Amber is only for who waits for you.
+  - The label shows the current action ("Edit src/app.js", "Run npm test"). Command arguments, tokens and passwords never show.
+  - Boxes move with meaning: from dev to conveyor, from conveyor to review, back to the owner of the mistake and, once approved, to the truck.
+  - Click a figure to open the agent in the inspector. Keyboard, screen reader and reduced motion are supported, and it works on phones.
+  - View only: it does not change how the team works. The 3D code is downloaded only by those who pick Factory; without WebGL, the Flow stays on screen.
+- **English, Portuguese and Spanish texts** for the new mode.
+
+### Changed
+- **Internal extension points.** New Studio and portal routes and screens now live in their own files. Nothing changes in daily use.
+- **Sidebar avatars only animate while the agent works.** With the team idle, the Studio page barely uses the processor, in Flow and in Factory.
+- **New Studio dependency:** `three` 0.187.0, installed by itself the first time it opens after the update.
+
 ## [0.34.0] - 2026-12-02
 
 ### Changed

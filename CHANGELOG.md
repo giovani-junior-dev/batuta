@@ -2,6 +2,22 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.35.0] - 2026-12-02
+
+### Adicionado
+- **Modo Fábrica 3D no Estúdio.** O botão **Fluxo | Fábrica**, no topo, troca os cards por um galpão em 3D. Cada agente aparece na estação da etapa em que está: entrada, build, integração, revisão, E2E, docs, aprovação, entrega ou conserto.
+  - Cada boneco mostra pela pose, pela cor e pelo símbolo se está trabalhando, pensando, esperando você, bloqueado, com falha, pronto ou ocioso. Âmbar é só de quem espera você.
+  - A placa mostra a ação atual ("Editar src/app.js", "Rodar npm test"). Argumento de comando, token e senha nunca aparecem.
+  - As caixas andam com sentido: do dev à esteira, da esteira à revisão, de volta ao dono do erro e, depois da aprovação, para o caminhão.
+  - Clique num boneco para abrir o agente no inspetor. Teclado, leitor de tela e movimento reduzido são atendidos, e funciona no celular.
+  - Só visualização: não muda como o time trabalha. O 3D só é baixado por quem escolhe Fábrica; sem WebGL, o Fluxo continua na tela.
+- **Textos em inglês, português e espanhol** para o modo novo.
+
+### Alterado
+- **Pontos de encaixe internos.** Rotas e telas novas do Estúdio e do portal passam a entrar em arquivos próprios. Nada muda no uso.
+- **Avatares da lateral só animam quando o agente trabalha.** Com o time parado, a página do Estúdio quase não usa processador, no Fluxo e na Fábrica.
+- **Nova dependência do Estúdio:** `three` 0.187.0, instalada sozinha na primeira abertura depois de atualizar.
+
 ## [0.34.0] - 2026-12-02
 
 ### Alterado

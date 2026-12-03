@@ -9,7 +9,7 @@ import { gravarJson, lerJson } from './util.mjs';
 
 export const NOME_PROJETO = /^[a-z0-9][a-z0-9-]{0,40}$/;
 // Caminhos do próprio portal: nenhum projeto pode se chamar assim.
-const RESERVADOS = new Set(['api', 'portal', 'favicon.ico', 'marcas', 'vendor']);
+const RESERVADOS = new Set(['api', 'portal', 'favicon.ico', 'marcas', 'vendor', 'mod-portal']);
 
 export const homeAgy = () => process.env.AGY_SDLC_HOME || join(homedir(), '.agy-sdlc');
 const arqRegistro = () => join(homeAgy(), 'projetos.json');

@@ -5,6 +5,7 @@ import { lerJson, lerJsonl } from '../hub/lib/util.mjs';
 import { lerTeam } from '../hub/lib/pipeline.mjs';
 import { motorDe } from '../hub/lib/motores.mjs';
 import { listarEvidencias } from '../hub/lib/evidencias.mjs';
+import { acaoDaAtividade, acaoDoEvento } from '../hub/lib/acao.mjs';
 
 const NOME_MOTOR = { agy: 'agy', opencode: 'OpenCode' };
 
@@ -73,10 +74,49 @@ export function estadoAgente(base, estagioAtual, estagioDoNo, rodando) {
   return { ev, resultado, sessao, estado };
 }
 
+// O OpenCode diz a ferramenta só ao abrir o passo; a conclusão vem sem nome. Com toolCallId, é o passo do mesmo id. Sem ele,
+// só vale se havia um único passo aberto: com dois, não dá para saber de qual é (e o título de um comando viraria caminho).
+function ferramentaDoPasso(ev, i, desde) {
+  const antes = ev.slice(desde + 1, i).filter((x) => x.tipo === 'passo');
+  const id = ev[i].toolCallId;
+  if (id) return antes.find((x) => x.toolCallId === id && x.ferramenta)?.ferramenta || '';
+  const abertos = [];
+  for (const x of antes) {
+    const fim = x.status === 'completed' || x.status === 'failed';
+    if (x.ferramenta && !fim) abertos.push(x.ferramenta);
+    else if (fim) { const k = x.ferramenta ? abertos.indexOf(x.ferramenta) : abertos.length === 1 ? 0 : -1; if (k >= 0) abertos.splice(k, 1); else if (!x.ferramenta) return ''; }
+  }
+  return abertos.length === 1 ? abertos[0] : '';
+}
+
+const ACAO_MS = 20000;
+/** Ação atual para a fábrica: o último passo ou fala da sessão com menos de 20 s, ou null (aí o agente está pensando). */
+export function acaoAtual(ev, agora = Date.now()) {
+  const desde = ev.map((e) => e.tipo).lastIndexOf('inicio');
+  const raiz = ev[desde]?.cwd || '';
+  for (let i = ev.length - 1; i > desde; i--) {
+    const e = ev[i];
+    if (e.tipo === 'fim' || !(agora - Date.parse(e.t) < ACAO_MS)) return null;
+    const a = acaoDoEvento(e.tipo === 'passo' && !e.ferramenta ? { ...e, ferramenta: ferramentaDoPasso(ev, i, desde) } : e, raiz);
+    if (a) return a;
+  }
+  return null;
+}
+
+/** Por que o agente parou: cota | permissao | pergunta | infra, ou null se não parou. */
+export function bloqueioDe(ev, estado) {
+  if (estado !== 'erro' && estado !== 'bloqueado') return null;
+  const sessao = ev.slice(Math.max(ev.map((e) => e.tipo).lastIndexOf('inicio'), 0)).filter((e) => e.tipo === 'erro' || e.tipo === 'alerta');
+  const teve = (...chaves) => sessao.some((e) => chaves.includes(e.fase || e.codigo));
+  if (teve('cota')) return 'cota';
+  if (teve('permissao', 'sandbox')) return 'permissao';
+  return estado === 'bloqueado' || teve('pergunta') ? 'pergunta' : 'infra';
+}
+
 const STATUS = { ativo: 'trabalhando', ok: 'entregou', erro: 'erro', bloqueado: 'bloqueado', reprovado: 'reprovou', fila: 'na fila', aprovando: 'aprovando', atencao: 'precisa de você', monitorando: 'monitorando', integrando: 'integrando' };
 
 /** Estado completo de uma demanda para o Estúdio. */
-export function grafoDemanda(repo, slug) {
+export function grafoDemanda(repo, slug, agora = Date.now()) {
   const p = lerJson(join(repo, 'specs', slug, 'pipeline.json'));
   const runsDir = join(repo, 'specs', slug, 'runs');
   const tarefasDir = join(repo, 'specs', slug, 'tarefas');
@@ -89,7 +129,7 @@ export function grafoDemanda(repo, slug) {
   // Orquestrador (terminal real do Claude Code).
   const precisa = ['bloqueado', 'esgotado'].includes(p.estado);
   const orqEstado = p.estado === 'aguardando_aprovacao' ? 'aprovando' : precisa ? 'atencao' : p.estado === 'concluido' ? 'ok' : 'monitorando';
-  nos.push({ id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: orqEstado, status: STATUS[orqEstado], statusChave: orqEstado, w: 560, h: 420, linhas: [] });
+  nos.push(comAcaoDoOrq(repo, { id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: orqEstado, status: STATUS[orqEstado], statusChave: orqEstado, w: 560, h: 420, linhas: [] }));
 
   const team = lerTeam(repo);
   const agente = (id, papel, estagio, sub) => {
@@ -101,6 +141,7 @@ export function grafoDemanda(repo, slug) {
       id, tipo: 'agente', papel, titulo: id, sub, motor: NOME_MOTOR[st.sessao.motor || motorDe(team, papel)] || 'agy', persona: `sdlc-${papel}`, estado: st.estado, status: STATUS[st.estado], statusChave: st.estado === 'ativo' && st.sessao.assumido ? 'assumido' : st.estado, assumido: st.estado === 'ativo' && !!st.sessao.assumido,
       run, w: 460, h: 290, modelo: comEsforco(st.sessao.modelo, st.sessao.esforco), pids: st.sessao.pids || [], pty: st.sessao.pty || null, sessionId: st.sessao.sessionId || null, modo: st.sessao.modo || (run ? 'acp' : null),
       linhas: linhas.slice(-6), passos: st.ev.filter((e) => e.tipo === 'passo').length,
+      acao: acaoAtual(st.ev, agora), bloqueadoPor: bloqueioDe(st.ev, st.estado), desde: st.sessao.inicio || null, ate: st.sessao.fim || null,
       negadas: st.ev.filter((e) => e.tipo === 'permissao' && e.decisao === 'negar').length,
       resumo: st.resultado ? { status: st.resultado.status, veredito: st.resultado.veredito || null, placar: st.resultado.placar || null, gaps: (st.resultado.gaps || []).length, texto: String(st.resultado.resumo || '').slice(0, 300) } : null,
     });
@@ -150,10 +191,19 @@ export function grafoDemanda(repo, slug) {
 
   return {
     slug, estado: p.estado, estagio: p.estagio, estagios: p.estagios, tentativa: p.tentativa_build, motivo: p.motivo || null,
-    branch: p.branch, base: p.base, rodando, historico: p.historico, atualizado: p.atualizado, entrega: p.entrega || null,
+    branch: p.branch, base: p.base, rodando, historico: p.historico, atualizado: p.atualizado, entrega: p.entrega || null, donosGaps: donosDosGaps(p, devs),
     nos: visiveis, fios: fios.filter((f) => ids.has(f.de) && ids.has(f.para)),
   };
 }
+
+/** Devs que recebem correção agora ("*" = todos). */
+const donosDosGaps = (p, devs) => {
+  const donos = new Set((p.estado === 'rodando' && p.estagio === 'build' && p.gaps_pendentes || []).map((g) => g.dono));
+  return devs.filter((d) => donos.has('*') || donos.has(d));
+};
+
+// O servidor preenche `atividade` e `estado` do orquestrador depois de montar o grafo: a ação é lida na hora de enviar.
+const comAcaoDoOrq = (repo, n) => Object.defineProperty(n, 'acao', { enumerable: true, get() { return this.estado === 'ativo' ? acaoDaAtividade(this.atividade, repo) : null; } });
 
 /** Grafo sem demanda: só o orquestrador, pronto para planejar a primeira. */
 export function grafoVazio(repo) {
@@ -161,7 +211,7 @@ export function grafoVazio(repo) {
   try { layout = lerJson(join(repo, '.agy-sdlc', 'estudio.json'), {})['*'] || {}; } catch { layout = {}; }
   return {
     slug: null, estado: 'sem_demanda', estagio: null, estagios: [], tentativa: 0, motivo: null, branch: '—', base: null, rodando: false, historico: [], atualizado: null,
-    nos: [{ id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: 'monitorando', status: 'pronto para planejar', statusChave: 'pronto', w: 760, h: 520, x: 20, y: 20, linhas: [], ...(layout.orq || {}) }],
+    nos: [comAcaoDoOrq(repo, { id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: 'monitorando', status: 'pronto para planejar', statusChave: 'pronto', w: 760, h: 520, x: 20, y: 20, linhas: [], ...(layout.orq || {}) })],
     fios: [],
   };
 }

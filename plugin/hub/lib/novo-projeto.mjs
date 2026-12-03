@@ -13,7 +13,7 @@ import { gravarJson, lerJson } from './util.mjs';
 const HUB = join(dirname(fileURLToPath(import.meta.url)), '..', 'agy-hub.mjs');
 // Chave publicada pelo GitHub (docs.github.com, "GitHub's SSH key fingerprints"): grava se o known_hosts não tiver.
 const GITHUB_HOST = 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl';
-const RESERVADOS = new Set(['api', 'portal', 'favicon.ico', 'marcas', 'vendor']);
+const RESERVADOS = new Set(['api', 'portal', 'favicon.ico', 'marcas', 'vendor', 'mod-portal']);
 
 export const raizProjetos = () => String(process.env.AGY_SDLC_PROJETOS || '').split(',').map((s) => s.trim()).find(Boolean) || join(homedir(), 'projetos');
 const arqPendentes = () => join(homeAgy(), 'novos.json');
