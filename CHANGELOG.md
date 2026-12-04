@@ -2,6 +2,19 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.43.0] - 2026-12-04
+
+### Alterado
+- **A Fábrica virou um escritório virtual.** Recepção com a fila, baias dos devs, rack do hub, sala de revisão, bancada de testes, biblioteca de docs, sala de vidro do orquestrador, expedição e mesa de suporte. Sai o tema musical do palco.
+  - O orquestrador é o mascote do Claude Code em voxel; dev, reviewer, tester e document são pessoas com cabelo, pele e roupa por papel, com pose por estado (digitando, pensando, bloqueado, esperando você, entregou, falhou).
+
+### Adicionado
+- **Monitor de cada mesa com os últimos passos reais do agente** (ferramenta e arquivo, falha, permissão negada, cutucada, relançamento), sem argumentos nem tokens.
+- **Trilha das etapas** na parede e na faixa de baixo, com resultado e tentativa de cada uma.
+- **Cartão do agente ampliado:** rodada do build, passos, permissões negadas, cutucadas, relançamentos, resultado e últimos passos.
+- Ícone de bloqueio pelo motivo (cota, permissão, pergunta, infraestrutura), motivo do "esperando você", fila com o nome das demandas e freios (pausa, dreno, área protegida) na recepção e no rack.
+- Confete na entrega e fumaça na falha, só na troca de estado; somem com "menos movimento".
+
 ## [0.42.0] - 2026-12-04
 
 ### Adicionado

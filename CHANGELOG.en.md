@@ -2,6 +2,19 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.43.0] - 2026-12-04
+
+### Changed
+- **The Factory is now a virtual office.** Reception with the queue, developer desks, the hub rack, review room, test bench, docs library, the orchestrator's glass office, shipping and a support desk. The stage's musical theme is gone.
+  - The orchestrator is the Claude Code mascot in voxels; dev, reviewer, tester and document are people with hair, skin and clothes by role, posed by state (typing, thinking, blocked, waiting for you, delivered, failed).
+
+### Added
+- **Each desk's monitor shows the agent's latest real steps** (tool and file, failure, denied permission, nudge, relaunch), with no arguments or tokens.
+- **Stage trail** on the wall and in the bottom strip, with each stage's result and attempt.
+- **Larger agent card:** build round, steps, denied permissions, nudges, relaunches, result and latest steps.
+- Block icon by reason (quota, permission, question, infrastructure), the "waiting for you" reason, a queue with demand names, and brakes (pause, drain, protected area) at reception and on the rack.
+- Confetti on delivery and smoke on failure, only when the state changes; off with "reduce motion".
+
 ## [0.42.0] - 2026-12-04
 
 ### Added
