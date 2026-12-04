@@ -36,8 +36,17 @@ async function prompt(sid, texto) {
   const s = sessoes.get(sid);
   const resultado = extrair(texto, /grave o arquivo abaixo[^\n]*\n([^\n]+)/i) || extrair(texto, /grave (?:AGORA )?o (?:arquivo|resultado) (?:em )?([^\s]+resultado\.json)/i) || s.resultado;
   if (resultado) s.resultado = resultado;
+  // Cota dos modelos de terceiros no agy (Claude, GPT...): o Gemini segue respondendo. "antes_da_cota" grava um arquivo
+  // na hora da cota (o dono mudando o team.json no meio do estágio).
+  if (cenario.cota_terceiros && !ehOpencode && !/^gemini/.test(s.modelo || '')) {
+    if (cenario.antes_da_cota) writeFileSync(cenario.antes_da_cota.arq, JSON.stringify(cenario.antes_da_cota.json));
+    update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ Third-party quota reached. Please switch to Gemini models' } });
+    contar('cota');
+    return { stopReason: 'end_turn' };
+  }
   // Cota do agy esgotada (só o agy: o OpenCode reserva responde normal).
   if (cenario.cota_agy && !ehOpencode) {
+    if (cenario.antes_da_cota) writeFileSync(cenario.antes_da_cota.arq, JSON.stringify(cenario.antes_da_cota.json));
     update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h0m0s.' } });
     contar('cota');
     return { stopReason: 'end_turn' };
@@ -157,7 +166,8 @@ process.stdin.on('data', async (d) => {
     else if (m.method === 'session/new') {
       const sid = `fake-${Math.random().toString(36).slice(2, 10)}`; sessoes.set(sid, { cwd: m.params.cwd });
       // agy: o esforço vem no fim do id do modelo; OpenCode: a lista de modelos não traz níveis.
-      responder(ehOpencode ? { sessionId: sid } : { sessionId: sid, models: { currentModelId: 'gemini-4-neon-high', availableModels: IDS_AGY.map((modelId) => ({ modelId })) } });
+      // sem_modelo_padrao: o agy não diz o modelo padrão (sem models no session/new).
+      responder(ehOpencode || cenario.sem_modelo_padrao ? { sessionId: sid } : { sessionId: sid, models: { currentModelId: 'gemini-4-neon-high', availableModels: IDS_AGY.map((modelId) => ({ modelId })) } });
     }
     else if (m.method === 'session/set_config_option') {
       contar(`${m.params.configId}:${m.params.value}`);
@@ -166,6 +176,8 @@ process.stdin.on('data', async (d) => {
     else if (m.method === 'session/load') { sessoes.set(m.params.sessionId, { cwd: m.params.cwd, ...(sessoes.get(m.params.sessionId) || {}) }); responder({}); }
     else if (m.method === 'session/prompt') { prompt(m.params.sessionId, m.params.prompt.map((p) => p.text).join('\n')).then(responder); }
     else if (m.method === 'session/cancel') { /* notificação */ }
+    // set_model recusado (só o agy): a sessão segue no modelo padrão do ACP (currentModelId do session/new).
+    else if (m.method === 'session/set_model' && cenario.set_model_falha && !ehOpencode) out({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `modelo desconhecido: ${m.params.modelId}` } });
     else if (m.method === 'session/set_model') {
       const s = sessoes.get(m.params.sessionId); if (s) s.modelo = m.params.modelId; contar(`modelo:${m.params.modelId}`);
       // OpenCode: escolhido o modelo, a opção "effort" aparece com os níveis dele (cenario.niveis_oc).

@@ -146,7 +146,7 @@ test('mascote 3D: um pixel do site vira um voxel, centrado e com as peças nas j
 });
 
 // ---------- pessoas ----------
-import { aparencia, CABELOS, pose, poseMascote, ROUPAS } from '../plugin/estudio/public/fabrica/equipe.js';
+import { alcance, ALTURA, aparencia, CABELOS, MEDIDAS, moldarPessoa, pose, poseMascote, ROUPAS } from '../plugin/estudio/public/fabrica/equipe.js';
 
 test('pessoas: aparência fixa por chave, variada entre agentes; roupa e acessório pelo papel', () => {
   assert.deepEqual(aparencia('dev-1', 'dev'), aparencia('dev-1', 'dev'));
@@ -155,6 +155,37 @@ test('pessoas: aparência fixa por chave, variada entre agentes; roupa e acessó
   assert.ok(new Set(devs.map((a) => a.roupa)).size >= 3, 'cores de roupa variam');
   for (const [papel, r] of Object.entries(ROUPAS)) { const a = aparencia('x', papel); assert.equal(a.peca, r.peca); assert.equal(a.acessorio, r.acessorio); assert.ok(r.cores.includes(a.roupa)); }
   assert.ok(devs.every((a) => CABELOS.includes(a.cabelo)));
+  assert.ok(CABELOS.length >= 8, 'mais estilos de cabelo'); assert.ok(devs.every((a) => typeof a.barba === 'boolean'));
+  const muitos = Array.from({ length: 60 }, (_, i) => aparencia(`agente-${i}`, 'dev'));
+  assert.equal(new Set(muitos.map((a) => a.cabelo)).size, CABELOS.length, 'todo estilo aparece'); assert.ok(muitos.some((a) => a.barba) && muitos.some((a) => !a.barba));
+  assert.ok(muitos.every((a) => !a.barba || !['coque', 'rabo', 'longo'].includes(a.cabelo)), 'barba só com cabelo curto');
+});
+
+test('pessoas: proporção humana (perto de 6 cabeças), com pescoço, cotovelo e joelho', async () => {
+  const M = MEDIDAS;
+  assert.ok(Math.abs(M.altura * 1.5 - ALTURA) < 1e-9, 'a altura não mudou: placas, clique e enquadre dependem dela');
+  const cabecas = M.altura / M.cabeca; assert.ok(cabecas >= 5.3 && cabecas <= 6.5, `${cabecas.toFixed(2)} cabeças`);
+  assert.ok(0 < M.joelho && M.joelho < M.quadril && M.quadril < M.ombro && M.ombro < M.pescoco && M.pescoco < M.altura);
+  assert.ok(Math.abs(M.pescoco + M.cabeca - M.altura) < 0.04, 'pescoço + cabeça fecham a altura');
+  const ponta = M.ombro - M.braco - M.antebraco - M.mao; assert.ok(ponta > M.joelho && ponta < M.quadril, 'a mão solta chega ao meio da coxa');
+  assert.ok(M.ombros > M.pernas * 2, 'ombros mais largos que o quadril');
+  // As geometrias batem com as medidas: cada peça nasce na própria junta.
+  const THREE = await import('../plugin/estudio/node_modules/three/build/three.module.js');
+  const { lerPaleta } = await import('../plugin/estudio/public/fabrica/mundo.js');
+  const p = lerPaleta(THREE, () => '');
+  for (const papel of Object.keys(ROUPAS)) for (const chave of ['a', 'dev-2', 'x9', 'reviewer']) {
+    const g = moldarPessoa(THREE, p, papel, aparencia(chave, papel), p.agy);
+    const caixa = (geo) => { geo.computeBoundingBox(); return geo.boundingBox; };
+    for (const n of ['bacia', 'corpo', 'cabeca', 'olhos', 'braco', 'antebraco', 'coxa', 'canela', 'caneca']) assert.ok(g[n]?.isBufferGeometry && g[n].attributes.position.count > 0, `${papel}: ${n}`);
+    const pe = caixa(g.canela).min.y; assert.ok(Math.abs(pe + M.joelho) < 0.01, `${papel}: a sola fica no chão (${pe.toFixed(3)})`);
+    assert.ok(Math.abs(caixa(g.coxa).min.y + (M.quadril - M.joelho)) < 0.09, 'a coxa acaba no joelho');
+    const topo = M.pescoco + caixa(g.cabeca).max.y; assert.ok(topo > M.altura - 0.02 && topo < M.altura + 0.09, `${papel}/${chave}: topo da cabeça em ${topo.toFixed(3)}`);
+    const mao = caixa(g.antebraco).min.y; assert.ok(Math.abs(mao + M.antebraco + M.mao) < 0.03, 'antebraço e mão');
+    assert.ok(caixa(g.corpo).max.x <= M.ombros + 0.03 && caixa(g.corpo).max.x > M.pernas * 2 - 0.02, 'tronco afunilado até os ombros');
+    // Sombreamento suave: normais contínuas (o tronco não é facetado).
+    assert.ok(g.corpo.attributes.normal.count === g.corpo.attributes.position.count && g.corpo.index.count > g.corpo.attributes.position.count);
+    for (const geo of Object.values(g)) geo?.dispose?.();
+  }
 });
 
 test('animação por estado: digitando, pensando, andando, parado, bloqueado, esperando, concluído, falhou e sentado', () => {
@@ -164,6 +195,44 @@ test('animação por estado: digitando, pensando, andando, parado, bloqueado, es
   assert.equal(new Set(estados).size, 7, 'cada status tem a sua pose');
   assert.notEqual(assinatura(f('ocioso', { andando: true })), assinatura(f('ocioso')));
   const sentado = f('trabalhando', { sentado: true }); assert.ok(sentado.pd < -1.2 && sentado.pe < -1.2 && sentado.y < 0, 'sentado: pernas para a frente e quadril baixo');
+  assert.ok(sentado.jd > 1.2 && sentado.je > 1.2, 'sentado: joelho dobrado, canela para baixo');
+  assert.ok(sentado.cd > 0.5 && sentado.ce > 0.5, 'digitando: cotovelo dobrado, antebraço sobre a mesa');
+  // Digitação: os antebraços se alternam no tempo.
+  const tecla = [0, 0.07, 0.14, 0.21, 0.28].map((d) => pose({ status: 'trabalhando', papel: 'dev', fase: 0, sentado: true }, 1 + d));
+  assert.ok(new Set(tecla.map((r) => r.cd.toFixed(3))).size > 2 && tecla.some((r) => Math.abs(r.cd - r.ce) > 0.02));
+  // Caminhada: o joelho dobra na perna que vai para a frente, uma de cada vez, e os braços balançam ao contrário das pernas.
+  const passos = Array.from({ length: 40 }, (_, i) => pose({ status: 'ocioso', papel: 'dev', fase: 0, andando: true }, i * 0.03));
+  assert.ok(passos.some((r) => r.jd > 0.6) && passos.some((r) => r.je > 0.6) && passos.every((r) => !(r.jd > 0.6 && r.je > 0.6)));
+  assert.ok(passos.every((r) => r.pd * r.dx <= 1e-9), 'braço direito oposto à perna direita');
+  // O pé de apoio fica no chão em todo o passo (nem flutua, nem afunda), e o quadril oscila pouco.
+  // Em unidades do mundo (a pose é em unidades do boneco, e o mundo multiplica por TAM = ALTURA / altura).
+  const TAM = ALTURA / MEDIDAS.altura; const sola = (r, p, j) => TAM * (MEDIDAS.quadril + r.y - alcance(p, j));
+  for (const r of passos) { const baixo = Math.min(sola(r, r.pd, r.jd), sola(r, r.pe, r.je)); assert.ok(Math.abs(baixo) < 1e-9, `sola a ${baixo.toFixed(3)} do chão`); assert.ok(r.y * TAM <= 0.05 && r.y * TAM > -0.12, `quadril ${(r.y * TAM).toFixed(3)}`); }
+  assert.ok(Math.abs(alcance(0, 0) - MEDIDAS.quadril) < 1e-9, 'perna reta: do quadril ao chão');
+  // Nenhuma junta dobra para o lado errado, e nada vira NaN, em nenhum estado.
+  for (const status of ['trabalhando', 'pensando', 'esperando_voce', 'bloqueado', 'falhou', 'entregou', 'ocioso']) for (const papel of ['dev', 'reviewer', 'tester', 'document']) for (const extra of [{}, { andando: true }, { sentado: true }, { levando: true }]) for (let t = 0; t < 9; t += 0.37) {
+    const r = pose({ status, papel, fase: 3, ...extra }, t);
+    assert.ok(Object.values(r).every(Number.isFinite), `${status}/${papel}`); assert.ok(r.cd >= 0 && r.ce >= 0 && r.jd >= 0 && r.je >= 0, `${status}/${papel}: junta ao contrário`);
+    assert.ok(r.cd < 2.6 && r.ce < 2.6 && r.jd < 2.4 && r.je < 2.4);
+  }
+  // Respiração: o peito mexe em quem está vivo na cena. Piscada só com quadros correndo (senão congelaria de olho fechado).
+  assert.notEqual(pose({ status: 'trabalhando', papel: 'dev', fase: 0 }, 0.2).resp, pose({ status: 'trabalhando', papel: 'dev', fase: 0 }, 1.4).resp);
+  const olhos = (status, extra = {}) => Array.from({ length: 200 }, (_, i) => pose({ status, papel: 'dev', fase: 0, ...extra }, i * 0.05).olhos);
+  assert.ok(olhos('trabalhando').some((o) => o < 0.5) && olhos('trabalhando').filter((o) => o < 0.5).length < 20, 'pisca de vez em quando');
+  for (const status of ['ocioso', 'entregou', 'bloqueado', 'falhou']) {
+    assert.ok(olhos(status).every((o) => o === 1), `${status}: não pisca`);
+    // Parado, a pose não depende do relógio (fora a respiração): o quadro que fica na tela é sempre o mesmo.
+    const semResp = (t) => { const { resp, ...r } = pose({ status, papel: 'dev', fase: 2 }, t); return r; };
+    assert.deepEqual(semResp(0.4), semResp(7.3), status);
+    const mm = (t) => poseMascote({ status }, t); assert.deepEqual(mm(0.4), mm(7.3), `mascote ${status}`);
+  }
+  // Mascote: mesma figura, animação melhor. Anda em diagonal com balanço, olha em volta pensando, pula ao acenar.
+  const anda = Array.from({ length: 30 }, (_, i) => poseMascote({ status: 'ocioso', andando: true }, i * 0.03));
+  assert.ok(anda.some((r) => r.gz > 0.01) && anda.some((r) => r.gz < -0.01), 'balança ao andar'); assert.ok(anda.every((r) => r.esc > 0.9 && r.esc < 1.1));
+  const pensa = Array.from({ length: 80 }, (_, i) => poseMascote({ status: 'pensando' }, i * 0.1));
+  assert.ok(new Set(pensa.map((r) => r.olharX.toFixed(3))).size > 5 && pensa.some((r) => r.olharY !== 0), 'olhar que passeia');
+  assert.ok(Array.from({ length: 40 }, (_, i) => poseMascote({ status: 'esperando_voce' }, i * 0.05)).some((r) => r.y > 0.03), 'pulinho de quem chama o dono');
+  for (const status of ['trabalhando', 'pensando', 'esperando_voce', 'ocioso']) for (let t = 0; t < 9; t += 0.41) assert.ok(Object.values(poseMascote({ status, andando: t > 4 }, t)).every(Number.isFinite));
   const m = (status, extra = {}) => poseMascote({ status, ...extra }, 1.3);
   assert.ok(m('esperando_voce').braco > 1.4, 'mascote acena para o dono'); assert.ok(m('ocioso', { andando: true }).pernas !== 0);
   assert.equal(m('falhou').olhos, 0.17); assert.ok(poseMascote({ status: 'trabalhando' }, 4.25).olhos < 1, 'pisca');
@@ -242,8 +311,15 @@ test('figuras: orquestrador é o mascote (4 pernas, sem cabeça), hub é o rack,
   const tronco = (chave) => raizDe(chave).children.find((o) => o.isGroup);
   // Mascote: 4 pernas presas à raiz; no tronco, corpo, olhos e braço direito (nenhuma cabeça).
   assert.equal(pecas(raizDe('orq')).length, 4, 'quatro pernas'); assert.equal(pecas(tronco('orq')).length, 3, 'corpo, olhos e braço: sem cabeça');
-  // Pessoa: duas pernas; no tronco, corpo, cabeça e dois braços.
-  assert.equal(pecas(raizDe('dev-1')).length, 2); assert.equal(pecas(tronco('dev-1')).length, 4);
+  // Pessoa: bacia com duas coxas (cada uma com a canela no joelho) e o tronco, que leva corpo, cabeça (com os olhos) e
+  // dois braços (cada um com o antebraço no cotovelo).
+  const dev = {}; raizDe('dev-1').traverse((o) => { if (o.isMesh) (dev[o.name] ||= []).push(o); });
+  for (const [nome, n] of [['bacia', 1], ['corpo', 1], ['cabeca', 1], ['olhos', 1], ['braco', 2], ['antebraco', 2], ['coxa', 2], ['canela', 2]]) assert.equal(dev[nome]?.length, n, nome);
+  assert.ok(dev.canela.every((o) => o.parent.name === 'coxa') && dev.antebraco.every((o) => o.parent.name === 'braco') && dev.olhos[0].parent.name === 'cabeca');
+  assert.ok(dev.coxa.every((o) => o.parent === dev.bacia[0].parent) && dev.braco.every((o) => o.parent === dev.corpo[0].parent) && dev.corpo[0].parent.parent === dev.bacia[0].parent, 'tronco preso à bacia');
+  assert.ok(dev.canela.every((o) => o.rotation.x > 1.2), 'sentado: joelho dobrado');
+  // Geometria compartilhada entre os dois lados (custo baixo).
+  assert.equal(dev.braco[0].geometry, dev.braco[1].geometry); assert.equal(dev.canela[0].geometry, dev.canela[1].geometry);
   // Rack: sem pernas; gabinete e a fileira de LEDs (material sem luz, que pisca).
   assert.equal(pecas(raizDe('hub')).length, 0); const rack = pecas(tronco('hub'));
   assert.equal(rack.length, 2); assert.ok(rack[1].material instanceof THREE.MeshBasicMaterial, 'LEDs');
@@ -322,4 +398,116 @@ test('B1: só o orquestrador leva o motivo de "esperando você"; os outros ficam
 test('B4: hora fora do formato não vai para a tela', () => {
   const tela = telaDoAgente([{ t: 'lixo<script>', tipo: 'inicio', cwd: RAIZ }, { t: 'lixo<script>', tipo: 'cutucada' }, { t: '2026-12-04T10:11:12.000Z', tipo: 'relancado' }]);
   assert.deepEqual(tela.map((l) => l.h), ['', '10:11:12']);
+});
+
+test('custo dos bonecos: 16 devs e o resto do time cabem no orçamento de malhas, com um material só', async () => {
+  const { equipe } = await montar();
+  const time = [ag('orq', 'aprovacao', 0, 'ocioso'), ag('hub', 'integracao', 0, 'trabalhando'), ag('reviewer', 'revisao', 0, 'trabalhando'), ag('tester', 'e2e', 0, 'pensando'), ag('document', 'docs', 0, 'ocioso'), ...Array.from({ length: 16 }, (_, i) => ag(`dev-${i + 1}`, 'build', i, 'trabalhando'))];
+  equipe.atualizar(cenaCom(time), 0); for (let t = 0; t < 400; t += 33) equipe.passo(33, t);
+  const malhas = []; equipe.grupo.traverse((o) => { if (o.isMesh && o.visible) malhas.push(o); });
+  // Por pessoa: 13 peças do corpo, até 2 objetos nas mãos, sombra de contato, anel, disco e sinal.
+  assert.ok(malhas.length <= 21 * 19, `${malhas.length} malhas`);
+  const corpos = malhas.filter((o) => o.castShadow); assert.ok(corpos.length <= 21 * 15, `${corpos.length} malhas com sombra`);
+  assert.equal(new Set(corpos.filter((o) => o.name).map((o) => o.material)).size, 1, 'todas as peças de gente no mesmo material');
+  equipe.destruir();
+});
+
+test('F1: no mundo, quem senta encosta a bacia no assento e ninguém flutua nem afunda o pé (parado e andando)', async () => {
+  const { equipe, mov, THREE } = await montar();
+  const { bancadas } = await import('../plugin/estudio/public/fabrica/movimento.js');
+  const rodar = (ms, t0, cada = () => {}) => { for (let t = t0; t < t0 + ms; t += 33) { equipe.passo(33, t); cada(); } return t0 + ms; };
+  const pecas = (chave, nome) => { const q = mov.posicao(chave); const raiz = equipe.grupo.children.find((o) => o.isGroup && Math.abs(o.position.x - q.x) < 1e-6 && Math.abs(o.position.z - q.z) < 1e-6); const r = []; raiz.updateMatrixWorld(true); raiz.traverse((o) => { if (o.isMesh && o.name === nome) r.push(new THREE.Box3().setFromObject(o, true)); }); return r; };
+  const sola = (chave) => Math.min(...pecas(chave, 'canela').map((b) => b.min.y));
+  const time = [ag('dev-1', 'build', 0, 'trabalhando'), ag('dev-2', 'build', 1, 'bloqueado'), ag('reviewer', 'revisao', 0, 'ocioso'), ag('tester', 'e2e', 0, 'falhou'), ag('document', 'docs', 0, 'trabalhando')];
+  equipe.atualizar(cenaCom(time), 0); let t = rodar(600, 0);
+  // Sentado: o assento da cadeira fica a 0,54 da escala da baia; a bacia apoia nele (não paira, não atravessa) e os pés chegam ao chão.
+  const assento = 0.54 * bancadas(2)[0].escala;
+  for (const chave of ['dev-1', 'dev-2']) {
+    const bacia = pecas(chave, 'bacia')[0].min.y;
+    assert.ok(bacia >= assento - 0.02 && bacia <= assento + 0.03, `${chave}: bacia em ${bacia.toFixed(3)}, assento em ${assento.toFixed(3)}`);
+    assert.ok(sola(chave) >= -0.005 && sola(chave) <= 0.04, `${chave}: sola em ${sola(chave).toFixed(3)}`);
+    // A placa e o sinal acompanham a cabeça de quem sentou.
+    const topo = Math.max(...pecas(chave, 'cabeca').map((b) => b.max.y)); const p = equipe.pontos(chave);
+    assert.ok(p.topo.y > topo && p.topo.y - topo < 1.2, `${chave}: placa a ${(p.topo.y - topo).toFixed(2)} da cabeça`);
+  }
+  // Em pé, parado em qualquer pose: a sola no chão.
+  for (const chave of ['reviewer', 'tester', 'document']) assert.ok(Math.abs(sola(chave)) <= 0.012, `${chave}: sola em ${sola(chave).toFixed(3)}`);
+  // Andando: em todo quadro o pé de apoio toca o chão.
+  equipe.atualizar(cenaCom(time.map((a) => (a.chave === 'reviewer' ? { ...a, estacao: 'docs', assento: 1 } : a))), t);
+  const solas = []; t = rodar(2500, t, () => { if (mov.posicao('reviewer')?.andando) solas.push(sola('reviewer')); });
+  assert.ok(solas.length > 20, 'andou'); assert.ok(Math.min(...solas) >= -0.02 && Math.max(...solas) <= 0.03, `sola de ${Math.min(...solas).toFixed(3)} a ${Math.max(...solas).toFixed(3)}`);
+  equipe.destruir();
+});
+
+test('baias pequenas (muitos devs): a cadeira não encolhe com a mesa, e a bacia apoia no assento com 2, 6 e 16 devs', async () => {
+  const { ASSENTO } = await import('../plugin/estudio/public/fabrica/mundo.js');
+  const { bancadas } = await import('../plugin/estudio/public/fabrica/movimento.js');
+  assert.equal(ASSENTO, 0.54);
+  for (const n of [2, 6, 16]) {
+    const { equipe, mundo, mov, THREE } = await montar();
+    const devs = Array.from({ length: n }, (_, i) => ag(`dev-${i + 1}`, 'build', i, i % 3 ? 'trabalhando' : 'bloqueado'));
+    equipe.atualizar(cenaCom(devs), 0); mundo.atualizar(cenaCom(devs), mov.contagens); for (let t = 0; t < 600; t += 33) equipe.passo(33, t);
+    mundo.grupo.updateMatrixWorld(true); equipe.grupo.updateMatrixWorld(true);
+    const cadeiras = []; mundo.grupo.traverse((o) => { if (o.isMesh && o.name === 'cadeira') cadeiras.push(o); });
+    assert.equal(cadeiras.length, n, `${n} devs: uma cadeira por baia`);
+    const escala = bancadas(n)[0].escala; if (n === 16) assert.ok(escala < 0.9, 'com 16 as baias encolhem');
+    const caixaDe = (o) => new THREE.Box3().setFromObject(o, true);
+    for (const a of devs) {
+      const q = mov.posicao(a.chave); const cadeira = cadeiras.find((c) => { const p = c.getWorldPosition(new THREE.Vector3()); return Math.hypot(p.x - q.x, p.z - q.z) < 0.02; });
+      assert.ok(cadeira, `${n} devs, ${a.chave}: cadeira sob o dev`);
+      const s = cadeira.getWorldScale(new THREE.Vector3()); assert.ok(Math.abs(s.y - 1) < 1e-9 && Math.abs(s.x - 1) < 1e-9, 'cadeira em tamanho de gente, qualquer que seja a baia');
+      // O tampo do assento é a face de cima da peça mais baixa da cadeira que cobre o centro dela: aqui, a altura declarada.
+      const raiz = equipe.grupo.children.find((o) => o.isGroup && Math.abs(o.position.x - q.x) < 1e-6 && Math.abs(o.position.z - q.z) < 1e-6);
+      let bacia = null; const solas = []; raiz.traverse((o) => { if (o.isMesh && o.name === 'bacia') bacia = caixaDe(o); if (o.isMesh && o.name === 'canela') solas.push(caixaDe(o).min.y); });
+      assert.ok(bacia.min.y >= ASSENTO - 0.02 && bacia.min.y <= ASSENTO + 0.03, `${n} devs, ${a.chave}: bacia em ${bacia.min.y.toFixed(3)}`);
+      assert.ok(Math.min(...solas) >= -0.005 && Math.min(...solas) <= 0.04, `${n} devs, ${a.chave}: sola em ${Math.min(...solas).toFixed(3)}`);
+      const c = caixaDe(cadeira); assert.ok(c.min.y >= -1e-6 && c.max.y > ASSENTO + 0.3 && c.max.y < 1.4, 'cadeira no chão, com encosto');
+    }
+    equipe.destruir(); mundo.destruir();
+  }
+});
+
+test('mesas com muitos devs: o tampo fica na altura de sempre, as mãos de quem digita ficam no teclado e o monitor não invade o vizinho (2, 9 e 16 devs)', async () => {
+  const { TAMPO } = await import('../plugin/estudio/public/fabrica/mundo.js');
+  assert.ok(Math.abs(TAMPO - 0.89) < 1e-9);
+  for (const n of [2, 9, 16]) {
+    const { equipe, mundo, mov, THREE } = await montar();
+    const devs = Array.from({ length: n }, (_, i) => ag(`dev-${i + 1}`, 'build', i, 'trabalhando'));
+    equipe.atualizar(cenaCom(devs), 0); mundo.atualizar(cenaCom(devs), mov.contagens); for (let t = 0; t < 700; t += 33) equipe.passo(33, t);
+    mundo.grupo.updateMatrixWorld(true); equipe.grupo.updateMatrixWorld(true);
+    const caixaDe = (o) => new THREE.Box3().setFromObject(o, true);
+    const pegar = (nome) => { const r = []; mundo.grupo.traverse((o) => { if (o.isMesh && o.name === nome) r.push(caixaDe(o)); }); return r; };
+    const mesas = pegar('mesa'); const monitores = pegar('monitor'); const cadeiras = pegar('cadeira');
+    assert.equal(mesas.length, n); assert.equal(monitores.length, n);
+    // F7: o tampo fica na altura de sempre com qualquer aperto. Mede-se a borda da frente da malha da mesa (z local de
+    // 0,3 a 0,46), onde só há tampo: mais atrás, teclado, mouse, caneca e papel ficam acima dele (o papel chega a z 0,27).
+    let tampos = 0;
+    mundo.grupo.traverse((o) => {
+      if (!o.isMesh || o.name !== 'mesa') return;
+      const p = o.geometry.attributes.position; const v = new THREE.Vector3(); let alto = -Infinity;
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); if (v.z < 0.3 || v.z > 0.46) continue; alto = Math.max(alto, v.applyMatrix4(o.matrixWorld).y); }
+      assert.ok(Math.abs(alto - TAMPO) <= 0.005, `${n} devs: tampo a ${alto.toFixed(3)}, esperado ${TAMPO}`); tampos++;
+    });
+    assert.equal(tampos, n);
+    const gente = devs.map((a) => { const q = mov.posicao(a.chave); const raiz = equipe.grupo.children.find((o) => o.isGroup && Math.abs(o.position.x - q.x) < 1e-6 && Math.abs(o.position.z - q.z) < 1e-6); const maos = []; raiz.traverse((o) => { if (o.isMesh && o.name === 'antebraco') maos.push(caixaDe(o)); }); return { q, corpo: caixaDe(raiz), maos }; });
+    for (let i = 0; i < n; i++) {
+      const rot = `${n} devs, baia ${i}`;
+      // Tampo na altura de sempre, qualquer que seja o aperto.
+      const mesa = mesas.find((m) => m.min.x <= gente[i].q.x + 1 && m.max.x >= gente[i].q.x && Math.abs((m.min.z + m.max.z) / 2 - gente[i].q.z) < 1.2 && m.max.z < gente[i].q.z + 0.3);
+      assert.ok(mesa, `${rot}: mesa à frente do dev`);
+      // O ponto mais alto da malha da mesa é o suporte do monitor; o tampo é medido pela borda da frente.
+      // Mãos: o ponto mais baixo de cada antebraço (a mão) fica sobre a mesa, a até 3 cm do tampo (o teclado tem 3 cm).
+      for (const mao of gente[i].maos) {
+        assert.ok(mao.min.y >= TAMPO - 0.005 && mao.min.y <= TAMPO + 0.03, `${rot}: mão a ${(mao.min.y - TAMPO).toFixed(3)} do tampo`);
+        assert.ok(mao.min.z < mesa.max.z && mao.min.z > mesa.min.z - 0.05, `${rot}: mão sobre a mesa (z ${mao.min.z.toFixed(2)}, mesa ${mesa.min.z.toFixed(2)}..${mesa.max.z.toFixed(2)})`);
+      }
+      // Monitor: em pé sobre o tampo, e sem atravessar mesa, monitor, cadeira ou gente de outra baia.
+      const meu = monitores.reduce((a, b) => (Math.hypot((b.min.x + b.max.x) / 2 - gente[i].q.x, (b.min.z + b.max.z) / 2 - gente[i].q.z) < Math.hypot((a.min.x + a.max.x) / 2 - gente[i].q.x, (a.min.z + a.max.z) / 2 - gente[i].q.z) ? b : a));
+      assert.ok(meu.min.y >= TAMPO - 1e-6 && meu.min.y < TAMPO + 0.2, `${rot}: monitor a ${(meu.min.y - TAMPO).toFixed(3)} do tampo`);
+      assert.ok(meu.min.x >= mesa.min.x - 0.02 && meu.max.x <= mesa.max.x + 0.02, `${rot}: monitor dentro da largura da mesa`);
+      for (const outro of [...monitores, ...mesas, ...cadeiras]) if (outro !== meu && outro !== mesa && Math.hypot((outro.min.x + outro.max.x) / 2 - (mesa.min.x + mesa.max.x) / 2, (outro.min.z + outro.max.z) / 2 - (mesa.min.z + mesa.max.z) / 2) > 1.3) assert.ok(!meu.intersectsBox(outro), `${rot}: monitor atravessa o móvel de outra baia`);
+      for (let j = 0; j < n; j++) if (j !== i) assert.ok(!meu.intersectsBox(gente[j].corpo), `${rot}: monitor atravessa o dev ${j + 1}`);
+    }
+    equipe.destruir(); mundo.destruir();
+  }
 });

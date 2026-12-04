@@ -15,7 +15,7 @@ import { atualizarComBase, commitsDaBranch, faltaRevisar, gates } from '../plugi
 import { commitar, ehDocumento, mudancas } from '../plugin/hub/lib/git.mjs';
 import { origemExterna } from '../plugin/hub/lib/licoes.mjs';
 import { metricas } from '../plugin/hub/lib/metricas.mjs';
-import { marcarForaDoAr } from '../plugin/hub/lib/motores.mjs';
+import { marcarForaDoAr, motorForaDoAr } from '../plugin/hub/lib/motores.mjs';
 import { lerTeam, TEAM_PADRAO } from '../plugin/hub/lib/pipeline.mjs';
 import { promptLente, promptReviewer } from '../plugin/hub/lib/prompts.mjs';
 import { consolidar, deveEnxamear, gravarSugestoes, LENTES, lentesDoEnxame, listarSugestoes, motorDaLente, motorDoReviewer, motorInstalado, motoresDisponiveis, motoresDoBuild, sugestaoParaIntent, tamanhoDoDiff } from '../plugin/hub/lib/revisao.mjs';
@@ -651,7 +651,7 @@ test('F15: motor automático que não abre entra em pausa e as próximas revisõ
   const p = projeto({ opencode: true, cenario: { opencode_quebrado: true } });
   p.hub('stage', 'todo');
   assert.equal(p.hub('stage', 'todo').resultado, 'pass');
-  assert.ok(lerJson(join(p.repo, '.agy-sdlc', 'motor-fora-do-ar.json')).opencode);
+  assert.ok(motorForaDoAr(p.repo, 'opencode'));
 });
 
 test('R3: entrega bloqueada por conflito: retomar volta a concluído e a entrega anda', { timeout: 180000 }, () => {
@@ -796,7 +796,7 @@ test('Estúdio: rotas da revisão (token, validação, config, intent) e textos 
     assert.equal((await fetch(`${base}/api/revisao/intent`, { method: 'POST', body: '{}' })).status, 403);
     for (const s of ['..', '../x', '', 'A']) assert.equal((await get(`/api/revisao/sugestoes?slug=${encodeURIComponent(s)}`)).status, 400);
     const { sugestoes: [s] } = await (await get('/api/revisao/sugestoes?slug=todo')).json();
-    assert.deepEqual(s, { id: s.id, lente: 'testes', texto: '<b>x</b>', evidencia: 'a:1', intent: null });
+    assert.deepEqual(s, { id: s.id, lente: 'testes', texto: '<b>x</b>', evidencia: 'a:1', intent: null, descartada: false });
     for (const b of [null, {}, { slug: '..', id: s.id }, { slug: 'todo', id: 'x' }, { slug: 'todo', id: 1 }]) assert.equal((await post('/api/revisao/intent', b)).status, 404);
     const r = await (await post('/api/revisao/intent', { slug: 'todo', id: s.id })).json();
     assert.ok(existsSync(join(repo, 'intent', `${r.slug}.md`)));

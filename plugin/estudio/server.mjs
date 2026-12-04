@@ -21,6 +21,7 @@ import { lerTeam } from '../hub/lib/pipeline.mjs';
 import { metricas } from '../hub/lib/metricas.mjs';
 import { criarIntentRascunho } from '../hub/lib/gatilhos.mjs';
 import { ARQ_SERVIDOR_OC, MOTORES, NIVEIS, NIVEIS_ORQ, PAPEIS, ajustarEsforco, envOpencodeTime, motorDe, niveisAgy, normalizarModelos, opencodeBin, separarSufixoAgy } from '../hub/lib/motores.mjs';
+import { conferirOrigem, registrarOrigem } from '../hub/lib/config-origem.mjs';
 import { deveAcordar, estagioRodando, lerAusente, pendencias, retomarAusente } from '../hub/lib/ausente.mjs';
 import { textoAlerta } from '../hub/lib/alertas.mjs';
 import { comEstado } from '../hub/lib/resumo-estado.mjs';
@@ -47,6 +48,8 @@ const ESTATICOS = {
   '/i18n.js': join(AQUI, 'public', 'i18n.js'),
   '/monitor.js': join(AQUI, 'public', 'monitor.js'),
   '/area-transferencia.js': join(AQUI, 'public', 'area-transferencia.js'),
+  '/modal.js': join(AQUI, 'public', 'modal.js'),
+  '/caixa-rotas.js': join(AQUI, 'public', 'caixa-rotas.js'),
   '/marcas/batuta.svg': join(AQUI, 'public', 'marcas', 'batuta.svg'),
   '/marcas/claude.svg': join(AQUI, 'public', 'marcas', 'claude.svg'),
   '/marcas/antigravity.svg': join(AQUI, 'public', 'marcas', 'antigravity.svg'),
@@ -247,6 +250,8 @@ export function salvarTime(repo, b, catalogo = null) {
   const novo = { ...t, motores, modelos, estudio };
   if (Object.keys(esforco).length) novo.esforco = esforco; else delete novo.esforco;
   if (!Object.keys(estudio).length) delete novo.estudio;
+  conferirOrigem(repo); // o que mudou fora do painel antes deste salvar alerta agora, não some no registro do painel
+  registrarOrigem(repo, novo, t); // antes do team.json: o hub sabe que esta mudança veio do painel (D4)
   gravarJson(arq, novo);
 }
 

@@ -2,6 +2,7 @@
 import { cenaDe } from './cena.js';
 import { criarPalco } from './palco.js';
 import { criarCamada } from './camada.js';
+import { anguloLembrado, guardarAngulo } from './orbita.js';
 import { TEXTOS } from './textos.js';
 import { criarVizinhos } from './vizinhos.js';
 
@@ -36,7 +37,8 @@ export function abrir(raiz, { aoPerder, aoEscolher, inspetorAberto }) {
     const chao = el('div', 'fab-chao');
     raiz.replaceChildren(chao);
     try {
-      palco = criarPalco(chao, { reduzido: menosMovimento.matches, aoQuadro: () => camada?.reposicionar(), aoPerder });
+      // O ângulo da câmera é lembrado por projeto (a chave do Estúdio já é a do projeto).
+      palco = criarPalco(chao, { reduzido: menosMovimento.matches, aoQuadro: () => camada?.reposicionar(), aoPerder, angulo: anguloLembrado(lembrado), aoAngulo: (a) => guardarAngulo(lembrar, a) });
       camada = criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEscolher, inspetorAberto });
       vizinhos = criarVizinhos({ el, t });
       viva = atualizar;

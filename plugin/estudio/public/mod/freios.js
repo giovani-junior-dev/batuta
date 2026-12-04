@@ -121,7 +121,7 @@
     sempre.textContent = t('freios.sempre', { lista: e.protegidos.sempre.join(', ') }) + (e.protegidos.visao?.length ? ` · ${t('freios.visao', { lista: e.protegidos.visao.join(', ') })}` : '');
     if (preencher) prot.value = e.protegidos.projeto.join('\n');
     listaEnt.replaceChildren(...(e.entregas || []).map((d) => {
-      const li = el('li'); const nome = el('span', 'freios-entrega-nome', `${d.slug} → ${d.base}`);
+      const li = el('li'); li.dataset.slug = d.slug; const nome = el('span', 'freios-entrega-nome', `${d.slug} → ${d.base}`);
       const b = el('button', 'botao pequeno', t('freios.entregar')); b.type = 'button'; b.setAttribute('aria-label', `${t('freios.entregar')}: ${d.slug}`);
       b.onclick = () => { if (confirm(t('freios.entregarConfirma', { slug: d.slug, base: d.base }))) agir(() => api('api/freios/entregar', { method: 'POST', body: JSON.stringify({ slug: d.slug }) }), t('freios.entregue', { slug: d.slug })); };
       li.append(nome, b); return li;
@@ -145,12 +145,25 @@
     const limites = Object.fromEntries(LIMITES.map((k) => [k, Number(campos[k].value || 0)]));
     const protegidos = prot.value.split('\n').map((x) => x.trim()).filter(Boolean);
     await api('api/freios/config', { method: 'POST', body: JSON.stringify({ limites, protegidos }) });
+    window.Modais?.limpar(dlg);
   }, t('freios.salvo'));
   dreno.onclick = () => agir(() => api('api/freios/parar', { method: 'POST', body: JSON.stringify({ modo: 'dreno', ...(prazo.value ? { limite: prazo.value } : {}) }) }), t('freios.pedido'));
   agora.onclick = () => { if (confirm(t('freios.agoraConfirma'))) agir(() => api('api/freios/parar', { method: 'POST', body: JSON.stringify({ modo: 'agora' }) }), t('freios.pedido')); };
   retomar.onclick = () => agir(() => api('api/freios/retomar', { method: 'POST', body: '{}' }), t('freios.retomado'));
 
   botao.addEventListener('click', () => { status.textContent = ''; dlg.showModal(); carregar(); });
+  // Destino da caixa de entrada: entrega que espera o OK (seção Entregas) ou pausa (seção Estado).
+  window.Estudio.aoAbrir('freios', async ({ secao, foco } = {}) => {
+    status.textContent = '';
+    if (!dlg.open) dlg.showModal();
+    await carregar();
+    const sec = secao === 'entregas' ? secEnt : secEstado;
+    const alvo = foco ? [...listaEnt.children].find((li) => li.dataset.slug === foco) : null;
+    if (alvo) alvo.classList.add('caixa-alvo');
+    (alvo || sec).scrollIntoView({ block: 'center' });
+    (alvo?.querySelector('button') || (secao === 'estado' && !retomar.hidden ? retomar : null))?.focus();
+    return true;
+  });
   window.addEventListener('idioma', () => { if (ultimo) mostrar(ultimo, { campos: false }); });
   // Selo no botão quando há pausa ou parada (consulta passiva: não segura o Estúdio ligado).
   const vigiar = async () => { try { const e = await api('api/freios'); if (dlg.open) mostrar(e, { campos: false }); else { ultimo = e; marcar(e); } } catch { /* tenta de novo */ } };

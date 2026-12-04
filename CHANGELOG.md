@@ -2,6 +2,19 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.44.0] - 2026-12-04
+
+### Adicionado
+- **Fábrica em qualquer ângulo.** Gire e incline o escritório com o botão direito (ou Alt + arrastar), com dois dedos no celular, com as teclas Q/E, R/F e H ou com os botões ↺ ↻ ⇡ ⇣ ⌂. A parede que fica na frente some, os monitores e placas acompanham o ângulo e o "Enquadrar" funciona em qualquer vista. O ângulo fica salvo por projeto.
+- **Bonecos mais humanos.** Proporção de adulto, cotovelo e joelho, mãos e sapatos, rosto que pisca, 8 cabelos e barba, roupa detalhada por papel e sombra no chão. Sentam de verdade, digitam com o antebraço e andam com o joelho. O mascote do orquestrador continua igual ao do site, com animação nova.
+- **Alertas de motor.** Quando o hub cai para o motor reserva, a caixa avisa qual agente, etapa, de qual motor e modelo para qual e por quê (inclusive o ajuste de esforço). Avisa também quando o motor principal volta. Mudança de motor, modelo ou esforço feita fora do painel Time vira alerta com o antes e o depois.
+
+### Corrigido
+- **O reserva segue o que você configurou.** Ao trocar de motor, o hub relê o `team.json` e usa o modelo e o esforço do papel naquele motor.
+- **Cota por família de modelo.** A cota esgotada dos modelos Claude no agy não tira mais o Gemini do agy do ar.
+- **"Abrir" da caixa de entrada.** Abre o item no lugar, sem recarregar: demanda bloqueada com o motivo e os botões Retomar e Orientar o orquestrador; sugestão da revisão com Virar intent e Descartar; Batedor e Freios na seção certa. O Retomar respeita a parada e avisa da pausa.
+- **Modais fecham com clique fora e com Esc**, no Estúdio e no portal. Com alteração não salva, aparece "Descartar alterações?".
+
 ## [0.43.0] - 2026-12-04
 
 ### Alterado

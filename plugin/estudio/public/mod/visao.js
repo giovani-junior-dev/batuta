@@ -71,7 +71,7 @@
   };
   salvar.onclick = async () => {
     salvar.disabled = true; status.textContent = '';
-    try { const r = await api('api/visao', { method: 'POST', body: JSON.stringify({ texto: texto.value }) }); mostrar(r); status.textContent = t('visao.salva'); } catch (e) { status.textContent = textoErro(e); }
+    try { const r = await api('api/visao', { method: 'POST', body: JSON.stringify({ texto: texto.value }) }); mostrar(r); status.textContent = t('visao.salva'); window.Modais?.limpar(dlg); } catch (e) { status.textContent = textoErro(e); }
     salvar.disabled = false;
   };
   async function carregar() {

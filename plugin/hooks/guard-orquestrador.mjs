@@ -37,6 +37,7 @@ if (rel === '.agy-sdlc/ausente.json') negar('ausente.json só muda pelo hub (`HU
 if (rel === 'vision.md' || rel === 'VISION.md') negar('VISION.md é do dono: ele edita pelo Estúdio (botão Visão). Leia com `HUB visao`; conflito do intent com a visão volta ao dono.');
 if (/^\.agy-sdlc\/batedor\//.test(rel)) negar('os arquivos do batedor (.agy-sdlc/batedor/) são do hub: use `HUB batedor --status`; recusar ou conferir é do dono, no Estúdio.');
 if (/^\.agy-sdlc\/(pausa|parada)\.json$/.test(rel)) negar('pausa.json e parada.json são do hub e do dono: leia com `HUB freios`; só o dono retoma (Estúdio → Freios).');
+if (rel === '.agy-sdlc/team-origem.json') negar('team-origem.json é o registro do painel do Estúdio e do hub (origem das mudanças de motor e modelo): só eles gravam. Mude motor, modelo e esforço no team.json; o hub avisa o dono.');
 if (rel === '.agy-sdlc/intents-de-fora.json') negar('intents-de-fora.json é o registro do hub dos intents que não vieram do dono: só o hub grava.');
 if (rel === '.agy-sdlc/intents-aprovados.json') negar('intents-aprovados.json é o registro das aprovações do dono: só o Estúdio grava (Batedor → Aprovar).');
 // F8: intent que não nasceu do dono (Origem:/Sugestão:) só o dono aprova, pelo Estúdio. A linha Status e a de origem

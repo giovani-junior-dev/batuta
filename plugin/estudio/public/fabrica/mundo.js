@@ -2,6 +2,7 @@
 // por vértice. Recebe o three por parâmetro (o teste usa o do node) e as telas 2D por `novaTela`. As telas com dado real
 // (monitor de cada mesa, trilha, fila e freios) são pintadas por telas.js e só repintam quando o conteúdo muda.
 import { CABINE, DOCA, ESTEIRA, MESA_REVISAO, MUNDO, PALETE, PLACA_FREIO, ZONAS, bancadas } from './movimento.js';
+import { AZ_PADRAO, escalaDaPlaca, giroMonitor } from './orbita.js';
 import { FONTE, MONITOR, assinaturaMonitor, pintarFila, pintarFreios, pintarMonitor, pintarPlacar, pintarTrilha } from './telas.js';
 
 /** Nomes pintados no piso, por idioma. */
@@ -92,9 +93,22 @@ function redondo(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ct
 
 const PX = 56; // pixels por unidade na textura do piso
 const TELA = { larg: 1.36, alt: 0.85 }; // tela do monitor da mesa, em unidades do mundo (proporção do canvas)
-const GIRO_MONITOR = 0.35; // o monitor vira um pouco para o lado de quem olha o escritório
-/** Tela do monitor na mesa (centro e giro, no espaço da mesa): a camada evita pôr placa em cima dela. */
-export const MONITOR_MESA = { x: 0.3, y: 1.46, z: -0.26, giro: GIRO_MONITOR, ...TELA };
+/** Tela do monitor na mesa (centro, no espaço da mesa; o giro vem da câmera, em orbita.js): a camada evita pôr placa em cima dela. */
+/** Altura do tampo do assento da cadeira dos devs, no mundo: é onde a bacia de quem senta apoia (equipe.js). */
+export const ASSENTO = 0.54;
+/** Lugar da cadeira no espaço da mesa (o mesmo do assento do dev, em movimento.js). */
+const CADEIRA = { x: -0.3, z: 0.95 };
+export const MONITOR_MESA = { x: 0.3, y: 1.46, z: -0.26, ...TELA };
+/** Altura do tampo da mesa dos devs, no mundo. Não muda com o aperto das baias: quem digita tem sempre o mesmo tamanho. */
+export const TAMPO = 0.89;
+/**
+ * Monitor de uma baia no mundo: centro e escala. Quando as baias encolhem (muitos devs), a mesa encolhe só na largura e
+ * na profundidade; o monitor encolhe inteiro, para caber nela, e continua de pé sobre o tampo.
+ */
+export function monitorDaMesa(b) {
+  const base = TAMPO + 0.01; // pé do monitor, logo acima do tampo
+  return { x: b.x + MONITOR_MESA.x * b.escala, y: base + (MONITOR_MESA.y - base) * b.escala, z: b.z + MONITOR_MESA.z * b.escala, escala: b.escala };
+}
 function pintarPiso(ctx, p) {
   const L = MUNDO.x1 - MUNDO.x0; const A = MUNDO.z1 - MUNDO.z0;
   const X = (x) => (x - MUNDO.x0) * PX; const Z = (z) => (z - MUNDO.z0) * PX;
@@ -149,6 +163,10 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
   const malha = (g, mat, sombra = true) => { const m = new THREE.Mesh(guardar(g), mat); m.castShadow = sombra; m.receiveShadow = sombra; grupo.add(m); return m; };
   const plano = (w, h, mat, x, y, z, ry = 0) => { const m = new THREE.Mesh(guardar(new THREE.PlaneGeometry(w, h)), mat); m.position.set(x, y, z); m.rotation.y = ry; grupo.add(m); return m; };
   const s = criarMontador(THREE); const k = criarMontador(THREE); const l = criarMontador(THREE); const v = criarMontador(THREE); // sólido, metal, luz, vidro
+  // Cada parede e o que mora nela (janelas, luminárias, quadros, painéis) ficam num grupo à parte: a que fica entre a
+  // câmera e a cena some inteira, e sobra só uma mureta baixa.
+  const novaParede = () => ({ grupo: new THREE.Group(), s: criarMontador(THREE), k: criarMontador(THREE), l: criarMontador(THREE) });
+  const fundo = novaParede(); const lateral = novaParede(); grupo.add(fundo.grupo, lateral.grupo);
   const L = MUNDO.x1 - MUNDO.x0; const A = MUNDO.z1 - MUNDO.z0; const cx = (MUNDO.x0 + MUNDO.x1) / 2; const cz = (MUNDO.z0 + MUNDO.z1) / 2;
   const ALT = 3.5; const LUMINARIAS = [-15.6, -11.6, -7.6, -3.6, 3.2, 7.3];
   const vaso = (x, z, esc = 1) => { s.cil(0.24 * esc, 0.19 * esc, 0.46 * esc, p.escuro, { x, y: 0.23 * esc, z, lados: 14 }); for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2; s.bola(0.18 * esc, p.planta.clone().multiplyScalar(i % 2 ? 0.75 : 1), { x: x + Math.cos(a) * 0.2 * esc * (i % 3 ? 1 : 0.3), y: (0.7 + (i % 3) * 0.14) * esc, z: z + Math.sin(a) * 0.2 * esc * (i % 3 ? 1 : 0.3), sy: 1.7, lados: 8, aneis: 6 }); } };
@@ -158,24 +176,27 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
   const piso = new THREE.Mesh(guardar(new THREE.PlaneGeometry(L, A)), guardar(new THREE.MeshStandardMaterial({ map: texPiso, roughness: 0.7 })));
   piso.rotation.x = -Math.PI / 2; piso.position.set(cx, 0, cz); piso.receiveShadow = true; grupo.add(piso);
   s.caixa(L + 0.8, 0.55, A + 0.8, p.laje, { x: cx, y: -0.29, z: cz, r: 0.08 });
-  s.caixa(L + 0.4, ALT, 0.3, p.parede, { x: cx - 0.05, y: ALT / 2, z: MUNDO.z0 - 0.16, r: 0.02 });
-  s.caixa(0.3, ALT, A + 0.3, p.parede, { x: MUNDO.x0 - 0.16, y: ALT / 2, z: cz, r: 0.02 });
+  fundo.s.caixa(L + 0.4, ALT, 0.3, p.parede, { x: cx - 0.05, y: ALT / 2, z: MUNDO.z0 - 0.16, r: 0.02 });
+  lateral.s.caixa(0.3, ALT, A + 0.3, p.parede, { x: MUNDO.x0 - 0.16, y: ALT / 2, z: cz, r: 0.02 });
+  // Muretas: ficam dentro das paredes e aparecem quando elas somem.
+  s.caixa(L + 0.36, 0.35, 0.26, p.parede, { x: cx - 0.05, y: 0.175, z: MUNDO.z0 - 0.16, r: 0.02 }); s.caixa(0.26, 0.35, A + 0.26, p.parede, { x: MUNDO.x0 - 0.16, y: 0.175, z: cz, r: 0.02 });
   s.caixa(L + 0.4, 0.14, 0.06, p.rodape, { x: cx, y: 0.07, z: MUNDO.z0 + 0.02, r: 0 }); s.caixa(0.06, 0.14, A, p.rodape, { x: MUNDO.x0 + 0.02, y: 0.07, z: cz, r: 0 });
   // Janelas na parede do fundo, sobre as mesas dos devs, e na lateral.
+  const paredeLateral = lateral;
   const janela = (x0, x1, z, lateral = false) => {
-    const meio = (x0 + x1) / 2; const larg = x1 - x0;
+    const meio = (x0 + x1) / 2; const larg = x1 - x0; const { k, l } = lateral ? paredeLateral : fundo;
     if (lateral) l.caixa(0.03, 1.5, larg, p.vidro, { x: MUNDO.x0 + 0.03, y: 2.05, z: meio, r: 0 }); else l.caixa(larg, 1.5, 0.03, p.vidro, { x: meio, y: 2.05, z, r: 0 });
     for (let i = 0; i <= Math.round(larg / 1.2); i++) { const q = x0 + i * larg / Math.round(larg / 1.2); if (lateral) k.caixa(0.06, 1.56, 0.06, p.aluminio, { x: MUNDO.x0 + 0.05, y: 2.05, z: q, r: 0 }); else k.caixa(0.06, 1.56, 0.06, p.aluminio, { x: q, y: 2.05, z: z + 0.02, r: 0 }); }
     if (lateral) for (const y of [1.28, 2.82]) k.caixa(0.07, 0.06, larg, p.aluminio, { x: MUNDO.x0 + 0.05, y, z: meio, r: 0 }); else for (const y of [1.28, 2.82]) k.caixa(larg, 0.06, 0.07, p.aluminio, { x: meio, y, z: z + 0.02, r: 0 });
   };
   janela(-13, -3.4, MUNDO.z0 + 0.02); janela(0.2, 7, MUNDO.z1 - 0.1, true);
   // Luminárias de parede.
-  for (const x of LUMINARIAS) { k.caixa(0.5, 0.06, 0.18, p.aluminio, { x, y: 3.05, z: MUNDO.z0 + 0.1 }); l.caixa(0.44, 0.03, 0.12, new THREE.Color('#fff4e0'), { x, y: 3.01, z: MUNDO.z0 + 0.12, r: 0 }); }
+  for (const x of LUMINARIAS) { fundo.k.caixa(0.5, 0.06, 0.18, p.aluminio, { x, y: 3.05, z: MUNDO.z0 + 0.1 }); fundo.l.caixa(0.44, 0.03, 0.12, new THREE.Color('#fff4e0'), { x, y: 3.01, z: MUNDO.z0 + 0.12, r: 0 }); }
 
   // ---- Recepção: porta de vidro, carrinho de entrada (onde a fila se empilha) e balcão
-  k.caixa(0.2, 2.6, 0.18, p.aluminio, { x: MUNDO.x0 + 0.06, y: 1.3, z: -4.95 }); k.caixa(0.2, 2.6, 0.18, p.aluminio, { x: MUNDO.x0 + 0.06, y: 1.3, z: -2.65 }); k.caixa(0.2, 0.2, 2.5, p.aluminio, { x: MUNDO.x0 + 0.06, y: 2.6, z: -3.8 });
-  l.caixa(0.04, 2.45, 2.12, new THREE.Color(p.claro ? '#e8f4ff' : '#9fc6e0'), { x: MUNDO.x0 + 0.03, y: 1.25, z: -3.8, r: 0.01 });
-  s.caixa(0.06, 2.45, 0.08, p.aluminio, { x: MUNDO.x0 + 0.07, y: 1.25, z: -3.8, r: 0.01 }); s.caixa(0.9, 0.02, 1.8, p.acento, { x: MUNDO.x0 + 0.75, y: 0.01, z: -3.8, r: 0.01 });
+  lateral.k.caixa(0.2, 2.6, 0.18, p.aluminio, { x: MUNDO.x0 + 0.06, y: 1.3, z: -4.95 }); lateral.k.caixa(0.2, 2.6, 0.18, p.aluminio, { x: MUNDO.x0 + 0.06, y: 1.3, z: -2.65 }); lateral.k.caixa(0.2, 0.2, 2.5, p.aluminio, { x: MUNDO.x0 + 0.06, y: 2.6, z: -3.8 });
+  lateral.l.caixa(0.04, 2.45, 2.12, new THREE.Color(p.claro ? '#e8f4ff' : '#9fc6e0'), { x: MUNDO.x0 + 0.03, y: 1.25, z: -3.8, r: 0.01 });
+  lateral.s.caixa(0.06, 2.45, 0.08, p.aluminio, { x: MUNDO.x0 + 0.07, y: 1.25, z: -3.8, r: 0.01 }); s.caixa(0.9, 0.02, 1.8, p.acento, { x: MUNDO.x0 + 0.75, y: 0.01, z: -3.8, r: 0.01 });
   s.caixa(1.7, 0.08, 1.6, p.aluminio, { x: PALETE.x, y: 0.2, z: PALETE.z, r: 0.02 }); for (const [dx, dz] of [[-0.78, -0.72], [0.78, -0.72], [-0.78, 0.72], [0.78, 0.72]]) { k.cil(0.03, 0.03, 0.16, p.metal, { x: PALETE.x + dx, y: 0.08, z: PALETE.z + dz, lados: 8 }); s.bola(0.05, p.tinta, { x: PALETE.x + dx, y: 0.04, z: PALETE.z + dz, lados: 8 }); }
   s.caixa(1.8, 1.0, 0.5, p.madeira, { x: -14.3, y: 0.5, z: -7.6, r: 0.04 }); s.caixa(1.9, 0.05, 0.6, p.parede, { x: -14.3, y: 1.02, z: -7.6, r: 0.02 });
 
@@ -199,9 +220,9 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
   const folha = (x, y, z, ry, esc = 1) => { s.caixa(0.4 * esc, 0.012, 0.54 * esc, p.papel, { x, y, z, ry, r: 0.004 }); const m = new THREE.Matrix4().makeRotationY(ry).setPosition(x, y, z); for (let i = 0; i < 5; i++) s.caixa((i === 4 ? 0.16 : 0.28) * esc, 0.006, 0.026 * esc, i === 1 ? p.vermelho : p.mut, { x: i === 4 ? -0.06 * esc : 0, y: 0.01, z: (-0.18 + i * 0.085) * esc, r: 0, pai: m }); };
   folha(R.x - 1.05, R.y + 0.012, R.z + 0.18, 0.2); folha(R.x - 0.5, R.y + 0.012, R.z + 0.22, -0.08); folha(R.x + 1.05, R.y + 0.012, R.z + 0.12, -0.25);
   s.caixa(0.42, 0.03, 0.3, p.escuro, { x: R.x + 0.4, y: R.y + 0.02, z: R.z - 0.1, r: 0.01 }); s.caixa(0.4, 0.26, 0.02, p.escuro, { x: R.x + 0.4, y: R.y + 0.15, z: R.z - 0.26, rx: -0.25, r: 0.01 });
-  k.caixa(2.5, 1.4, 0.06, p.aluminio, { x: R.x, y: 1.75, z: -8.3, r: 0.02 }); s.caixa(2.4, 1.3, 0.04, p.papel, { x: R.x, y: 1.75, z: -8.27, r: 0 });
-  [[-0.8, 0.25, '#f5c76a'], [-0.3, 0.28, '#9fd3a8'], [0.25, 0.22, '#f5c76a'], [0.75, 0.24, '#a5c8ff'], [-0.7, -0.25, '#ffb3ad'], [0.35, -0.28, '#f5c76a']].forEach(([x, y, c], i) => s.caixa(0.3, 0.3, 0.02, new THREE.Color(c), { x: R.x + x, y: 1.75 + y, z: -8.24, rz: (i % 3 - 1) * 0.06, r: 0.004 }));
-  for (const [x0, y0, x1, y1] of [[-0.95, -0.55, 0.2, -0.55], [-0.95, -0.42, 0.7, -0.42]]) s.caixa(x1 - x0, 0.025, 0.01, p.acento, { x: R.x + (x0 + x1) / 2, y: 1.75 + (y0 + y1) / 2, z: -8.245, r: 0 });
+  fundo.k.caixa(2.5, 1.4, 0.06, p.aluminio, { x: R.x, y: 1.75, z: -8.3, r: 0.02 }); fundo.s.caixa(2.4, 1.3, 0.04, p.papel, { x: R.x, y: 1.75, z: -8.27, r: 0 });
+  [[-0.8, 0.25, '#f5c76a'], [-0.3, 0.28, '#9fd3a8'], [0.25, 0.22, '#f5c76a'], [0.75, 0.24, '#a5c8ff'], [-0.7, -0.25, '#ffb3ad'], [0.35, -0.28, '#f5c76a']].forEach(([x, y, c], i) => fundo.s.caixa(0.3, 0.3, 0.02, new THREE.Color(c), { x: R.x + x, y: 1.75 + y, z: -8.24, rz: (i % 3 - 1) * 0.06, r: 0.004 }));
+  for (const [x0, y0, x1, y1] of [[-0.95, -0.55, 0.2, -0.55], [-0.95, -0.42, 0.7, -0.42]]) fundo.s.caixa(x1 - x0, 0.025, 0.01, p.acento, { x: R.x + (x0 + x1) / 2, y: 1.75 + (y0 + y1) / 2, z: -8.245, r: 0 });
 
   // ---- Testes: tela grande do app e bancada com celular
   s.caixa(3.5, 2.3, 0.18, p.escuro, { x: 9.75, y: 1.75, z: -7.6, r: 0.07 }); s.caixa(0.5, 0.8, 0.3, p.metal, { x: 9.75, y: 0.4, z: -7.62 }); s.caixa(2.2, 0.1, 0.9, p.metal, { x: 9.75, y: 0.05, z: -7.5 });
@@ -226,7 +247,7 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
   s.caixa(0.95, 0.07, 2.5, p.madeira, { x: 17, y: C.altura + 0.86, z: -4.8, r: 0.03 }); s.caixa(0.7, 0.8, 2.2, p.madeiraEscura, { x: 17, y: C.altura + 0.4, z: -4.8 }); folha(16.85, C.altura + 0.91, -4.6, 1.3); folha(17.05, C.altura + 0.91, -5.4, 1.75);
   k.cil(0.06, 0.06, 0.2, p.metal, { x: 16.9, y: C.altura + 1.04, z: -4.05 }); s.caixa(0.26, 0.08, 0.2, p.acento, { x: 16.9, y: C.altura + 0.93, z: -4.05 });
   l.bola(0.12, new THREE.Color('#fff2d6'), { x: 17.1, y: C.altura + 1.35, z: -5.75, lados: 12 }); k.barra([17.1, C.altura + 0.9, -5.75], [17.1, C.altura + 1.28, -5.75], 0.025, p.metal);
-  k.caixa(5.4, 1.5, 0.08, p.escuro, { x: 15.05, y: C.altura + 1.75, z: MUNDO.z0 + 0.06, r: 0.03 });
+  fundo.k.caixa(5.4, 1.5, 0.08, p.escuro, { x: 15.05, y: C.altura + 1.75, z: MUNDO.z0 + 0.06, r: 0.03 });
 
   // ---- Docs: escrivaninha, livros e estante
   s.caixa(2.6, 0.07, 1, p.madeira, { x: 5.7, y: 0.86, z: 4.5, r: 0.03 }); for (const x of [4.75, 6.65]) s.caixa(0.5, 0.82, 0.82, p.madeiraEscura, { x, y: 0.41, z: 4.5 });
@@ -265,6 +286,7 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
   for (const [x, z] of [[2.5, 6.7], [-8.7, 6.8], [9.6, 6.8]]) vaso(x, z);
 
   malha(s.montar(), matSolido); malha(k.montar(), matMetal); malha(l.montar(), matLuz, false);
+  for (const pr of [fundo, lateral]) pr.grupo.add(malha(pr.s.montar(), matSolido), malha(pr.k.montar(), matMetal), malha(pr.l.montar(), matLuz, false));
   const vidros = malha(v.montar(), matVidro, false); vidros.renderOrder = 2;
 
   // ---- Roletes da esteira, que giram
@@ -283,7 +305,7 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
   const texClarao = tela(64, 64, (ctx) => { const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(255,255,255,.35)'); g.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64); });
   const clarao = (cor, opacity) => guardar(new THREE.MeshBasicMaterial({ map: texClarao, color: cor, transparent: true, opacity, depthWrite: false, blending: p.claro ? THREE.NormalBlending : THREE.AdditiveBlending, toneMapped: false }));
   const matLuminaria = clarao('#fff1d6', p.claro ? 0.4 : 0.34); const geoClarao = guardar(new THREE.PlaneGeometry(1, 1));
-  for (const x of LUMINARIAS) { const m = new THREE.Mesh(geoClarao, matLuminaria); m.position.set(x, 2.7, MUNDO.z0 + 0.28); m.scale.set(3.2, 2.6, 1); grupo.add(m); }
+  for (const x of LUMINARIAS) { const m = new THREE.Mesh(geoClarao, matLuminaria); m.position.set(x, 2.7, MUNDO.z0 + 0.28); m.scale.set(3.2, 2.6, 1); fundo.grupo.add(m); }
   const matPorta = clarao('#dff0ff', p.claro ? 0.35 : 0.3); const raio = new THREE.Mesh(geoClarao, matPorta); raio.rotation.x = -Math.PI / 2; raio.position.set(MUNDO.x0 + 1.6, 0.02, -3.8); raio.scale.set(4.6, 4, 1); grupo.add(raio);
   const matBrilho = clarao(p.agyClaro, p.claro ? 0.22 : 0.36);
 
@@ -309,12 +331,14 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
     return { t, mat, m: plano(larg, alt, mat, x, y, z, ry), antes: null };
   };
   const quadro = criarMontador(THREE); quadro.caixa(4.9, 1.98, 0.16, p.aluminio, { x: 0, y: 2.3, z: MUNDO.z0 + 0.06, r: 0.04 }); quadro.caixa(2.8, 1.8, 0.1, p.aluminio, { x: -15.6, y: 2.2, z: MUNDO.z0 + 0.05, r: 0.03 });
-  malha(quadro.montar(), matMetal);
+  fundo.grupo.add(malha(quadro.montar(), matMetal));
   const placar = telaViva(640, 240, 4.7, 1.76, 0, 2.3, MUNDO.z0 + 0.16);
   const trilha = telaViva(1024, 256, 5.2, 1.3, 15.05, C.altura + 1.75, MUNDO.z0 + 0.11);
   const fila = telaViva(512, 320, 2.6, 1.625, -15.6, 2.2, MUNDO.z0 + 0.11);
-  // Placa dos freios: em pé na recepção, num poste, virada para quem olha o escritório.
-  const freio = telaViva(512, 192, 2.4, 0.9, PLACA_FREIO.x, 2.05, PLACA_FREIO.z, 0.8, false);
+  fundo.grupo.add(placar.m, trilha.m, fila.m);
+  // Placa dos freios: em pé na recepção, num poste, sempre virada para a câmera.
+  let azimute = AZ_PADRAO;
+  const freio = telaViva(512, 192, 2.4, 0.9, PLACA_FREIO.x, 2.05, PLACA_FREIO.z, azimute, false);
   const poste = new THREE.Mesh(guardar(new THREE.BoxGeometry(0.08, 1.6, 0.08)), guardar(new THREE.MeshStandardMaterial({ color: p.metal, roughness: 0.4, metalness: 0.4 }))); poste.position.set(PLACA_FREIO.x, 0.8, PLACA_FREIO.z); grupo.add(poste);
   const basePoste = new THREE.Mesh(guardar(new THREE.CylinderGeometry(0.3, 0.34, 0.06, 18)), poste.material); basePoste.position.set(PLACA_FREIO.x, 0.03, PLACA_FREIO.z); grupo.add(basePoste);
   const mostrarFreio = (sim) => { freio.m.visible = poste.visible = basePoste.visible = sim; };
@@ -325,14 +349,21 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
   const geoMesa = (() => {
     const b = criarMontador(THREE); const m = criarMontador(THREE);
     b.caixa(2, 0.06, 0.92, p.madeira, { y: 0.86, r: 0.02 }); for (const x of [-0.9, 0.9]) m.caixa(0.06, 0.83, 0.8, p.metal, { x, y: 0.415 }); b.caixa(1.7, 0.36, 0.04, p.metal, { y: 0.62, z: -0.36 });
-    b.caixa(1.46, 0.94, 0.05, p.escuro, { x: 0.3, y: 1.46, z: -0.26, ry: GIRO_MONITOR, r: 0.02 }); m.caixa(0.08, 0.2, 0.08, p.metal, { x: 0.3, y: 0.98, z: -0.3 }); m.caixa(0.36, 0.03, 0.24, p.metal, { x: 0.3, y: 0.9, z: -0.26 });
+    m.caixa(0.08, 0.2, 0.08, p.metal, { x: 0.3, y: 0.98, z: -0.3 }); m.caixa(0.36, 0.03, 0.24, p.metal, { x: 0.3, y: 0.9, z: -0.26 });
     b.caixa(0.56, 0.03, 0.2, p.escuro, { x: 0.2, y: 0.905, z: 0.12, r: 0.01 }); b.caixa(0.1, 0.03, 0.15, p.escuro, { x: 0.62, y: 0.905, z: 0.14, r: 0.012 });
     b.cil(0.065, 0.055, 0.14, p.creme, { x: -0.75, y: 0.96, z: 0.12 }); b.caixa(0.34, 0.04, 0.44, p.papel, { x: -0.5, y: 0.91, z: 0.02, ry: 0.2, r: 0.01 });
-    // Cadeira no lugar do dev (atrás da mesa, virada para o monitor).
-    b.caixa(0.56, 0.08, 0.52, p.tinta, { x: -0.3, y: 0.5, z: 0.95, r: 0.04 }); b.caixa(0.52, 0.62, 0.08, p.tinta, { x: -0.3, y: 0.9, z: 1.22, rx: -0.08, r: 0.04 });
-    m.cil(0.035, 0.035, 0.42, p.metal, { x: -0.3, y: 0.25, z: 0.95, lados: 8 }); for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2; m.caixa(0.32, 0.04, 0.05, p.metal, { x: -0.3 + Math.cos(a) * 0.15, y: 0.05, z: 0.95 + Math.sin(a) * 0.15, ry: -a, r: 0 }); }
     return [guardar(b.montar()), guardar(m.montar())];
   })();
+  // Cadeira do dev (atrás da mesa, virada para o monitor), à parte da mesa: quando as baias encolhem (muitos devs), a
+  // mesa encolhe e a cadeira não, porque quem senta nela tem sempre o mesmo tamanho.
+  const geoCadeira = (() => {
+    const b = criarMontador(THREE); const m = criarMontador(THREE);
+    b.caixa(0.56, 0.08, 0.52, p.tinta, { y: ASSENTO - 0.04, r: 0.04 }); b.caixa(0.52, 0.62, 0.08, p.tinta, { y: 0.9, z: 0.27, rx: -0.08, r: 0.04 });
+    m.cil(0.035, 0.035, 0.42, p.metal, { y: 0.25, lados: 8 }); for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2; m.caixa(0.32, 0.04, 0.05, p.metal, { x: Math.cos(a) * 0.15, y: 0.05, z: Math.sin(a) * 0.15, ry: -a, r: 0 }); }
+    return [guardar(b.montar()), guardar(m.montar())];
+  })();
+  // Carcaça do monitor: gira com a tela, em torno da base.
+  const geoMonitor = (() => { const m = criarMontador(THREE); m.caixa(1.46, 0.94, 0.05, p.escuro, { r: 0.02 }); return guardar(m.montar()); })();
   const geoTela = guardar(new THREE.PlaneGeometry(TELA.larg, TELA.alt)); const geoCursor = guardar(new THREE.PlaneGeometry(0.035, 0.07));
   const matCursor = guardar(new THREE.MeshBasicMaterial({ color: p.verde, toneMapped: false }));
   const geoCaixa = guardar(criarCaixa(THREE, p, p.madeira));
@@ -346,16 +377,20 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
     for (const mon of monitores) { mon.t.dispose(); mon.mat.dispose(); }
     monitores = [];
     for (const b of bancadas(n)) {
-      const g = new THREE.Group(); g.position.set(b.x, 0, b.z); g.scale.setScalar(b.escala); grupoMesas.add(g);
-      geoMesa.forEach((geo, i) => { const m = new THREE.Mesh(geo, [matSolido, matMetal][i]); m.castShadow = true; m.receiveShadow = true; g.add(m); });
+      // Baia apertada: a mesa encolhe na largura e na profundidade, nunca na altura (tampo e teclado ficam onde a mão alcança).
+      const g = new THREE.Group(); g.position.set(b.x, 0, b.z); g.scale.set(b.escala, 1, b.escala); grupoMesas.add(g);
+      geoMesa.forEach((geo, i) => { const m = new THREE.Mesh(geo, [matSolido, matMetal][i]); m.name = i ? 'pe-da-mesa' : 'mesa'; m.castShadow = true; m.receiveShadow = true; g.add(m); });
+      geoCadeira.forEach((geo, i) => { const m = new THREE.Mesh(geo, [matSolido, matMetal][i]); m.name = i ? 'pe-da-cadeira' : 'cadeira'; m.position.set(b.x + CADEIRA.x * b.escala, 0, b.z + CADEIRA.z * b.escala); m.castShadow = true; m.receiveShadow = true; grupoMesas.add(m); });
       const c = novaTela(MONITOR.larg, MONITOR.alt); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
       const mat = new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
-      // Tela e cursor num grupo girado junto com o monitor (um pouco para o lado da câmera, para o log ser lido).
-      const giro = new THREE.Group(); giro.position.set(0.3, 1.46, -0.26); giro.rotation.y = GIRO_MONITOR; g.add(giro);
+      // Carcaça, tela e cursor num grupo que vira para o lado da câmera, para o log ser lido.
+      const mm = monitorDaMesa(b);
+      const giro = new THREE.Group(); giro.position.set(mm.x, mm.y, mm.z); giro.scale.setScalar(mm.escala); giro.rotation.y = giroMonitor(azimute); grupoMesas.add(giro);
+      const carcaca = new THREE.Mesh(geoMonitor, matSolido); carcaca.name = 'monitor'; carcaca.castShadow = true; carcaca.receiveShadow = true; giro.add(carcaca);
       const tela3d = new THREE.Mesh(geoTela, mat); tela3d.position.set(0, 0, 0.028); giro.add(tela3d);
       const cursor = new THREE.Mesh(geoCursor, matCursor); cursor.visible = false; giro.add(cursor);
       const brilho = new THREE.Mesh(geoClarao, matBrilho); brilho.rotation.x = -Math.PI / 2; brilho.position.set(0.3, 0.895, 0.05); brilho.scale.set(1.5, 0.9, 1); g.add(brilho);
-      monitores.push({ t, ctx: c.getContext('2d'), mat, cursor, brilho, antes: null });
+      monitores.push({ t, ctx: c.getContext('2d'), mat, cursor, brilho, giro, antes: null });
     }
   }
   /** Ponto do canvas do monitor → posição local na mesa. */
@@ -402,6 +437,12 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
       matFarol.color.set(f?.luz === 'vermelho' ? p.vermelho : f?.luz === 'ambar' ? p.espera : p.metal);
     },
     idioma: pintarNomes,
+    /** A câmera mudou de lado: os monitores e a placa dos freios viram para ela. */
+    virar(az) { azimute = az; freio.m.rotation.y = az; const g = giroMonitor(az); for (const mon of monitores) mon.giro.rotation.y = g; },
+    /** Zoom da câmera, em pixels por unidade do mundo: de perto a placa dos freios para de crescer na tela e encolhe para o topo do poste. */
+    zoom(px) { const s = escalaDaPlaca(px, 2.4); freio.m.scale.set(s, s, 1); freio.m.position.y = 1.6 + 0.45 * s; },
+    /** Esconde a parede que ficou entre a câmera e a cena (`{ fundo, lateral }`: true some). */
+    paredes(ocultas) { fundo.grupo.visible = !ocultas.fundo; lateral.grupo.visible = !ocultas.lateral; },
     /** Nomes no piso só quando dá para ler; de longe, a camada escreve os nomes na tela. */
     nomes(visiveis) { for (const m of nomesPiso) m.visible = visiveis; },
     /** Liga a esteira por causa de uma caixa passando, mesmo com o hub quieto; o cursor dos monitores pisca. */

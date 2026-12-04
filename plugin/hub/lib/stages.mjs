@@ -6,14 +6,15 @@ import { rodarAgente } from './worker.mjs';
 import { estudioDoProjeto, rodarAgenteTui } from './worker-tui.mjs';
 import { adiamentos, commitar, ehDocumento, foraDaBranch, garantirWorktree, head, integrar, sincronizar, voltarPara } from './git.mjs';
 import { promptDev, promptDocument, promptLente, promptReviewer, promptTester } from './prompts.mjs';
-import { agora, anexarJsonl } from './util.mjs';
+import { agora, anexarJsonl, lerJson } from './util.mjs';
 import { gerarCronograma } from './cronograma.mjs';
 import { prepararWorktree, raizWorktrees } from './worktrees.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
 import { origensPermitidas } from './acp.mjs';
-import { marcarForaDoAr, modeloDe, motorDe, motorForaDoAr, motorReserva } from './motores.mjs';
+import { familiaDaFalha, limparForaDoAr, marcarForaDoAr, modeloDe, motorDe, motorForaDoAr, motorReserva } from './motores.mjs';
 import { alertar } from './alertas.mjs';
-import { evento } from './pipeline.mjs';
+import { evento, lerTeam } from './pipeline.mjs';
+import { abrirTroca, avisarTroca, avisarVolta, esforcoAjustado } from './troca-motor.mjs';
 import { protegidosDaBranch } from './freios.mjs';
 import { lerVisao } from './visao.mjs';
 import { empacotarEvidencias } from './evidencias.mjs';
@@ -86,12 +87,34 @@ const runDirDe = (c, run, nome) => join(c.runs, run, nome);
 // Motor, modelo, reservas e esforço do papel (team.json → motores, modelos). Ver motores.mjs.
 // Executor: TUI real no Estúdio (visível) quando ele está no ar, senão ACP. team.json → execucao: auto | tui | acp.
 // Motor reserva (team.json → motores.reserva): se a API do motor do papel falhar (cota esgotada, 429, 5xx) mesmo
-// depois das tentativas, a mesma tarefa roda de novo no reserva, numa sessão nova, e o motor fica 30 min "fora do ar"
-// (as próximas sessões já abrem direto no reserva). O orquestrador recebe um alerta.
+// depois das tentativas, a mesma tarefa roda de novo no reserva, numa sessão nova, com o modelo e o esforço do papel
+// nesse motor (modelos.<reserva>.<papel> ou .padrao; esforco.<papel> ou .padrao), lidos do team.json da hora. O motor e
+// a família do modelo ficam "fora do ar" até o reset da cota (ou 30 min): as próximas sessões nessa família já abrem
+// no reserva. A troca e a volta ao principal avisam uma vez cada (troca-motor.mjs).
 const FALHA_DE_API = /api do modelo falhou/;
+/** Modelos e esforço do team.json de agora (o dono pode ter mudado no meio do estágio); motores ficam os do estágio. */
+function teamAtual(repo, team) {
+  try { const t = lerTeam(repo); return { ...team, modelos: t.modelos, esforco: t.esforco }; } catch { return team; }
+}
 function noReserva(team, o, reserva) {
   const m = modeloDe({ ...team, motores: { ...(team.motores || {}), [o.papel]: reserva } }, o.papel);
   return { ...o, motor: reserva, modelo: m.modelo, reservas: m.reservas, esforco: m.esforco };
+}
+/**
+ * Roda no reserva e, se esta troca abriu o episódio, avisa assim que a sessão disser o esforço aplicado (ou ao fim).
+ */
+async function rodarNoReserva(repo, team, o, alvo, motivo, familia, passagem) {
+  anexarJsonl(join(o.runDir, 'eventos.jsonl'), { tipo: 'reserva', de: o.motor || 'agy', para: alvo.motor, modelo: alvo.modelo || null, motivo });
+  const dados = abrirTroca(repo, o, alvo, motivo, familia);
+  const sessao = executarNoMotor(repo, team, aplicarPassagem(alvo, passagem));
+  if (!dados) return sessao;
+  let fim = false;
+  sessao.then(() => { fim = true; }, () => { fim = true; });
+  let esf;
+  for (let n = 0; n < 240 && !fim && (esf = esforcoAjustado(o.runDir)) === undefined; n++) await new Promise((r) => setTimeout(r, 250));
+  if (esf === undefined) esf = esforcoAjustado(o.runDir);
+  await avisarTroca(repo, o.runDir, dados, esf || null);
+  return sessao;
 }
 // Passagem de bastão: toda sessão que continua a tarefa de outra recebe o resumo do que já foi feito. "o.anteriores" são
 // os runs que falharam antes deste (executarComRepeticao) e "o.motivoAnterior", o porquê.
@@ -102,17 +125,28 @@ async function executar(repo, team, o) {
   const reserva = motorReserva(team);
   const motor = o.motor || 'agy';
   let r;
-  if (reserva && reserva !== motor && motorForaDoAr(repo, motor)) {
-    anexarJsonl(join(o.runDir, 'eventos.jsonl'), { tipo: 'reserva', de: motor, para: reserva, motivo: `${motor} fora do ar (cota/API); indo direto ao reserva` });
-    r = await executarNoMotor(repo, team, aplicarPassagem(noReserva(team, o, reserva), { runs: anteriores, motivo: o.motivoAnterior || `${motor} fora do ar (cota ou API)` }));
+  const fora = reserva && reserva !== motor ? motorForaDoAr(repo, motor, o.modelo, teamAtual(repo, team)) : null;
+  if (fora) {
+    const motivo = `${motor} fora do ar (${fora.motivo || 'cota/API'}); indo direto ao reserva`;
+    r = await rodarNoReserva(repo, team, o, noReserva(teamAtual(repo, team), o, reserva), motivo, fora.familia, { runs: anteriores, motivo: o.motivoAnterior || `${motor} fora do ar (cota ou API)` });
   } else {
     r = await executarNoMotor(repo, team, aplicarPassagem(o, { runs: o.anteriores, motivo: o.motivoAnterior }));
-    if (!r.ok && !r.trocar && FALHA_DE_API.test(r.erro || '')) {
-      marcarForaDoAr(repo, motor, r.erro, r.cota?.reset_ms);
+    if (r.ok) {
+      limparForaDoAr(repo, motor, o.modelo);
+      await avisarVolta(repo, o, teamAtual(repo, team));
+    } else if (!r.trocar && FALHA_DE_API.test(r.erro || '')) {
+      // O modelo que falhou é o que rodou por último (o worker passa às reservas do modelo antes de desistir).
+      // Sem modelo no sessao.json (o set_model foi recusado), rodou o padrão do ACP; sem nenhum dos dois, o pedido
+      // (a marca nunca cai na família "*", que pararia o motor inteiro).
+      let rodouModelo = o.modelo;
+      try {
+        const ses = lerJson(join(o.runDir, 'sessao.json'), null);
+        if (ses) rodouModelo = ses.modelo || ses.modelo_padrao_acp || o.modelo;
+      } catch { /* sessao.json ilegível: vale o pedido */ }
+      const rodou = { ...o, modelo: rodouModelo };
+      marcarForaDoAr(repo, motor, r.erro, r.cota?.reset_ms, { modelo: rodou.modelo, team: teamAtual(repo, team) });
       if (reserva && reserva !== motor) {
-        anexarJsonl(join(o.runDir, 'eventos.jsonl'), { tipo: 'reserva', de: motor, para: reserva, motivo: r.erro });
-        await alertar(o.runDir, 'reserva', `${o.nome}: ${motor} falhou (${r.erro}); refazendo no ${reserva}`);
-        r = await executarNoMotor(repo, team, aplicarPassagem(noReserva(team, o, reserva), { runs: [...anteriores, o.runDir], motivo: `cota ou API: ${r.erro}` }));
+        r = await rodarNoReserva(repo, team, rodou, noReserva(teamAtual(repo, team), o, reserva), r.erro, familiaDaFalha(motor, rodou.modelo, r.erro), { runs: [...anteriores, o.runDir], motivo: `cota ou API: ${r.erro}` });
       } else if (r.cota) {
         const volta = r.cota.reset_ms ? new Date(Date.now() + r.cota.reset_ms).toISOString() : null;
         await alertar(o.runDir, 'cota', `${o.nome}: cota do ${motor} esgotada${volta ? ` (volta às ${volta})` : ''} e o time não tem motor reserva. Configure em Time → Motor reserva, ou troque o motor deste agente no painel.`);
@@ -122,7 +156,7 @@ async function executar(repo, team, o) {
   // Troca pedida pelo dono no Estúdio (painel do agente → Trocar): a mesma tarefa, numa sessão nova, no motor/modelo escolhido.
   for (let n = 0; r.trocar && n < 5; n++) {
     const { motor: m, modelo } = r.trocar;
-    const base = noReserva(team, o, m);
+    const base = noReserva(teamAtual(repo, team), o, m);
     r = await executarNoMotor(repo, team, aplicarPassagem(modelo ? { ...base, modelo, reservas: [] } : base, { runs: [...anteriores, o.runDir], motivo: 'troca pedida pelo dono' }));
   }
   return r;
@@ -302,11 +336,11 @@ async function agenteUnico(repo, p, team, papel, montarPrompt, extra = {}) {
 async function revisor(repo, p, team, motor, montarPrompt, extra) {
   const padrao = motorDe(team, 'reviewer');
   if (motor === padrao) return agenteUnico(repo, p, team, 'reviewer', montarPrompt, extra);
-  const temReserva = !motorForaDoAr(repo, padrao);
+  const temReserva = !motorForaDoAr(repo, padrao, modeloDe(team, 'reviewer').modelo, team);
   const cruzado = { ...team, motores: { ...team.motores, reviewer: motor, ...(temReserva ? { reserva: padrao } : {}) } };
   const a = await agenteUnico(repo, p, cruzado, 'reviewer', montarPrompt, extra);
   if (a.r || a.resultado !== 'erro' || !temReserva || /bloqueado:|api do modelo/.test(a.motivo)) return a;
-  if (!/tempo_maximo/.test(a.motivo)) marcarForaDoAr(repo, motor, a.motivo);
+  if (!/tempo_maximo/.test(a.motivo)) marcarForaDoAr(repo, motor, a.motivo, null, { modelo: modeloDe(cruzado, 'reviewer').modelo, team: cruzado });
   return agenteUnico(repo, p, team, 'reviewer', montarPrompt, { ...extra, run: null });
 }
 
@@ -321,7 +355,7 @@ export async function review(repo, p, team) {
   const licoes = licoesDaDemanda(repo, p.slug, team);
   const commit_revisado = head(c.integracao);
   const doBuild = motoresDoBuild(c.runs, devs, team);
-  const disponiveis = motoresDisponiveis(repo);
+  const disponiveis = motoresDisponiveis(repo, team);
   const escolhido = motorDoReviewer(team, doBuild, disponiveis);
   // Área protegida tocada (freios.mjs): enxame no automático e a lista no prompt de cada revisor.
   // Sem como comparar (git falhou), conta como tocado: o enxame roda (falha fechada).

@@ -18,3 +18,16 @@
 .caixa-detalhe { color: var(--mut); font-size: 12px; white-space: pre-wrap; }
 .caixa-acoes { display: flex; flex: none; align-items: center; gap: 8px; }
 @media (max-width: 520px) { .caixa-item { flex-direction: column; align-items: flex-start; } }
+/* Diálogo do item (Abrir) */
+.caixa-item-dialogo { width: min(620px, calc(100vw - 32px)); }
+.caixa-item-corpo { display: grid; gap: 8px; }
+.caixa-item-corpo p { margin: 0; overflow-wrap: anywhere; }
+.caixa-campo { display: grid; grid-template-columns: 9.5em 1fr; gap: 10px; font-size: 13px; }
+.caixa-rotulo { color: var(--mut); }
+.caixa-mono .caixa-valor { font-family: "JetBrains Mono", monospace; font-size: 12.5px; }
+.caixa-motivo .caixa-valor { color: #ff8a80; white-space: pre-wrap; }
+.caixa-orientar { display: grid; gap: 6px; margin-top: 6px; }
+.caixa-orientar button { justify-self: end; }
+.caixa-item-acoes { justify-content: flex-start; flex-wrap: wrap; }
+.caixa-resolvido { font-size: 14px; color: var(--verde); }
+@media (max-width: 520px) { .caixa-campo { grid-template-columns: 1fr; gap: 2px; } }

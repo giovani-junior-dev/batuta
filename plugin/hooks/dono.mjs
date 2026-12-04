@@ -14,6 +14,8 @@
 export const CHAVES_DO_DONO = ['protegidos', 'limites', 'fuso', 'autonomia', 'batedor', 'amostragem', 'resumo_diario'];
 // O nome solto basta: `cd .agy-sdlc && rm pausa.json` não cita a pasta no mesmo trecho.
 const ARQ_FREIOS = /\b(pausa|parada|ausente)\.json\b/i;
+// Registro da origem das mudanças do team.json (D4): pelo nome também, com leitores liberados.
+const ARQ_ORIGEM = /team-origem/i;
 // Na pasta .agy-sdlc, nada destrutivo pelo shell (com ou sem glob): o hub e o dono mexem lá.
 // Verbos que apagam, movem, copiam ou gravam: os do shell e os do PowerShell 5.1, com os aliases (sc = Set-Content,
 // ac = Add-Content, ni = New-Item, rni = Rename-Item, mi = Move-Item, cpi = Copy-Item, rd/ri = Remove-Item,
@@ -65,16 +67,17 @@ export function comandosEmPosicao(comando, fundo = 0) {
 
 // Na .agy-sdlc fora dos worktrees vale uma lista de permitidos: só leitores, navegação e o próprio hub.
 // Sem less e more (abrem shell e editor por dentro). rg só sem --pre/--pre-glob (rodam um programa em cada arquivo).
-const LEITORES = new Set('cat type get-content gc ls dir get-childitem gci grep rg findstr select-string sls head tail jq wc echo'.split(' '));
+const LEITORES = new Set('cat type get-content gc ls dir get-childitem gci grep rg findstr select-string sls head tail jq wc echo convertfrom-json'.split(' '));
 const leitor = (c) => LEITORES.has(c.nome) && !(c.nome === 'rg' && c.t.some((x) => /^--pre(-glob)?(=|$)/i.test(x)));
 /**
- * git que só lê (diff, log, show, status), sem opção que grava (--output) ou executa (-c, --config-env, --exec-path,
- * --ext-diff, --textconv). Os que reescrevem (checkout, restore, rm...) os ENVELOPES negam.
+ * git que só lê (diff, log, show, status, grep), sem opção que grava (--output) ou executa (-c, --config-env,
+ * --exec-path, --ext-diff, --textconv; no grep, -O/--open-files-in-pager abre um programa). Os que reescrevem
+ * (checkout, restore, rm...) os ENVELOPES negam.
  */
-const GIT_LE = new Set(['diff', 'log', 'show', 'status']);
+const GIT_LE = new Set(['diff', 'log', 'show', 'status', 'grep']);
 function gitLeitor(c) {
   if (c.nome !== 'git') return false;
-  if (c.t.some((x) => /^-c/.test(x) || /^--(config-env|exec-path|output|ext-diff|textconv)(=|$)/i.test(x))) return false;
+  if (c.t.some((x) => /^-c/.test(x) || /^--(config-env|exec-path|output|ext-diff|textconv|open-files-in-pager)(=|$)/i.test(x) || /^-O/.test(x))) return false;
   for (let i = 1; i < c.t.length; i++) {
     const x = c.t[i];
     if (x === '-C' || x === '--git-dir' || x === '--work-tree') { i++; continue; }
@@ -276,6 +279,24 @@ function comVariavel(comando) {
 }
 
 /**
+ * O comando com as URLs como o servidor as vê, para as regras das rotas do dono (/api/batedor, /api/caixa,
+ * /api/freios, /api/visao, /api/intent): junta literais concatenados ('cai'+'xa', "fr" + "eios"), decodifica %XX
+ * (até 3 vezes) e resolve /./, // e segmento/.. ; aspas misturadas e ${'...'} também. Não é sandbox: URL montada por variável, base64 ou arquivo de
+ * script escapa (resíduo aceito; a rota do dono grava evento e o que escapar fica no registro).
+ */
+export function normalizarRota(comando) {
+  // Literais concatenados com qualquer aspa ('a'+"b", 'a'+`b`) e template com literal dentro (${'caixa'}, ${"fre" + 'ios'}).
+  let s = String(comando || '').replace(/\\?['"`]\s*\+\s*\\?['"`]/g, '').replace(/\$\{\s*\\?['"`]([^'"`{}]*)\\?['"`]\s*\}/g, '$1');
+  for (let k = 0; k < 3 && /%[0-9a-f]{2}/i.test(s); k++) s = s.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  for (let k = 0; k < 20; k++) {
+    const n = s.replace(/\/\.(?=\/)/g, '').replace(/\/{2,}/g, '/').replace(/\/(?!\.\.\/)[^/\s'"`]+\/\.\.(?=[/\s'"`]|$)/g, '');
+    if (n === s) break;
+    s = n;
+  }
+  return s;
+}
+
+/**
  * Motivo para negar o comando ao orquestrador, ou null.
  */
 export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
@@ -286,9 +307,20 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
   const entraNaPasta = trechos(fora).some((tr) => { const t = palavras(tr.trim()); return t.length > 1 && NAVEGA.has(t[0].toLowerCase()) && t.slice(1).some((x) => !x.startsWith('-') && citaAgy(x)); });
   if (ATRIBUI_HUB.test(cmd)) return 'HUB é o caminho do hub das instruções: não se redefine no shell. Escreva o comando do hub por extenso (node …/agy-hub.mjs).';
   if (ARQ_FREIOS.test(cmd)) return 'pausa.json, parada.json e ausente.json são do hub e do dono: leia com `HUB freios` ou `HUB ausente --status`; só o dono retoma (Estúdio → Freios).';
-  // As rotas do dono no Estúdio e no portal, e os arquivos com os tokens deles.
-  if (/\/api\/freios\//i.test(cmd) || /\b(estudio-servidor|portal)\.json\b/i.test(cmd)) return 'as rotas de freios e o token do Estúdio/portal são do dono (ele usa o painel Freios ou o portal no navegador).';
-  if (/\/api\/(batedor|visao|intent)\b/i.test(cmd)) return 'as rotas do batedor, da visão e dos intents no Estúdio são do dono (botões Batedor e Visão). Leia com `HUB batedor --status` e `HUB visao`.';
+  // team-origem.json (D4) pelo nome, sem precisar citar a pasta (`find . -name ... -delete`, `gci -r ... | ri`,
+  // '.agy'+'-sdlc' montado no node -e): só leitores, sem envelope nem redirecionamento.
+  if (ARQ_ORIGEM.test(cmd) || ARQ_ORIGEM.test(cmd.replace(/["'`+\s]/g, ''))) {
+    const envelope = ENVELOPES.find(([re]) => re.test(cmd));
+    const estranho = comandosEmPosicao(cmd).find((c) => !leitor(c) && !gitLeitor(c) && !ehHub(c));
+    if (envelope || estranho || alvos.some((a) => ARQ_ORIGEM.test(a)) || comVariavel(cmd)) return 'team-origem.json é o registro do painel e do hub (de onde veio cada mudança de motor e modelo): pelo shell, só se lê (cat, type, Get-Content).';
+  }
+  // As rotas do dono no Estúdio e no portal, e os arquivos com os tokens deles. A URL como o servidor a vê.
+  const rota = normalizarRota(cmd);
+  if (/\/api\/freios\//i.test(rota) || /\b(estudio-servidor|portal)\.json\b/i.test(cmd)) return 'as rotas de freios e o token do Estúdio/portal são do dono (ele usa o painel Freios ou o portal no navegador).';
+  if (/\/api\/time\b/i.test(rota)) return 'a rota /api/time é o painel Time do dono no Estúdio: mude motor, modelo e esforço no team.json (o hub avisa o dono) ou peça a ele.';
+  if (/\/api\/(batedor|visao|intent)\b/i.test(rota)) return 'as rotas do batedor, da visão e dos intents no Estúdio são do dono (botões Batedor e Visão). Leia com `HUB batedor --status` e `HUB visao`.';
+  // Caixa de entrada: Visto, Retomar e Descartar são botões do dono. O orquestrador retoma com `HUB retomar <slug>`.
+  if (/\/api\/caixa\/(visto|retomar|descartar)\b/i.test(rota)) return 'as ações da caixa de entrada (Visto, Retomar, Descartar) são do dono, pelo Estúdio. Para retomar uma demanda use `HUB retomar <slug>`.';
   // Cita a pasta fora dos worktrees, ou chega nela pelo cwd, por cd ou por `..`. Com `..` que não dá para seguir
   // (variável, ~), conta se o comando cita a .agy-sdlc, inclusive o worktree: não se sabe onde o `..` termina.
   const porCaminho = tocaPorCaminho(cmd, cwdRel, pastasWt);

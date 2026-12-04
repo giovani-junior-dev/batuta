@@ -4,7 +4,9 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { doctor } from './lib/doctor.mjs';
 import { branchAtual, ehCronograma, existeBranch, foraDaBranch, garantirWorktree, git, head, raizRepo, commitar } from './lib/git.mjs';
+import { retomarDemanda } from './lib/retomar.mjs';
 import { ADW, arqPipeline, criarPipeline, evento, lerPipeline, lerTeam, transicionar } from './lib/pipeline.mjs';
+import { conferirOrigem } from './lib/config-origem.mjs';
 import { ESTAGIOS, caminhos, lerTarefas, rodarVerify } from './lib/stages.mjs';
 import { gerarCronograma } from './lib/cronograma.mjs';
 import { agora, lerJson, lerJsonl, saida, slugValido } from './lib/util.mjs';
@@ -152,6 +154,7 @@ const comandos = {
     if (p.estado !== 'rodando') return saida({ ok: true, slug, estado: p.estado, estagio: p.estagio, motivo: p.motivo || null, aviso: 'nada a rodar neste estado' });
     const exec = ESTAGIOS[p.estagio];
     if (!exec) return saida({ ok: true, slug, estado: p.estado, estagio: p.estagio, aviso: 'estágio é do orquestrador' });
+    conferirOrigem(repo); // D4: motor, modelo, esforço ou execução mudados fora do painel viram alerta
     const team = lerTeam(repo);
     // Freios: com parada (fora do dreno), pausa ou limite do dia, nenhum estágio novo começa; o que roda termina.
     const barra = barrarInicio(repo, team, 'stage');
@@ -224,21 +227,7 @@ const comandos = {
       return saida({ ok: true, retomado: tinha.pausa || tinha.parada, ...tinha });
     }
     const slug = exigirSlug(pos[0]);
-    const p = lerPipeline(repo, slug);
-    if (!['bloqueado', 'esgotado'].includes(p.estado)) throw new Error(`"${slug}" está ${p.estado}, não precisa retomar`);
-    if (p.estado === 'esgotado' && !flags['mais-tentativas']) throw new Error('demanda esgotada: passe --mais-tentativas N para liberar mais tentativas');
-    const anterior = p.estado;
-    if (anterior === 'esgotado') { p.estagio = 'build'; p.tentativa_build++; }
-    // Entrega bloqueada (conflito ou verify com a base): os estágios já passaram, só falta entregar de novo.
-    p.estado = p.estagio === 'fim' ? 'concluido' : p.estagio === 'aprovar' ? 'aguardando_aprovacao' : 'rodando';
-    if (flags['mais-tentativas']) p.tentativa_extra = (p.tentativa_extra || 0) + Number(flags['mais-tentativas']);
-    p.ultimos_gaps = null;
-    delete p.motivo;
-    p.atualizado = agora();
-    writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
-    if (!lerTrava(join(repo, 'specs', slug, '.lock'))?.vivo) fecharSessoes(repo, slug); // órfãs não contam horas
-    evento(repo, { slug, tipo: 'retomado', de: anterior, estagio: p.estagio, motivo: flags.motivo || '' });
-    saida({ ok: true, slug, estado: p.estado, estagio: p.estagio });
+    saida({ ok: true, ...retomarDemanda(repo, slug, { maisTentativas: Number(flags['mais-tentativas']) || 0, motivo: flags.motivo || '' }) });
   },
 
   async status() {

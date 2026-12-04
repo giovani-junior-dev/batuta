@@ -70,3 +70,39 @@ test('regras: injeta contexto só em projeto adotado', () => {
   assert.match(JSON.parse(s).hookSpecificOutput.additionalContext, /agy-sdlc/);
   assert.equal(rodar('regras.mjs', { cwd: mkdtempSync(join(tmpdir(), 'agy-livre-')) }), '');
 });
+
+test('A2: o orquestrador não apaga o rastro do D4 (team-origem.json e a rota /api/time do painel)', () => {
+  for (const estado of ['rodando', 'concluido']) {
+    const dir = projeto(estado);
+    for (const tool_name of ['Write', 'Edit']) {
+      const saida = rodar('guard-orquestrador.mjs', { cwd: dir, tool_name, tool_input: { file_path: '.agy-sdlc/team-origem.json', content: '{}', old_string: 'a', new_string: 'b' } });
+      assert.equal(negou(saida), true, `${estado} ${tool_name}`);
+    }
+  }
+  const dir = projeto('rodando');
+  const tenta = (command) => negou(rodar('guard-bash.mjs', { cwd: dir, tool_name: 'Bash', tool_input: { command } }));
+  for (const c of ['curl -s -X POST http://127.0.0.1:4710/api/time -d "{}"', 'Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:4700/api/time?t=x"', 'curl http://127.0.0.1:4710/api/time']) assert.equal(tenta(c), true, c);
+  assert.equal(tenta('curl http://127.0.0.1:4710/api/timeline'), false, 'outra rota passa');
+});
+
+test('R1: comando que cita team-origem (sem citar a pasta) é negado; leitores passam', () => {
+  const dir = projeto('rodando');
+  const tenta = (command) => negou(rodar('guard-bash.mjs', { cwd: dir, tool_name: 'Bash', tool_input: { command } }));
+  for (const c of [
+    'find . -name team-origem.json -delete',
+    'gci -r -fo team-origem.json | ri',
+    `node -e "require('fs').rmSync('.agy'+'-sdlc/team-origem.json')"`,
+    'Get-ChildItem -Recurse -Force -Filter team-origem.json | Remove-Item -Force',
+    // Nome montado em pedaços: só o comando sem aspas e `+` o mostra.
+    `python -c "import os; os.remove(os.path.join('.agy-sdlc','team'+'-origem.json'))"`,
+    `python -c "import os,glob; [os.remove(f) for f in glob.glob('**/team'+'-origem.json', recursive=True)]"`,
+  ]) assert.equal(tenta(c), true, c);
+  for (const c of ['cat .agy-sdlc/team-origem.json', 'type .agy-sdlc\team-origem.json', 'Get-Content .agy-sdlc\team-origem.json']) assert.equal(tenta(c), false, c);
+});
+
+test('B-b: leitores do git e ConvertFrom-Json passam com o nome do team-origem; git que executa não', () => {
+  const dir = projeto('rodando');
+  const tenta = (command) => negou(rodar('guard-bash.mjs', { cwd: dir, tool_name: 'Bash', tool_input: { command } }));
+  for (const c of ['git log -S team-origem', 'git grep team-origem', 'Get-Content .agy-sdlc\team-origem.json | ConvertFrom-Json', 'git grep -n "team-origem" -- plugin']) assert.equal(tenta(c), false, c);
+  for (const c of ['git grep -O team-origem', 'git grep --open-files-in-pager=vim team-origem', 'git -c core.pager=sh log -S team-origem']) assert.equal(tenta(c), true, c);
+});

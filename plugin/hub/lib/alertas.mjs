@@ -17,7 +17,9 @@ export const ALERTAS = {
   travado: { nivel: 'atencao', acao: 'sem progresso depois das cutucadas; veja a tela e relance, ou pare o estágio' },
   caiu: { nivel: 'info', acao: 'a sessão caiu e o hub relançou; só acompanhe' },
   caiu_teto: { nivel: 'erro', acao: 'a sessão caiu mais vezes que o teto; veja o log do agy no run e decida entre relançar e parar o estágio' },
-  reserva: { nivel: 'atencao', acao: 'a API do motor do papel falhou (cota ou instabilidade) e o hub passou a tarefa ao motor reserva (team.json → motores.reserva); acompanhe; o motor original volta sozinho quando a cota renova (ou em 30 min, se o motor não disse)' },
+  reserva: { nivel: 'atencao', acao: 'a API do motor do papel falhou (cota ou instabilidade) e o hub passou a tarefa ao motor reserva (team.json → motores.reserva), com o modelo e o esforço do papel nele; acompanhe. A marca é do motor e da família do modelo: o principal volta sozinho no reset da cota (ou em 30 min, se o motor não disse), quando uma sessão nele dá certo ou quando o modelo daquela família muda no team.json' },
+  motor_volta: { nivel: 'info', acao: 'o motor principal voltou a ser usado depois da troca para o reserva; só acompanhe' },
+  config_fora: { nivel: 'info', acao: 'motores, modelos, esforço ou execução do team.json mudaram fora do painel do Estúdio; o dono vê o antes e o depois na caixa de entrada' },
   cota: { nivel: 'erro', acao: 'a cota do motor acabou e o time não tem motor reserva; troque o motor do agente (agy-hub controle <slug> <agente> trocar --motor opencode [--modelo X]) ou espere o reset; para não repetir, configure Time → Motor reserva' },
   api: { nivel: 'erro', acao: 'a API do modelo falhou mesmo com as tentativas; pode ser cota ou instabilidade; espere e retome, ou troque o modelo do papel no team.json' },
   nao_abriu: { nivel: 'erro', acao: 'a sessão do agy nem abriu; rode agy-hub doctor e veja o log do agy no run' },
@@ -47,14 +49,14 @@ const ultimos = new Map(); // evita repetir o mesmo alerta da mesma sessão
  * Registra e entrega um alerta. `detalhe` é o texto específico (o motivo do bloqueio, o fim da tela...).
  * Nunca lança: alerta é melhor esforço e não pode derrubar o worker.
  */
-export async function alertar(runDir, codigo, detalhe = '', { semRun = false } = {}) {
+export async function alertar(runDir, codigo, detalhe = '', { semRun = false, dados = null } = {}) {
   try {
     const { repo, slug, run, agente } = doRun(runDir);
-    const chave = `${runDir}|${codigo}`;
+    const chave = `${runDir}|${codigo}${dados ? `|${JSON.stringify(dados)}` : ''}`;
     if (ultimos.has(chave) && Date.now() - ultimos.get(chave) < 10 * 60000) return;
     ultimos.set(chave, Date.now());
     const def = ALERTAS[codigo] || { nivel: 'atencao', acao: '' };
-    const a = { slug, run, agente, codigo, nivel: def.nivel, detalhe: String(detalhe).slice(0, 1200), acao: def.acao };
+    const a = { slug, run, agente, codigo, nivel: def.nivel, detalhe: String(detalhe).slice(0, 1200), acao: def.acao, ...(dados ? { dados } : {}) };
     anexarJsonl(join(repo, '.agy-sdlc', 'alertas.jsonl'), a);
     if (!semRun) anexarJsonl(join(runDir, 'eventos.jsonl'), { tipo: 'alerta', codigo, nivel: def.nivel, detalhe: a.detalhe });
     if (def.nivel === 'info') return; // informativo: fica no registro, não interrompe o orquestrador
@@ -69,8 +71,8 @@ export async function alertar(runDir, codigo, detalhe = '', { semRun = false } =
 }
 
 /** Alerta do projeto sem sessão de agente (freios do hub): mesmo registro e mesma entrega ao orquestrador. */
-export function alertarRepo(repo, codigo, detalhe = '', slug = '-') {
-  return alertar(join(repo, 'specs', slug, 'runs', 'hub', 'hub'), codigo, detalhe, { semRun: true });
+export function alertarRepo(repo, codigo, detalhe = '', slug = '-', { dados = null } = {}) {
+  return alertar(join(repo, 'specs', slug, 'runs', 'hub', 'hub'), codigo, detalhe, { semRun: true, dados });
 }
 
 /** Alertas do projeto (os mais novos por último). */

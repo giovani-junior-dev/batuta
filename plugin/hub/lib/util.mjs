@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 export const agora = () => new Date().toISOString();
@@ -26,6 +26,28 @@ export function gravarJson(arq, obj, { privado = false } = {}) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
   }
+}
+
+/**
+ * Trava entre processos para ler-mudar-gravar um arquivo: `<arq>.trava` criado com `wx` (só um cria). Trava mais velha
+ * que TRAVA_PRESA_MS é de processo que morreu e sai. Sem `esperar`, quem não pega desiste (false); com ele, espera curta
+ * e tenta de novo. Devolve o que `fn` devolver.
+ */
+export const TRAVA_PRESA_MS = 10000;
+export function comTrava(arq, fn, { esperar = false } = {}) {
+  const trava = `${arq}.trava`;
+  const apagar = () => { try { unlinkSync(trava); } catch { /* já saiu */ } };
+  mkdirSync(dirname(trava), { recursive: true });
+  let fd;
+  for (;;) {
+    try { if (Date.now() - statSync(trava).mtimeMs > TRAVA_PRESA_MS) apagar(); } catch { /* sem trava */ }
+    try { fd = openSync(trava, 'wx'); break; } catch (e) {
+      if (e.code !== 'EEXIST' && e.code !== 'EPERM') throw e;
+      if (!esperar) return false;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15 + Math.floor(Math.random() * 20));
+    }
+  }
+  try { return fn(); } finally { try { closeSync(fd); } catch { /* já fechou */ } apagar(); }
 }
 
 /** URL do pedido HTTP, ou null quando o alvo é inválido ("//", "\\"): new URL lançaria e derrubaria o servidor. */

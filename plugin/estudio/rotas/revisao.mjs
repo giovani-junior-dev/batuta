@@ -7,7 +7,7 @@ export function rotas({ repo, json, lerCorpo, lerTeam }) {
     if (url.pathname === '/api/revisao/sugestoes' && req.method === 'GET') {
       const slug = url.searchParams.get('slug');
       if (!slugValido(slug)) json(res, 400, { erro: 'demanda inválida' });
-      else json(res, 200, { sugestoes: listarSugestoes(repo, slug).map(({ id, lente, texto, evidencia, intent }) => ({ id, lente, texto, evidencia, intent })) });
+      else json(res, 200, { sugestoes: listarSugestoes(repo, slug).map(({ id, lente, texto, evidencia, intent, descartada }) => ({ id, lente, texto, evidencia, intent, descartada })) });
       return true;
     }
     if (url.pathname === '/api/revisao/intent' && req.method === 'POST') {

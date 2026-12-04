@@ -2,10 +2,11 @@ import './home-temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { cacheado, contar, horaDeAvisar, itensDoProjeto, LIMITES, normalizar, ordenar, paraAvisar, registrarFonte } from '../plugin/hub/lib/caixa.mjs';
 import { listarProjetos, registrarProjeto, removerProjeto } from '../plugin/hub/lib/projetos.mjs';
 import { aprovarIntent } from '../plugin/hub/lib/aprovacao.mjs';
@@ -610,4 +611,178 @@ test('cache da caixa: arquivo regravado logo depois, com o mesmo tamanho, é lid
     writeFileSync(arq, `{"v":"b${i % 10}"}`);
     assert.equal(ler(), `{"v":"b${i % 10}"}`, `rodada ${i}`);
   }
+});
+
+// ---------- "Abrir": cada tipo leva a um lugar onde o dono vê o item e age, sem recarregar ----------
+const rotasCaixa = () => {
+  const ctx = { URLSearchParams };
+  vm.runInNewContext(readFileSync(join(PUBLICO, 'caixa-rotas.js'), 'utf8'), ctx);
+  return ctx.CaixaRotas;
+};
+
+test('abrir: destino de cada tipo da caixa (diálogo, seção e ações)', () => {
+  const { destinoDe } = rotasCaixa();
+  const d = (i) => JSON.parse(JSON.stringify(destinoDe(i)));
+  assert.deepEqual(d({ tipo: 'bloqueada', slug: 'a' }), { modulo: 'item', slug: 'a', acoes: ['retomar', 'orientar'] });
+  assert.deepEqual(d({ tipo: 'esgotada', slug: 'a' }), { modulo: 'item', slug: 'a', acoes: ['orientar'] }, 'esgotada: mais tentativas é com o orquestrador');
+  assert.deepEqual(d({ tipo: 'spec_por_aprovar', slug: 'a' }), { modulo: 'item', slug: 'a', agente: 'orq', acoes: ['orientar'] });
+  assert.deepEqual(d({ tipo: 'pergunta_agente', slug: 'a', titulo: 'dev-1' }), { modulo: 'demanda', slug: 'a', agente: 'dev-1' });
+  assert.deepEqual(d({ tipo: 'cota_sem_reserva', slug: 'a', titulo: 'dev-2' }), { modulo: 'time', slug: 'a', agente: 'dev-2' });
+  assert.deepEqual(d({ tipo: 'intent_rascunho', slug: 'x', link: '?slug=x&aprovar=1' }), { modulo: 'batedor', secao: 'rascunhos', foco: 'x' }, 'intent de fora: o Aprovar');
+  assert.deepEqual(d({ tipo: 'intent_rascunho', slug: 'x', link: '?slug=x' }), { modulo: 'item', slug: null, acoes: ['orientar'] }, 'intent do dono ainda não é demanda');
+  assert.deepEqual(d({ tipo: 'rascunho_batedor', slug: 'r' }), { modulo: 'batedor', secao: 'rascunhos', foco: 'r' });
+  assert.deepEqual(d({ tipo: 'conferir_entrega', slug: 'c' }), { modulo: 'batedor', secao: 'conferir', foco: 'c' });
+  assert.deepEqual(d({ tipo: 'resumo_dia', link: '?resumo=2026-12-03' }), { modulo: 'batedor', secao: 'resumo', foco: '2026-12-03' });
+  assert.deepEqual(d({ tipo: 'sugestao', slug: 's', id: 'sugestao:s:ab12:cd' }), { modulo: 'sugestao', slug: 's', foco: 'ab12:cd' }, 'a marca inteira, com ":"');
+  assert.deepEqual(d({ tipo: 'entrega_protegida', slug: 'e' }), { modulo: 'freios', secao: 'entregas', foco: 'e' });
+  assert.deepEqual(d({ tipo: 'pausa' }), { modulo: 'freios', secao: 'estado' });
+  assert.deepEqual(d({ tipo: 'pedido_navegador' }), { modulo: 'navegador' });
+  assert.deepEqual(d({ tipo: 'vigia', detalhe: 'x' }), { modulo: 'item', slug: null, acoes: [] });
+  assert.deepEqual(d({ tipo: 'tipo_novo', slug: 'z' }), { modulo: 'item', slug: 'z', acoes: [] }, 'tipo desconhecido: diálogo genérico');
+  // Todo tipo que as fontes produzem tem destino (nenhum fica sem Abrir).
+  for (const tipo of ['pedido_navegador', 'bloqueada', 'esgotada', 'pergunta_agente', 'cota_sem_reserva', 'entrega_protegida', 'spec_por_aprovar', 'intent_rascunho', 'vigia', 'sugestao', 'pausa', 'rascunho_batedor', 'conferir_entrega', 'resumo_dia']) {
+    assert.ok(destinoDe({ tipo, slug: 'q', id: `${tipo}:q:m` }).modulo, tipo);
+  }
+});
+
+test('abrir: a URL leva só ?item=<id>; links antigos ainda abrem; o pedido sai da URL depois de lido', () => {
+  const { lerPedido, semPedido, comItem } = rotasCaixa();
+  const j = (x) => JSON.parse(JSON.stringify(x));
+  assert.deepEqual(j(lerPedido('?item=bloqueada%3Aa%3A2026')), { item: 'bloqueada:a:2026' });
+  assert.deepEqual(j(lerPedido('?slug=x&aprovar=1')), { destino: { modulo: 'batedor', secao: 'rascunhos', foco: 'x' } });
+  assert.deepEqual(j(lerPedido('?slug=x&conferir=1')), { destino: { modulo: 'batedor', secao: 'conferir', foco: 'x' } });
+  assert.deepEqual(j(lerPedido('?resumo=2026-12-03')), { destino: { modulo: 'batedor', secao: 'resumo', foco: '2026-12-03' } });
+  assert.equal(lerPedido(''), null); assert.equal(lerPedido('?slug=x'), null, 'só a demanda: o Estúdio já mostra');
+  assert.equal(semPedido('?item=a&slug=b&aprovar=1&outro=2'), '?outro=2');
+  assert.equal(semPedido('?item=a'), '');
+  const u = comItem('?slug=b&conferir=1', 'sugestao:s:ab:cd');
+  assert.equal(new URLSearchParams(u).get('item'), 'sugestao:s:ab:cd');
+  assert.equal(new URLSearchParams(u).has('conferir'), false);
+});
+
+test('abrir: Retomar e Descartar no Estúdio, só com token; sugestão descartada sai da caixa e não volta na próxima revisão', { timeout: 60000 }, async () => {
+  limparProjetos();
+  process.env.AGY_SDLC_ESTUDIO_REGISTRAR = '0';
+  const repo = projeto('acoes');
+  demanda(repo, 'parada', 'bloqueado', { motivo: 'team.json sem "run"' });
+  demanda(repo, 'gasta', 'esgotado', { motivo: '3 builds' });
+  demanda(repo, 'revisada', 'concluido');
+  const { gravarSugestoes, listarSugestoes } = await import('../plugin/hub/lib/revisao.mjs');
+  gravarSugestoes(repo, 'revisada', 'r1', [{ lente: 'seguranca', texto: 'Indexar crm.rejected em um Map', evidencia: 'src/crm.ts:10' }]);
+  const sug = listarSugestoes(repo, 'revisada')[0];
+  assert.ok(um(repo, 'sugestao'));
+  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, await portaLivre(47900 + Math.floor(Math.random() * 90), 200));
+  const E = `http://127.0.0.1:${e.porta}`;
+  const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
+  const post = (u, b, h = H) => fetch(`${E}${u}`, { method: 'POST', headers: h, body: JSON.stringify(b) });
+  try {
+    for (const u of ['/api/caixa/retomar', '/api/caixa/descartar']) assert.equal((await post(u, {}, { 'content-type': 'application/json' })).status, 403, u);
+    // Retomar: só bloqueada; esgotada pede mais tentativas (decisão do orquestrador).
+    assert.equal((await post('/api/caixa/retomar', { slug: 'gasta' })).status, 409);
+    assert.equal((await post('/api/caixa/retomar', { slug: '../x' })).status, 400);
+    assert.equal((await post('/api/caixa/retomar', { slug: 'nao-existe' })).status, 404);
+    const r = await post('/api/caixa/retomar', { slug: 'parada' });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).estado, 'rodando');
+    const p = JSON.parse(readFileSync(join(repo, 'specs', 'parada', 'pipeline.json'), 'utf8'));
+    assert.equal(p.estado, 'rodando'); assert.equal(p.motivo, undefined);
+    assert.ok(!itensDoProjeto(repo).some((i) => i.tipo === 'bloqueada'), 'retomada sai da caixa');
+    assert.equal((await post('/api/caixa/retomar', { slug: 'parada' })).status, 409, 'já rodando');
+    // Descartar a sugestão.
+    assert.equal((await post('/api/caixa/descartar', { slug: 'revisada', id: 'x' })).status, 404);
+    assert.equal((await post('/api/caixa/descartar', { slug: 'revisada', id: sug.id })).status, 200);
+    assert.ok(!itensDoProjeto(repo).some((i) => i.tipo === 'sugestao'), 'descartada sai da caixa');
+    const lista = await (await fetch(`${E}/api/revisao/sugestoes?slug=revisada`, { headers: H })).json();
+    assert.equal(lista.sugestoes[0].descartada, true);
+  } finally { e.fechar(); }
+  // A revisão seguinte grava as sugestões de novo: a descartada não volta.
+  gravarSugestoes(repo, 'revisada', 'r2', [{ lente: 'seguranca', texto: 'Indexar crm.rejected em um Map', evidencia: 'src/crm.ts:10' }, { lente: 'seguranca', texto: 'Outra' }]);
+  assert.deepEqual(itensDoProjeto(repo).filter((i) => i.tipo === 'sugestao').map((i) => i.titulo), ['Outra']);
+});
+
+test('abrir: Retomar e Descartar são do dono; o orquestrador não chama essas rotas pelo shell', async () => {
+  const { comandoDoDono } = await import('../plugin/hooks/dono.mjs');
+  for (const c of ['curl -X POST http://127.0.0.1:4710/api/caixa/retomar -d "{\\"slug\\":\\"a\\"}"', 'Invoke-RestMethod -Method Post -Uri http://127.0.0.1:4710/api/caixa/descartar', 'curl -s http://127.0.0.1:4710/api/caixa/visto -d "{}"']) assert.notEqual(comandoDoDono(c), null, c);
+  assert.equal(comandoDoDono('node "C:/p/plugin/hub/agy-hub.mjs" retomar parada'), null, 'retomar <slug> pelo hub segue com o orquestrador');
+});
+
+test('abrir no portal: item de outro projeto abre o Estúdio dele já no item (?item=<id>), sem o link cru', () => {
+  const js = readFileSync(join(PUBLICO, 'mod-portal', 'caixa.js'), 'utf8');
+  assert.match(js, /p\.abrir \+ `&item=\$\{encodeURIComponent\(i\.id\)\}`/);
+  assert.doesNotMatch(js, /i\.link\.slice/);
+  // No Estúdio, o Abrir não recarrega a página: pushState, nunca location.search/href.
+  const est = readFileSync(join(PUBLICO, 'mod', 'caixa.js'), 'utf8');
+  assert.match(est, /history\.pushState\(/);
+  assert.doesNotMatch(est, /location\.(search|href)\s*=|location\.(assign|replace|reload)\(/);
+  assert.doesNotMatch(readFileSync(join(PUBLICO, 'mod', 'batedor.js'), 'utf8'), /URLSearchParams\(location\.search\)/, 'o pedido da URL é lido num lugar só (o roteador da caixa)');
+});
+
+test('tela: nenhum texto do Estúdio é definido em dois arquivos (I18N.somar recusa e o módulo não carrega)', () => {
+  const arqs = ['i18n.js', ...readdirSync(join(PUBLICO, 'mod')).filter((n) => n.endsWith('.js')).map((n) => join('mod', n))];
+  const dono = new Map();
+  for (const a of arqs) {
+    const chaves = new Set([...readFileSync(join(PUBLICO, a), 'utf8').matchAll(/'([a-zA-Z]+\.[\w.]+)':/g)].map((m) => m[1]));
+    for (const k of chaves) { assert.ok(!dono.has(k), `${k}: em ${dono.get(k)} e em ${a}`); dono.set(k, a); }
+  }
+});
+
+test('M1: Retomar respeita os freios: parada (dreno ou agora) → 409 parada; pausa → retoma, mas avisa e não manda o /run', { timeout: 60000 }, async () => {
+  limparProjetos();
+  process.env.AGY_SDLC_ESTUDIO_REGISTRAR = '0';
+  const repo = projeto('freios-retomar');
+  demanda(repo, 'a', 'bloqueado', { motivo: 'x' });
+  demanda(repo, 'b', 'bloqueado', { motivo: 'y' });
+  const { gravarParada, pausar } = await import('../plugin/hub/lib/freios.mjs');
+  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, await portaLivre(47900 + Math.floor(Math.random() * 90), 200));
+  const post = (b) => fetch(`http://127.0.0.1:${e.porta}/api/caixa/retomar`, { method: 'POST', headers: { 'x-estudio-token': e.token, 'content-type': 'application/json' }, body: JSON.stringify(b) });
+  const estado = (s) => JSON.parse(readFileSync(join(repo, 'specs', s, 'pipeline.json'), 'utf8')).estado;
+  try {
+    for (const modo of ['dreno', 'agora']) {
+      gravarParada(repo, { modo });
+      const r = await post({ slug: 'a' });
+      assert.equal(r.status, 409, modo);
+      assert.equal((await r.json()).codigo, 'parada');
+      assert.equal(estado('a'), 'bloqueado', `${modo}: não retoma`);
+      rmSync(join(repo, '.agy-sdlc', 'parada.json'), { force: true });
+    }
+    pausar(repo, { tipo: 'manual', motivo: 'pausa do dono' });
+    const r = await post({ slug: 'b' });
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.equal(estado('b'), 'rodando');
+    assert.match(j.pausa, /pausa do dono/);
+  } finally { e.fechar(); }
+  // A tela: com pausa, avisa (com link para os Freios) e não manda o /run ao orquestrador.
+  const { depoisDeRetomar } = rotasCaixa();
+  assert.deepEqual(JSON.parse(JSON.stringify(depoisDeRetomar({ ok: true }))), { run: true, aviso: 'caixa.retomada', freios: false });
+  assert.deepEqual(JSON.parse(JSON.stringify(depoisDeRetomar({ ok: true, pausa: 'manual' }))), { run: false, aviso: 'caixa.retomadaPausa', freios: true });
+  const js = readFileSync(join(PUBLICO, 'mod', 'caixa.js'), 'utf8');
+  for (const k of ['caixa.retomadaPausa', 'caixa.abrirFreios', 'caixa.erro.parada']) assert.equal((js.match(new RegExp(`'${k.replace(/\./g, '\.')}':`, 'g')) || []).length, 3, `${k} nos 3 idiomas`);
+});
+
+test('B1: rotas do dono pegas mesmo disfarçadas (%XX, /./, //, concatenação de literais); resíduo: montar por variável', async () => {
+  const { comandoDoDono, normalizarRota } = await import('../plugin/hooks/dono.mjs');
+  const U = 'http://127.0.0.1:4710';
+  for (const c of [
+    `curl -X POST ${U}/api/caixa/./retomar`, `curl -X POST ${U}/api/caixa%2Fretomar`, `curl ${U}/api%2Fcaixa%2Fdescartar`, `curl ${U}//api//caixa//visto`,
+    `curl ${U}/api/%62atedor/rodar`, `curl ${U}/api/./freios/./parar`, `curl ${U}/api/visao/../visao`, `curl ${U}/api/%69ntent/aprovar`,
+    `node -e "fetch('${U}/api/'+'cai'+'xa/retomar',{method:'POST'})"`, `node -e "fetch(\\"${U}/api/fr\\" + \\"eios/parar\\")"`,
+  ]) assert.notEqual(comandoDoDono(c), null, c);
+  assert.equal(normalizarRota("x/api/./cai'+'xa//retomar%2Fy"), 'x/api/caixa/retomar/y');
+  // Não pega o que não é rota do dono.
+  for (const c of [`curl ${U}/api/caixa`, `curl ${U}/api/demandas`, 'git log --oneline', 'echo 100%']) assert.equal(comandoDoDono(c), null, c);
+});
+
+test('B1a: junção com aspas misturadas, crase e template ${\'...\'} também é pega', async () => {
+  const { comandoDoDono, normalizarRota } = await import('../plugin/hooks/dono.mjs');
+  const U = 'http://127.0.0.1:4710';
+  for (const c of [
+    `node -e "fetch('${U}/api/cai'+\\"xa/retomar\\")"`, `node -e "fetch('${U}/api/cai'+\`xa/descartar\`)"`,
+    `node -e "fetch(\`${U}/api/\${'caixa'}/retomar\`)"`, `node -e "fetch(\`${U}/api/\${"fre" + 'ios'}/parar\`)"`,
+  ]) assert.notEqual(comandoDoDono(c), null, c);
+  assert.equal(normalizarRota("'/api/cai'+\"xa/retomar\""), "'/api/caixa/retomar\"");
+  // Legítimos seguem passando.
+  for (const c of [`curl ${U}/api/caixa`, `curl ${U}/api/demandas`, 'git log --oneline', 'echo 100%', `node -e "console.log('a' + 'b')"`, 'node "C:/p/plugin/hub/agy-hub.mjs" retomar parada']) assert.equal(comandoDoDono(c), null, c);
 });
