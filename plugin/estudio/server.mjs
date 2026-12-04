@@ -8,7 +8,7 @@ import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
-import { demandas, detalheAgente, grafoDemanda, grafoVazio } from './modelo.mjs';
+import { demandas, detalheAgente, freiosDaTela, grafoDemanda, grafoVazio } from './modelo.mjs';
 import { listarEvidencias } from '../hub/lib/evidencias.mjs';
 import { homeAgy, registrarProjeto } from '../hub/lib/projetos.mjs';
 import { sistema } from '../hub/lib/sistema.mjs';
@@ -869,7 +869,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
             const lista = demandas(repo);
             // Slug pedido que não existe neste projeto (ex.: lembrado de outro) → a demanda mais recente, ou nenhuma.
             const slug = lista.some((d) => d.slug === slugSse) ? slugSse : lista[0]?.slug;
-            s = JSON.stringify({ versao: VERSAO_ESTUDIO, repo, demandas: lista, ausente: lerAusente(repo), vez: vezAgora(), alertas: alertasRecentes.slice(-10), orq: { vivo: orq.vivo, ocupado: orqOcupado(), atividade: orq.vivo ? (atividadeClaude(lerJson(regOrq, {}).sessionId)?.texto || null) : null }, nav: navSse(), grafo: slug ? comTerminais(grafoDemanda(repo, slug)) : grafoVazio(repo) });
+            s = JSON.stringify({ versao: VERSAO_ESTUDIO, repo, demandas: lista, ausente: lerAusente(repo), vez: vezAgora(), alertas: alertasRecentes.slice(-10), orq: { vivo: orq.vivo, ocupado: orqOcupado(), atividade: orq.vivo ? (atividadeClaude(lerJson(regOrq, {}).sessionId)?.texto || null) : null }, nav: navSse(), freios: freiosDaTela(repo, lista), grafo: slug ? comTerminais(grafoDemanda(repo, slug)) : grafoVazio(repo) });
           } catch (e) { s = JSON.stringify({ erro: e.message }); }
           if (s !== ultimo) { ultimo = s; res.write(`data: ${s}\n\n`); }
         };

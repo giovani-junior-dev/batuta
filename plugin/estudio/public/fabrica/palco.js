@@ -2,11 +2,12 @@
 // quem cuida de hover, clique, teclado e textos é a camada.
 import * as THREE from '../vendor/three/three.module.js';
 import { criarLaco } from './laco.js';
-import { MUNDO, ZONAS, criarMovimento } from './movimento.js';
-import { criarMundo, lerPaleta } from './mundo.js';
+import { MUNDO, ZONAS, bancadas, criarMovimento } from './movimento.js';
+import { MONITOR_MESA, criarMundo, lerPaleta } from './mundo.js';
 import { ALTURA, criarEquipe } from './equipe.js';
 
 // Em pé (celular), a câmera olha o galpão mais de ponta: ele é comprido e cabe melhor na altura.
+const ALT_MIN = 2.4; // zoom máximo: dá para ler o monitor de uma mesa e ver o rosto de quem trabalha
 const AZIMUTE = 0.8; const AZIMUTE_EM_PE = 1.2; const ELEVACAO = 0.64; const VOO_MS = 520; const LER_PISO = 40; const PERDA_MS = 3000;
 const VAZIA = { parada: true, estacoes: [], agentes: [], caixas: [], fila: { total: 0, mostradas: 0 }, conserto: [], placar: {} };
 const RELOGIO = { agora: () => performance.now(), pedir: (f) => requestAnimationFrame(f), cancelar: (id) => cancelAnimationFrame(id) };
@@ -78,14 +79,16 @@ export function criarPalco(contenedor, { reduzido = false, aoQuadro = () => {}, 
     Object.assign(camera, { left: -l, right: l, top: a, bottom: -a }); camera.updateProjectionMatrix();
     camera.position.set(vista.x, 0, vista.z).addScaledVector(olhar, 70); camera.lookAt(vista.x, 0, vista.z); camera.updateMatrixWorld();
   }
-  /** Vista que mostra o galpão inteiro (com o caminhão e a parede) na proporção atual. */
+  /**
+   * Vista do escritório inteiro (paredes, placa dos freios, a van) na proporção atual, no espaço que a camada deixa
+   * livre (bordas) e com margem: é o "Enquadrar".
+   */
   function calcularTodo() {
-    const q = { u0: 1e9, u1: -1e9, v0: 1e9, v1: -1e9 };
-    for (const x of [MUNDO.x0 - 0.4, MUNDO.x1 + 0.4]) for (const z of [MUNDO.z0 - 0.4, MUNDO.z1 + 0.4]) for (const y of [-0.6, x > 0 && z > 0 ? 0.8 : 3.6]) ponto(x, y, z);
-    ponto(22.9, 0, 6); ponto(22.9, 0, 2.5);
-    function ponto(x, y, z) { const v = new THREE.Vector3(x, y, z); const u = v.dot(direita); const w = v.dot(cima); q.u0 = Math.min(q.u0, u); q.u1 = Math.max(q.u1, u); q.v0 = Math.min(q.v0, w); q.v1 = Math.max(q.v1, w); }
-    const margem = 1.05; const u = (q.u0 + q.u1) / 2; const w = (q.v0 + q.v1) / 2 / Math.sin(ELEVACAO);
-    return { x: direita.x * u + frente.x * w, z: direita.z * u + frente.z * w, alt: Math.max((q.v1 - q.v0) * margem, (q.u1 - q.u0) * margem * alt / larg) };
+    const pontos = [];
+    for (const x of [MUNDO.x0 - 0.4, MUNDO.x1 + 0.4]) for (const z of [MUNDO.z0 - 0.4, MUNDO.z1 + 0.4]) for (const y of [-0.6, x > 0 && z > 0 ? 0.8 : 3.6]) pontos.push(new THREE.Vector3(x, y, z));
+    pontos.push(new THREE.Vector3(22.9, 0, 6), new THREE.Vector3(22.9, 0, 2.5), new THREE.Vector3(22.9, 2.3, 4.3));
+    const v = encaixar(pontos);
+    return { ...v, alt: v.alt * 1.06 };
   }
   // Bordas da tela ocupadas pela camada (faixa da equipe, legenda, folha do celular), em px.
   let bordas = { topo: 64, base: 56, esq: 26, dir: 26 };
@@ -132,7 +135,7 @@ export function criarPalco(contenedor, { reduzido = false, aoQuadro = () => {}, 
     conferidoEm = agora;
     if ((cena.agentes || []).some((a) => { const r = palco.corpo(a.chave); return r && (r.x < 4 || r.x + r.larg > larg - 4 || r.y < 4 || r.y + r.alt > alt - 4); })) acompanhar();
   }
-  const limitar = (v) => { v.alt = Math.max(4.5, Math.min(todo.alt * 1.25, v.alt)); v.x = Math.max(MUNDO.x0 - 2, Math.min(MUNDO.x1 + 4, v.x)); v.z = Math.max(MUNDO.z0 - 3, Math.min(MUNDO.z1 + 3, v.z)); };
+  const limitar = (v) => { v.alt = Math.max(ALT_MIN, Math.min(todo.alt * 1.25, v.alt)); v.x = Math.max(MUNDO.x0 - 2, Math.min(MUNDO.x1 + 4, v.x)); v.z = Math.max(MUNDO.z0 - 3, Math.min(MUNDO.z1 + 3, v.z)); };
   function voar(para, ms = VOO_MS) {
     limitar(para);
     if (reduzido) { Object.assign(vista, para); voo = null; aplicar(); } else voo = { de: { ...vista }, para, ms, t0: relogio.agora() };
@@ -180,7 +183,7 @@ export function criarPalco(contenedor, { reduzido = false, aoQuadro = () => {}, 
   const naTela = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   function deslocar(dx, dy) { const u = vista.alt / alt; vista.x -= direita.x * dx * u - frente.x * dy * u / Math.sin(ELEVACAO); vista.z -= direita.z * dx * u - frente.z * dy * u / Math.sin(ELEVACAO); }
   function aproximar(fator, em) {
-    const antes = vista.alt; vista.alt = Math.max(4.5, Math.min(todo.alt * 1.25, vista.alt * fator));
+    const antes = vista.alt; vista.alt = Math.max(ALT_MIN, Math.min(todo.alt * 1.25, vista.alt * fator));
     // Mantém sob o ponteiro o mesmo ponto do piso.
     const k = vista.alt / antes; const u = antes / alt; const dx = (em.x - larg / 2) * u * (1 - k); const dy = (em.y - alt / 2) * u * (1 - k) / Math.sin(ELEVACAO);
     vista.x += direita.x * dx - frente.x * dy; vista.z += direita.z * dx - frente.z * dy;
@@ -243,14 +246,24 @@ export function criarPalco(contenedor, { reduzido = false, aoQuadro = () => {}, 
     },
     selecionar(chave) { equipe.selecionar(chave); laco.acordar(); },
     focar(chave) { const p = equipe.pontos(chave); if (!p) return; mexeu = true; voar(centrar(p.pe.x, p.pe.z - 0.6, Math.min(vista.alt, larg < 500 ? 15 : 12))); },
-    /** Estações ocupadas e cabine; com `tudo`, o galpão inteiro. */
+    /** Áreas ocupadas; com `tudo`, o escritório inteiro com margem (o botão Enquadrar). */
     enquadrar(tudo = false) { mexeu = tudo; voar(tudo ? { ...todo } : calcularOcupado()); },
     /** Anda com a câmera, em px (o teclado faz o mesmo que arrastar). */
     mover(dx, dy) { deslocar(dx, dy); gesto(); },
     /** Bordas da tela que a camada ocupa (px): a câmera centra no que sobra. */
-    margens(m) { if (Object.keys(m).every((n) => m[n] === bordas[n])) return; bordas = { ...bordas, ...m }; acompanhar(); },
+    margens(m) { if (Object.keys(m).every((n) => m[n] === bordas[n])) return; bordas = { ...bordas, ...m }; if (larg > 1) todo = calcularTodo(); acompanhar(); },
     /** Retângulo do boneco na tela (px). */
     corpo(chave) { const p = equipe.pontos(chave); if (!p) return null; const a = px(p.pe); const b = px(v3.copy(p.pe).setY(p.pe.y + ALTURA)); const m = 0.42 * alt / vista.alt; return { x: a.x - m, y: b.y - m * 0.3, larg: m * 2, alt: a.y - b.y + m * 0.7 }; },
+    /** Retângulos (px) das telas dos monitores das mesas ocupadas, quando grandes o bastante para ler: placa não vai em cima. */
+    telas() {
+      const M = MONITOR_MESA; const eixo = { x: Math.cos(M.giro), z: -Math.sin(M.giro) }; const out = [];
+      for (const b of bancadas(mov.contagens.build || 0)) {
+        const cs = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, w]) => px(v3.set(b.x + (M.x + eixo.x * u * M.larg / 2) * b.escala, (M.y + w * M.alt / 2) * b.escala, b.z + (M.z + eixo.z * u * M.larg / 2) * b.escala)));
+        const x0 = Math.min(...cs.map((c) => c.x)); const x1 = Math.max(...cs.map((c) => c.x)); const y0 = Math.min(...cs.map((c) => c.y)); const y1 = Math.max(...cs.map((c) => c.y));
+        if (x1 - x0 >= 60 && x1 > 0 && x0 < larg && y1 > 0 && y0 < alt) out.push({ x: x0, y: y0, larg: x1 - x0, alt: y1 - y0 });
+      }
+      return out;
+    },
     /** Altura do boneco na tela (px). */
     get tamanho() { return ALT_PX * alt / vista.alt; },
     /** Onde escrever o nome de cada estação na tela, ou [] quando o do piso já dá para ler. */

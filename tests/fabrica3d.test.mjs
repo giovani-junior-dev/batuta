@@ -175,7 +175,7 @@ test('A1: 3 devs em build ocupam 3 bancadas, cada um com a sua ação', () => {
   assert.deepEqual(c.placar, { trabalhando: 3, esperandoVoce: 0, atencao: 0, tentativa: 1, estagio: 'build' });
   assert.equal(c.legenda, '3 construindo');
   assert.equal(c.parada, false);
-  assert.deepEqual(de(c, 'dev-2'), { chave: 'dev-2', papel: 'dev', motor: 'OpenCode', modelo: 'opencode-go/glm-5.3-flash · max', estacao: 'build', assento: 1, status: 'trabalhando', bloqueadoPor: null, acao: { tipo: 'rodar', texto: 'Rodar npm test' }, noId: 'dev-2' });
+  assert.deepEqual(de(c, 'dev-2'), { chave: 'dev-2', papel: 'dev', motor: 'OpenCode', modelo: 'opencode-go/glm-5.3-flash · max', estacao: 'build', assento: 1, status: 'trabalhando', bloqueadoPor: null, acao: { tipo: 'rodar', texto: 'Rodar npm test' }, noId: 'dev-2', tela: [] });
 });
 
 test('cena: tabela de estado do nó para status', () => {
@@ -277,7 +277,7 @@ test('cena: fila na entrada, conserto, parada e estado sem demanda', () => {
   const e = buildCom3Devs();
   e.demandas.push(...Array.from({ length: 8 }, (_, i) => ({ slug: `f${i}`, estado: 'rodando' })), { slug: 'b', estado: 'bloqueado' }, { slug: 'x', estado: 'esgotado' }, { slug: 'ok', estado: 'concluido' });
   const c = cenaDe(e);
-  assert.deepEqual(c.fila, { total: 8, mostradas: 6 });
+  assert.deepEqual({ ...c.fila, itens: c.fila.itens.map((d) => d.slug) }, { total: 8, mostradas: 6, itens: ['f0', 'f1', 'f2', 'f3', 'f4'] }, 'a recepção nomeia até 5');
   assert.deepEqual(c.conserto, [{ slug: 'b', motivo: 'bloqueado' }, { slug: 'x', motivo: 'esgotado' }]);
   assert.equal(c.estacoes.find((x) => x.id === 'conserto').assentos, 2);
   const vazio = { demandas: [], nav: null, vez: { vez: null }, grafo: { slug: null, estado: 'sem_demanda', estagio: null, estagios: [], tentativa: 0, historico: [], nos: [{ id: 'orq', tipo: 'terminal', motor: 'Claude', estado: 'monitorando' }], fios: [] } };

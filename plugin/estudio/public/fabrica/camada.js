@@ -1,4 +1,4 @@
-// Camada de tela da fábrica: HTML por cima do canvas (crachá, balão, cartão, lista da equipe, legenda) e acesso por
+// Camada de tela do escritório: HTML por cima do canvas (crachá, balão, cartão, lista da equipe, legenda, trilha) e acesso por
 // mouse, toque e teclado. Texto de agente é dado: sempre textContent.
 
 const VERBOS = { editar: 'Editar ', rodar: 'Rodar ', ler: 'Ler ', web: 'Abrir ' };
@@ -82,11 +82,13 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
   equipe.append(abrir, linhas);
   const legenda = el('p', 'fab-legenda'); legenda.setAttribute('aria-live', 'polite'); const frase = el('span'); legenda.append(el('span', 'fab-ponto'), frase);
   const camera = el('div', 'fab-camera'); camera.setAttribute('role', 'group');
+  // Trilha da demanda: as etapas em ordem, a de agora em destaque (repete o painel da sala do orquestrador).
+  const trilha = el('ol', 'fab-trilha'); trilha.hidden = true;
   const botao = (texto, fn) => { const b = el('button', 'fab-botao', texto); b.type = 'button'; b.onclick = fn; camera.append(b); return b; };
-  const menos = botao('−', () => aproximar(1)); const mais = botao('+', () => aproximar(-1)); const todo = botao('', () => palco.enquadrar());
+  const menos = botao('−', () => aproximar(1)); const mais = botao('+', () => aproximar(-1)); const todo = botao('', () => palco.enquadrar(true));
   const ajuda = el('p', 'sr'); ajuda.id = 'fab-ajuda';
   linhas.setAttribute('aria-describedby', 'fab-ajuda');
-  raiz.append(sobre, equipe, legenda, camera, cartao, ajuda);
+  raiz.append(sobre, equipe, legenda, trilha, camera, cartao, ajuda);
   palco.canvas?.setAttribute('aria-hidden', 'true');
 
   // O palco só conhece a roda: o teclado e os botões usam a mesma, no centro da tela.
@@ -128,7 +130,7 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
     if (anda) palco.mover?.(...anda);
     else if (e.key === 'Escape' && emCartao) { e.stopPropagation(); fecharCartao(); } else if (e.key === '+' || e.key === '=') aproximar(-1);
     else if (e.key === '-') aproximar(1);
-    else if (e.key === '0') palco.enquadrar();
+    else if (e.key === '0') palco.enquadrar(true);
     else return;
     e.preventDefault();
   });
@@ -159,12 +161,27 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
     topo.append(el('span', 'fab-cartao-papel', t(`fab.papel.${a.papel}`)));
     const dados = el('dl');
     const linha = (rotulo, valor, classe) => { if (valor) dados.append(el('dt', '', t(`fab.card.${rotulo}`)), el('dd', classe, valor)); };
-    linha('acao', acao, 'mono');
+    linha('acao', acao || (a.status === 'esperando_voce' ? a.espera : ''), 'mono');
     linha('demanda', estado?.grafo?.slug || t('fab.card.nenhuma'));
     linha('etapa', t(`fab.estacao.${a.estacao}`));
     linha('tempo', tempoDe(a), 'fab-tempo');
     linha('motor', [a.motor, a.modelo].filter(Boolean).join(' · '));
-    cartao.replaceChildren(topo, situacao, dados);
+    const no = noDe(a.chave);
+    if (a.papel === 'dev' && (estado?.grafo?.tentativa || 0) > 1) linha('rodada', String(estado.grafo.tentativa));
+    if (no?.passos) linha('passos', String(no.passos));
+    if (no?.negadas) linha('negadas', String(no.negadas), 'fab-alerta');
+    if (no?.cutucadas || no?.relancados) linha('retries', `${no.cutucadas || 0} · ${no.relancados || 0}`, 'fab-alerta');
+    if (no?.resumo) {
+      const r = no.resumo; const v = r.veredito || (r.status === 'ok' ? 'ok' : r.status === 'bloqueado' ? 'bloqueado' : '');
+      linha('resultado', [v && t(`fab.card.${v}`), r.placar, r.gaps ? t('fab.card.gaps', { n: r.gaps }) : ''].filter(Boolean).join(' · '));
+    }
+    const notas = [];
+    if (no?.mesmoMotor) notas.push(el('p', 'fab-cartao-nota', t('fab.card.mesmoMotor')));
+    if (no?.assumido) notas.push(el('p', 'fab-cartao-nota', t('fab.card.assumido')));
+    const ultimos = (a.tela || []).slice(-3);
+    const log = el('ol', 'fab-cartao-log');
+    if (ultimos.length) { log.setAttribute('aria-label', t('fab.card.ultimas')); for (const l of ultimos) { const li = el('li', l.falhou || l.tipo === 'erro' ? 'falhou' : ''); li.append(el('span', 'fab-hora', String(l.h || '').slice(0, 5)), el('span', '', l.texto)); log.append(li); } }
+    cartao.replaceChildren(topo, situacao, dados, ...notas, ...(ultimos.length ? [el('p', 'fab-cartao-sub', t('fab.card.ultimas')), log] : []));
     medCartao = { larg: cartao.offsetWidth, alt: cartao.offsetHeight };
   }
   let medCartao = { larg: 0, alt: 0 }; let ancora = -1;
@@ -200,9 +217,9 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
     raiz.classList.toggle('resumo-abaixo', equipe.offsetWidth + legenda.offsetWidth + 30 > raiz.clientWidth);
     const r = raiz.getBoundingClientRect();
     // As abas das laterais, no celular, ficam por cima da cena.
-    fixos = [equipe, legenda, camera, ...document.querySelectorAll('.lateral.fechada')].map((e) => { const q = e.getBoundingClientRect(); return { x: q.left - r.left, y: q.top - r.top, larg: q.width, alt: q.height }; });
+    fixos = [equipe, legenda, camera, ...(trilha.hidden ? [] : [trilha]), ...document.querySelectorAll('.lateral.fechada')].map((e) => { const q = e.getBoundingClientRect(); return { x: q.left - r.left, y: q.top - r.top, larg: q.width, alt: q.height }; });
     const acima = Math.max(0, ...fixos.slice(0, 2).map((q) => (q.alt < 90 ? q.y + q.alt : 0)));
-    base = Math.round(fixos[2].alt) + 28;
+    base = Math.round(Math.max(fixos[2].alt, trilha.hidden ? 0 : trilha.offsetHeight)) + 28;
     palco.margens?.({ topo: Math.round(acima) + 24, ...(emCartao && estreita() ? {} : { base }) });
   }
   let base = 56;
@@ -230,7 +247,9 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
     const fioDe = (r, v) => ({ x: v.p.x - 2, y: r.y + r.alt, larg: 4, alt: Math.max(0, v.p.y - r.y - r.alt) });
     // O pé da placa tem de estar mais perto do próprio boneco que de qualquer outro.
     const longe = (r, p) => Math.hypot(Math.max(0, Math.abs(r.x + r.larg / 2 - p.x) - r.larg * 0.2), r.y + r.alt - p.y);
-    const livre = (r, v) => { const fio = fioDe(r, v); return r.y >= 4 && Math.abs(r.x + r.larg / 2 - v.p.x) <= r.larg / 2 - 4 && !fixos.some((q) => cruza(r, q, 2))
+    // Telas dos monitores (de perto): a placa não cobre o log de ninguém.
+    const telas = palco.telas?.() || [];
+    const livre = (r, v) => { const fio = fioDe(r, v); return r.y >= 4 && Math.abs(r.x + r.larg / 2 - v.p.x) <= r.larg / 2 - 4 && !fixos.some((q) => cruza(r, q, 2)) && !telas.some((q) => cruza(r, q, 2))
       && !vistos.some((o) => o !== v && (cruza(r, o.coluna) || longe(r, o.p) <= longe(r, v.p) || (o.posto && (cruza(r, o.posto.r, 3) || cruza(fio, o.posto.r) || (o.posto.n < 2 && cruza(r, fioDe(o.posto.r, o))))))); };
     const tentar = (v, n, subidas = urgente(v.a) ? SUBIDAS_URGENTE : SUBIDAS) => {
       const ordem = v.m.lugar ? [v.m.lugar] : [];
@@ -241,10 +260,12 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
     // Até 4 devs em build: a ação de todos aparece, em qualquer largura. Sem lugar junto da cabeça, a placa sobe ou vai
     // para o lado presa por um fio; o texto encurta antes de faltar.
     const devs = vistos.filter((v) => v.a.estacao === 'build');
-    const exige = (v) => devs.length <= 4 && v.a.estacao === 'build' && v.m.comAcao;
+    // De longe (gente pequena na tela), a ação não é forçada: a placa curta não cobre os vizinhos nem o próprio corpo.
+    const perto = (palco.tamanho || 0) >= 44;
+    const exige = (v) => perto && devs.length <= 4 && v.a.estacao === 'build' && v.m.comAcao;
     const presoEm = (v, n, x, y, aperto) => {
       const { larg, alt } = v.m.tam[n]; const r = { x, y, larg, alt, v };
-      if (x < 4 || x + larg > w - 4 || y < 4 || y + alt > h - 4 || cruza(r, v.coluna) || fixos.some((q) => cruza(r, q, 2))) return null;
+      if (x < 4 || x + larg > w - 4 || y < 4 || y + alt > h - 4 || cruza(r, v.coluna) || fixos.some((q) => cruza(r, q, 2)) || telas.some((q) => cruza(r, q, 2))) return null;
       // Acima, o fio sai da cabeça; ao lado ou abaixo, do corpo. Termina na borda mais perto da placa.
       const y0 = r.y + alt <= v.p.y ? v.p.y : v.corpo.y + v.corpo.alt * 0.5;
       const fio = { x0: v.p.x, y0, x1: Math.min(Math.max(x + 6, v.p.x), x + larg - 6), y1: Math.min(Math.max(r.y, y0), r.y + alt) };
@@ -283,7 +304,7 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
         const r = { x: cx - larg / 2, y, larg, alt, v };
         let nota = k * 8;
         for (const o of vistos) if (o !== v) nota += area(r, o.corpo) + (o.posto ? area(r, o.posto.r) * 4 : 0);
-        for (const q of fixos) nota += area(r, q) * 4;
+        for (const q of [...fixos, ...telas]) nota += area(r, q) * 4;
         if (!melhor || nota < melhor.nota) melhor = { nota, r };
       });
       v.posto = { n: 2, r: melhor.r, l: null };
@@ -407,6 +428,25 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
     palco.focar(chave);
   }
 
+  // ---------- trilha ----------
+  let trilhaAntes = '';
+  function pintarTrilha() {
+    const tr = cena?.trilha;
+    trilha.hidden = !tr;
+    const ass = JSON.stringify(tr);
+    if (!tr || ass === trilhaAntes) return;
+    trilhaAntes = ass;
+    trilha.setAttribute('aria-label', `${t('fab.trilha')}: ${tr.slug}`);
+    trilha.replaceChildren(...tr.etapas.map((e) => {
+      const li = el('li', 'fab-etapa'); li.dataset.estado = e.estado;
+      if (e.estado === 'atual' || e.estado === 'falhou') li.setAttribute('aria-current', 'step');
+      li.append(el('span', 'fab-etapa-ponto'), el('span', 'fab-etapa-nome', e.nome));
+      if (e.detalhe) li.append(el('span', 'fab-etapa-det', e.detalhe));
+      li.append(el('span', 'sr', ` (${t(`fab.etapa.${e.estado}`)})`));
+      return li;
+    }));
+  }
+
   // ---------- atualização ----------
   function textos() {
     raiz.setAttribute('aria-label', t('fab.cena'));
@@ -436,7 +476,7 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
       m.nome.textContent = nomeDe(a); m.curta.textContent = curto(a);
       // Escolhido com o inspetor aberto: a própria placa diz nome, status e ação, e o cartão não repete.
       m.situacao.textContent = soPlaca(a.chave) ? statusDe(a) : '';
-      m.trocador.definir(textoDaAcao(a.acao, t));
+      m.trocador.definir(textoDaAcao(a.acao, t) || (a.status === 'esperando_voce' ? a.espera || '' : ''));
       const medida = `${nomeDe(a)}|${m.acao.textContent}|${a.status}|${m.situacao.textContent}`;
       if (m.medida !== medida) { m.medida = medida; medir(m); }
     }
@@ -458,8 +498,9 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
       b.querySelector('.fab-linha-acao').textContent = textoDaAcao(a.acao, t);
     }
     marcarEscolhida();
+    pintarTrilha();
     if (frase.textContent !== cena.legenda) frase.textContent = cena.legenda;
-    legenda.dataset.status = ['esperando_voce', 'falhou', 'bloqueado'].find((x) => cena.agentes.some((a) => a.status === x)) || (cena.placar.trabalhando ? 'trabalhando' : 'ocioso');
+    legenda.dataset.status = ['esperando_voce', 'falhou', 'bloqueado'].find((x) => cena.agentes.some((a) => a.status === x)) || (cena.freios?.grave ? 'bloqueado' : cena.freios ? 'freio' : cena.placar.trabalhando ? 'trabalhando' : 'ocioso');
     medirFixos();
     if (emCartao) preencher();
     reposicionar();
@@ -475,7 +516,7 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
       obs.disconnect(); fios.abort(); fecharCartao(); cancelAnimationFrame(agendado);
       for (const m of marcas.values()) m.trocador.parar();
       marcas.clear();
-      for (const e of [sobre, equipe, legenda, camera, cartao, ajuda]) e.remove();
+      for (const e of [sobre, equipe, legenda, trilha, camera, cartao, ajuda]) e.remove();
     },
   };
 }

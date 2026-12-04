@@ -14,11 +14,13 @@ export const ZONAS = {
   conserto: { x0: -17.4, x1: -9.6, z0: 1.7, z1: 7.1 }, docs: { x0: 3.3, x1: 8.7, z0: 1.7, z1: 7.1 },
   entrega: { x0: 12.3, x1: 17.6, z0: 1.7, z1: 7.1 },
 };
-export const CABINE = { altura: 0.5, escada: { x0: 13.4, x1: 15.2, z0: -1.4, z1: -0.4 }, podio: { x: 14.9, z: -5, altura: 0.28, raio: 0.95 } };
+// Sala do orquestrador: mezanino com escada; o lugar dele é um tapete redondo um pouco mais alto.
+export const CABINE = { altura: 0.5, escada: { x0: 13.4, x1: 15.2, z0: -1.4, z1: -0.4 }, tapete: { x: 14.9, z: -5, altura: 0.06, raio: 0.95 } };
 export const ESTEIRA = { x0: -2.5, x1: 2.75, z: -5.2, y: 0.82, portico: 1 };
 export const DOCA = { x0: 14.6, x1: 18.2, z: 4.3, y: 0.62, fim: 20.2 };
 export const MESA_REVISAO = { x: 5.2, z: -4.8, y: 0.96 };
 export const PALETE = { x: -16.2, z: -6.5 };
+export const PLACA_FREIO = { x: -16.7, z: -1.1 }; // placa dos freios, em pé na recepção
 
 const PASSO_X = 2.4; const PASSO_Z = 3.6;
 /** Bancadas do build: uma por dev, até 4 por fila; acima de 8 elas encolhem para caber todas. */
@@ -27,7 +29,8 @@ export function bancadas(n) {
   const z = ZONAS.build; const larg = z.x1 - z.x0; const prof = z.z1 - z.z0;
   // De 9 a 16: sempre 4 colunas alinhadas, com um corredor de uma célula entre elas (fila mais cheia deixaria alguém sem saída).
   const cols = n <= 4 ? n : n <= 16 ? 4 : Math.ceil(Math.sqrt(n * 1.6)); const filas = Math.ceil(n / cols);
-  const px = Math.min(PASSO_X, larg / cols); const pz = Math.min(PASSO_Z, prof / filas);
+  // Até 3 devs, baias mais afastadas: cada um aparece inteiro, com a placa, mesmo na vista do escritório todo.
+  const px = Math.min(n <= 3 ? 3.1 : PASSO_X, larg / cols); const pz = Math.min(PASSO_Z, prof / filas);
   const escala = Math.min(1, px / PASSO_X, pz / PASSO_Z * 1.1);
   const cx = (z.x0 + z.x1) / 2 + (n > 8 && n <= 16 ? 0.25 : 0); const cz = (z.z0 + z.z1) / 2 - 0.35;
   return Array.from({ length: n }, (_, i) => {
@@ -37,19 +40,20 @@ export function bancadas(n) {
 }
 
 const OBSTACULOS = [
-  { x0: -17.1, x1: -15.3, z0: -7.4, z1: -5.6 }, // palete da entrada
-  { x0: ESTEIRA.x0, x1: ESTEIRA.x1, z0: -5.65, z1: -4.75 }, { x0: 0.6, x1: 1.4, z0: -6, z1: -4.4 }, // esteira e pórtico do verify
-  { x0: 0.3, x1: 1.1, z0: -2.95, z1: -2.45 }, // quadro do hub
-  { x0: 9.2, x1: 11.2, z0: 2.2, z1: 5.7 }, // piano
+  { x0: -17.1, x1: -15.3, z0: -7.4, z1: -5.6 }, { x0: -15.25, x1: -13.35, z0: -7.9, z1: -7.3 }, // carrinho de entrada e balcão da recepção
+  { x0: PLACA_FREIO.x - 0.4, x1: PLACA_FREIO.x + 0.4, z0: PLACA_FREIO.z - 0.4, z1: PLACA_FREIO.z + 0.4 }, // placa dos freios
+  { x0: ESTEIRA.x0, x1: ESTEIRA.x1, z0: -5.65, z1: -4.75 }, { x0: 0.6, x1: 1.4, z0: -6, z1: -4.4 }, // esteira de CI e portal do verify
+  { x0: 0.3, x1: 1.1, z0: -2.95, z1: -2.45 }, // rack do hub
+  { x0: 9.2, x1: 11.2, z0: 2.2, z1: 5.7 }, // sofá e mesa de centro do saguão
   { x0: 3.7, x1: 6.7, z0: -5.45, z1: -4.15 }, // mesa de revisão
-  { x0: 8, x1: 11.5, z0: -8.2, z1: -6.9 }, { x0: 10.4, x1: 11.2, z0: -6, z1: -5.2 }, // tela do app e console
-  { x0: 12, x1: 12.3, z0: -8.5, z1: -1.3 }, { x0: 12, x1: 13.3, z0: -1.6, z1: -1.2 }, { x0: 15.3, x1: 18, z0: -1.6, z1: -1.2 }, // guarda da cabine
-  { x0: 13.95, x1: 15.85, z0: -5.95, z1: -4.05 }, { x0: 13.8, x1: 14.4, z0: -4.2, z1: -3.5 }, // pódio e estante
+  { x0: 8, x1: 11.5, z0: -8.2, z1: -6.9 }, { x0: 10.4, x1: 11.2, z0: -6, z1: -5.2 }, // tela do app e bancada de testes
+  { x0: 12, x1: 12.3, z0: -8.5, z1: -1.3 }, { x0: 12, x1: 13.3, z0: -1.6, z1: -1.2 }, { x0: 15.3, x1: 18, z0: -1.6, z1: -1.2 }, // parapeito de vidro do mezanino
+  { x0: 13.95, x1: 15.85, z0: -5.95, z1: -4.05 }, { x0: 13.8, x1: 14.4, z0: -4.2, z1: -3.5 }, // tapete do orquestrador e vaso
   { x0: 16.4, x1: 17.6, z0: -6.2, z1: -3.4 }, // mesa da aprovação
   { x0: 4.4, x1: 7, z0: 4, z1: 5 }, { x0: 3.3, x1: 4, z0: 2.2, z1: 6.6 }, // mesa e estante do document
-  { x0: -17.5, x1: -11.9, z0: 1.55, z1: 1.8 }, { x0: -10.1, x1: -9.5, z0: 1.55, z1: 1.8 }, { x0: -9.7, x1: -9.45, z0: 1.6, z1: 7.2 }, // cerca
+  { x0: -17.5, x1: -11.9, z0: 1.55, z1: 1.8 }, { x0: -10.1, x1: -9.5, z0: 1.55, z1: 1.8 }, { x0: -9.7, x1: -9.45, z0: 1.6, z1: 7.2 }, // divisória do suporte
   { x0: -17.2, x1: -13.9, z0: 3.6, z1: 5.4 }, // caixas paradas no conserto
-  { x0: 16.2, x1: 17.8, z0: -7.6, z1: -6.8 }, // gongo
+  { x0: 16.2, x1: 17.8, z0: -7.6, z1: -6.8 }, // mesa do orquestrador
   { x0: 2, x1: 3, z0: 6.2, z1: 7.3 }, { x0: -9.2, x1: -8.2, z0: 6.3, z1: 7.3 }, { x0: 9.1, x1: 10.1, z0: 6.3, z1: 7.3 }, // vasos
   { x0: DOCA.x0, x1: 18, z0: 3.7, z1: 4.9 }, { x0: 16.4, x1: 17.7, z0: 5.8, z1: 6.9 }, // roletes da doca e carrinho de carga
 ];
@@ -58,7 +62,7 @@ const ASSENTOS = {
   integracao: [[2, -3.2, 0.5], [-0.8, -1.7, 0.6], [-2.2, -1.7, 0.6]],
   revisao: [[5.2, -6.3, 0.15], [6.4, -6.3, 0], [4, -6.3, 0.3]],
   e2e: [[8.9, -5.4, 2.75], [10.1, -3.8, 2.9], [8.6, -3.2, 2.8]],
-  aprovacao: [[CABINE.podio.x, CABINE.podio.z, -0.35], [15.7, -2.6, -0.3], [13.2, -6.6, 0.2], [15.6, -7.3, 0]],
+  aprovacao: [[CABINE.tapete.x, CABINE.tapete.z, -0.35], [15.7, -2.6, -0.3], [13.2, -6.6, 0.2], [15.6, -7.3, 0]],
   docs: [[5.7, 3.2, 0.15], [7.9, 3.4, -0.4], [7.9, 5.4, -0.9]],
   entrega: [[13.3, 3.1, 1], [15.6, 2.7, 0.6], [15.6, 5.9, 2.4]],
   conserto: [[-12, 4, 0.6], [-13.2, 2.8, 0.6], [-11.1, 5.6, 0.4], [-13, 5.6, 0.6]],
@@ -81,9 +85,9 @@ export function assentosDe(id, n) {
   return base.slice(0, n);
 }
 
-/** Altura do piso: a cabine é um estrado com escada, e o pódio fica acima dele. */
+/** Altura do piso: o mezanino do orquestrador tem escada, e o tapete dele fica um pouco acima. */
 export function alturaEm(x, z) {
-  const e = CABINE.escada; const p = CABINE.podio; const d = Math.hypot(x - p.x, z - p.z);
+  const e = CABINE.escada; const p = CABINE.tapete; const d = Math.hypot(x - p.x, z - p.z);
   if (d < p.raio) return CABINE.altura + p.altura * Math.min(1, (p.raio - d) / 0.3);
   if (x > 12.1 && z < e.z0) return CABINE.altura;
   if (dentro(e, x, z)) return CABINE.altura * Math.min(1, (e.z1 - z) / (e.z1 - e.z0));

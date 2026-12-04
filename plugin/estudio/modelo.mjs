@@ -6,7 +6,8 @@ import { lerTeam } from '../hub/lib/pipeline.mjs';
 import { motorDe } from '../hub/lib/motores.mjs';
 import { listarEvidencias } from '../hub/lib/evidencias.mjs';
 import { LENTES } from '../hub/lib/revisao.mjs';
-import { acaoDaAtividade, acaoDoEvento } from '../hub/lib/acao.mjs';
+import { acaoDaAtividade, acaoDoEvento, GENERICAS } from '../hub/lib/acao.mjs';
+import { lerParada, lerPausa } from '../hub/lib/freios.mjs';
 
 const NOME_MOTOR = { agy: 'agy', opencode: 'OpenCode' };
 
@@ -119,6 +120,29 @@ export function acaoAtual(ev, agora = Date.now()) {
   return null;
 }
 
+const FASES = new Set(['cota', 'permissao', 'pergunta', 'processo', 'resultado', 'sandbox', 'infra']);
+/**
+ * Tela do monitor da fábrica: os últimos passos da sessão atual, com a mesma ação segura do balão (nunca o título cru).
+ * Cada linha: { h: 'HH:MM:SS', tipo, texto?, falhou? }. tipo: editar|rodar|ler|buscar|web|ferramenta|negado|cutucada|relancado|erro|fim.
+ */
+export function telaDoAgente(ev, n = 6) {
+  const desde = ev.map((e) => e.tipo).lastIndexOf('inicio');
+  const raiz = ev[desde]?.cwd || '';
+  const out = [];
+  const por = (e, l) => { const h = /^\d\d:\d\d:\d\d$/.test(String(e.t || '').slice(11, 19)) ? String(e.t).slice(11, 19) : ''; const ult = out[out.length - 1]; if (ult && ult.tipo === l.tipo && ult.texto === l.texto && !!ult.falhou === !!l.falhou) ult.h = h; else out.push({ h, ...l }); };
+  for (let i = Math.max(desde, 0); i < ev.length; i++) {
+    const e = ev[i];
+    if (e.tipo === 'passo' && e.status !== 'pending') {
+      const a = acaoDoEvento(!e.ferramenta ? { ...e, ferramenta: ferramentaDoPasso(ev, i, desde) } : e, raiz);
+      if (a && a.tipo !== 'pensar') por(e, { tipo: a.texto === GENERICAS.ferramenta ? 'ferramenta' : a.tipo, texto: a.texto, ...(e.status === 'failed' ? { falhou: true } : {}) });
+    } else if (e.tipo === 'permissao' && e.decisao === 'negar') por(e, { tipo: 'negado' });
+    else if (e.tipo === 'cutucada' || e.tipo === 'relancado') por(e, { tipo: e.tipo });
+    else if (e.tipo === 'erro') por(e, { tipo: 'erro', texto: FASES.has(e.fase) ? e.fase : 'infra' });
+    else if (e.tipo === 'fim') por(e, { tipo: 'fim', texto: e.status === 'ok' ? 'ok' : 'outro' });
+  }
+  return out.slice(-n);
+}
+
 /** Por que o agente parou: cota | permissao | pergunta | infra, ou null se não parou. */
 export function bloqueioDe(ev, estado) {
   if (estado !== 'erro' && estado !== 'bloqueado') return null;
@@ -160,6 +184,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
       linhas: linhas.slice(-6), passos: st.ev.filter((e) => e.tipo === 'passo').length,
       acao: acaoAtual(st.ev, agora), bloqueadoPor: bloqueioDe(st.ev, st.estado), desde: st.sessao.inicio || null, ate: st.sessao.fim || null,
       negadas: st.ev.filter((e) => e.tipo === 'permissao' && e.decisao === 'negar').length,
+      tela: telaDoAgente(st.ev), cutucadas: st.ev.filter((e) => e.tipo === 'cutucada').length, relancados: st.ev.filter((e) => e.tipo === 'relancado').length,
       resumo: st.resultado ? { status: st.resultado.status, veredito: st.resultado.veredito || null, placar: st.resultado.placar || null, gaps: (st.resultado.gaps || []).length, texto: String(st.resultado.resumo || '').slice(0, 300) } : null,
     });
   };
@@ -241,7 +266,7 @@ export function demandas(repo) {
   const dir = join(repo, 'specs');
   return subdirs(dir).filter((s) => existsSync(join(dir, s, 'pipeline.json'))).map((s) => {
     const p = lerJson(join(dir, s, 'pipeline.json'));
-    return { slug: s, estado: p.estado, estagio: p.estagio, tentativa: p.tentativa_build, atualizado: p.atualizado, entregue: !!p.entrega };
+    return { slug: s, estado: p.estado, estagio: p.estagio, tentativa: p.tentativa_build, atualizado: p.atualizado, entregue: !!p.entrega, ...(p.espera_dono ? { esperaDono: true } : {}) };
   }).sort((a, b) => String(b.atualizado).localeCompare(String(a.atualizado)));
 }
 
@@ -258,5 +283,20 @@ export function detalheAgente(repo, slug, run, agente) {
     prompt: ler('prompt.md'),
     evidencias: listarEvidencias(base),
     sessao: (() => { try { return JSON.parse(ler('sessao.json') || '{}'); } catch { return {}; } })(),
+  };
+}
+
+/**
+ * Freios para a tela (SSE): parada geral ou dreno, pausa do hub e demandas paradas por área protegida. Só lê; o motivo é
+ * texto do dono ou do hub, nunca de agente. null quando nada está freado.
+ */
+export function freiosDaTela(repo, lista = demandas(repo), agora = Date.now()) {
+  const parada = lerParada(repo); const pausa = lerPausa(repo, agora);
+  const protegidas = lista.filter((d) => d.esperaDono && !d.entregue).map((d) => d.slug);
+  if (!parada && !pausa && !protegidas.length) return null;
+  return {
+    parada: parada ? { modo: ['dreno', 'imediata', 'parado'].includes(parada.modo) ? parada.modo : 'parado' } : null,
+    pausa: pausa ? { tudo: !!pausa.tudo, tipos: [...new Set(pausa.itens.map((i) => i.tipo))] } : null,
+    protegidas,
   };
 }

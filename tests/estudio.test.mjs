@@ -15,6 +15,10 @@ const FAKE = join(AQUI, 'fake-agy.mjs');
 // O Estúdio roda neste processo em vários testes: os terminais dele abrem o agy falso, nunca o agy real
 // (sem login, o real fica esperando e segura o teste).
 process.env.AGY_SDLC_AGY_BIN ||= `${process.execPath}|${FAKE}`;
+// A revisão cruzada usa o OpenCode quando ele está instalado: fora do rodar.mjs o teste chamaria o de verdade e a
+// revisão não passaria do estágio. Aqui ele nunca existe.
+const SEM_OPENCODE = join(tmpdir(), 'nao-existe', 'opencode');
+process.env.AGY_SDLC_OPENCODE_BIN = SEM_OPENCODE;
 
 function projeto(cenario = {}) {
   const repo = mkdtempSync(join(tmpdir(), 'agy-estudio-'));
@@ -29,7 +33,7 @@ function projeto(cenario = {}) {
   writeFileSync(join(repo, 'specs', 'todo', 'tarefas', 'dev-1.md'), '# dev-1\nArquivos seus (só este): index.html\n');
   writeFileSync(join(repo, 'specs', 'todo', 'tarefas', 'dev-2.md'), '# dev-2\nArquivos seus (só este): app.js\n');
   writeFileSync(join(repo, 'cenario.json'), JSON.stringify(cenario));
-  const env = { AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: join(repo, 'estado.json') };
+  const env = { AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, AGY_SDLC_OPENCODE_BIN: SEM_OPENCODE, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: join(repo, 'estado.json') };
   const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env: { ...process.env, ...env }, encoding: 'utf8' }).trim().split('\n').pop());
   return { repo, hub, env };
 }

@@ -1,5 +1,6 @@
 // Cena da fábrica: função pura que traduz o estado do Estúdio (SSE) no que o palco desenha. Roda no navegador e no node.
 import { emPortugues } from './textos.js';
+import { textoDaAcao } from './camada.js';
 
 /** Estações na ordem da esteira. */
 export const ESTACOES = ['entrada', 'build', 'integracao', 'revisao', 'e2e', 'docs', 'aprovacao', 'entrega', 'conserto'];
@@ -64,9 +65,66 @@ function caixasDe(g, antes) {
   return novas.filter((c) => !antes.emitidas.has(c.id));
 }
 
-const CONTAGENS = [['build', 'construindo'], ['integracao', 'integrando'], ['revisao', 'revisando'], ['e2e', 'testando'], ['docs', 'documentando'], ['aprovacao', 'conduzindo']];
+const CONTAGENS = [['build', 'construindo'], ['integracao', 'integrando'], ['revisao', 'revisando'], ['e2e', 'testando'], ['docs', 'documentando'], ['aprovacao', 'coordenando']];
 /** No E2E o hub só mantém o app no ar: não está integrando. */
 const semHubNoE2e = (agentes, estagio) => (estagio === 'e2e' ? agentes.filter((a) => a.chave !== 'hub') : agentes);
+const ACOES = new Set(['editar', 'rodar', 'ler', 'buscar', 'web', 'ferramenta']);
+/** Linhas do monitor no idioma da tela: a ação segura do servidor, ou um texto fixo por tipo. */
+export function telaNaLingua(tela, t) {
+  return (tela || []).map((l) => {
+    const texto = ACOES.has(l.tipo) ? textoDaAcao({ tipo: l.tipo, texto: l.texto || '' }, t)
+      : l.tipo === 'erro' ? t(`fab.tela.erro.${l.texto || 'infra'}`) : l.tipo === 'fim' ? t(`fab.tela.fim.${l.texto === 'ok' ? 'ok' : 'outro'}`) : t(`fab.tela.${l.tipo}`);
+    return { h: l.h, tipo: l.tipo, texto, ...(l.falhou ? { falhou: true } : {}) };
+  });
+}
+
+/** Estação de cada estágio do pipeline (e da entrega no fim). */
+export const ESTACAO_DO_ESTAGIO = { build: 'build', review: 'revisao', e2e: 'e2e', document: 'docs', aprovar: 'aprovacao', entrega: 'entrega' };
+/**
+ * Trilha da demanda: um passo por estágio (feito, atual, falhou ou próximo), com tentativas e falhas do histórico, e a
+ * entrega no fim. null sem demanda.
+ */
+export function trilhaDe(g, t = emPortugues) {
+  const estagios = g?.estagios || [];
+  if (!g?.slug || !estagios.length) return null;
+  const hist = g.historico || [];
+  const parou = ['bloqueado', 'esgotado'].includes(g.estado);
+  const atual = g.estado === 'concluido' ? estagios.length : estagios.indexOf(g.estagio);
+  const etapas = estagios.map((id, i) => {
+    const h = hist.filter((x) => x.estagio === id);
+    const falhas = h.filter((x) => x.resultado !== 'pass').length;
+    const estado = i < atual ? 'feito' : i === atual ? (parou ? 'falhou' : 'atual') : 'proximo';
+    const tentativas = id === 'build' ? Math.max(g.tentativa || 0, h.length) : h.length + (estado === 'atual' ? 1 : 0);
+    const detalhe = falhas ? t('fab.trilha.falhas', { n: falhas, total: Math.max(tentativas, falhas) }) : tentativas > 1 ? t('fab.trilha.tentativas', { n: tentativas }) : '';
+    return { id, nome: t(`fab.estacao.${ESTACAO_DO_ESTAGIO[id] || 'build'}`), estado, tentativas, falhas, detalhe };
+  });
+  etapas.push({ id: 'entrega', nome: t('fab.estacao.entrega'), estado: g.entrega ? 'feito' : 'proximo', tentativas: 0, falhas: 0, detalhe: '' });
+  return { slug: g.slug, etapas };
+}
+
+/** Freios no idioma da tela: placa da recepção, luz do rack e frase da legenda. null quando nada está freado. */
+export function freiosDe(f, t = emPortugues) {
+  if (!f) return null;
+  const protegidas = f.protegidas || [];
+  const subProtegidas = protegidas.length ? t('fab.freio.protegidas', { lista: protegidas.slice(0, 3).join(', ') + (protegidas.length > 3 ? '…' : '') }) : '';
+  if (f.parada) {
+    const dreno = f.parada.modo === 'dreno';
+    return { titulo: t(dreno ? 'fab.freio.dreno' : 'fab.freio.parada'), sub: t(dreno ? 'fab.freio.drenoSub' : 'fab.freio.paradaSub'), grave: !dreno, luz: dreno ? 'ambar' : 'vermelho', protegidas };
+  }
+  if (f.pausa) {
+    const tipo = f.pausa.tipos?.includes('limite') ? 'limite' : f.pausa.tipos?.includes('bloqueios') ? 'bloqueios' : 'dono';
+    return { titulo: t(f.pausa.tudo ? 'fab.freio.pausa' : 'fab.freio.pausaEntregas'), sub: t(`fab.freio.por.${tipo}`), grave: !!f.pausa.tudo, luz: f.pausa.tudo ? 'vermelho' : 'ambar', protegidas };
+  }
+  return protegidas.length ? { titulo: t('fab.freio.protegida'), sub: subProtegidas, grave: false, luz: null, protegidas } : null;
+}
+
+/** Por que o orquestrador espera o dono, no idioma da tela. */
+function esperaDe(estado, t) {
+  if (estado.nav?.pedido) return t('fab.espera.navegador');
+  if (estado.vez?.vez === 'voce' && estado.vez.slug) return t('fab.espera.demanda', { slug: estado.vez.slug });
+  return t('fab.espera.instrucao');
+}
+
 function legendaDe(agentes, parada, t) {
   const n = (f) => agentes.filter(f).length;
   const partes = CONTAGENS.map(([e, k]) => [k, n((a) => a.estacao === e && EM_ACAO.includes(a.status))]);
@@ -95,6 +153,7 @@ export function cenaDe(estado, anterior = null, t = emPortugues) {
       estacao: ESTACAO_DO_PAPEL[papel] || 'entrada', assento: null,
       status, bloqueadoPor: status === 'bloqueado' || status === 'falhou' ? no.bloqueadoPor || null : null,
       acao: EM_ACAO.includes(status) ? no.acao || null : null, noId: no.id,
+      tela: telaNaLingua(no.tela, t), ...(status === 'esperando_voce' && no.id === 'orq' ? { espera: esperaDe(estado, t) } : {}),
     };
   });
   const ocupados = sentar(agentes, antes ? anterior.agentes : []);
@@ -102,7 +161,8 @@ export function cenaDe(estado, anterior = null, t = emPortugues) {
 
   const conserto = demandas.filter((d) => d.estado === 'bloqueado' || d.estado === 'esgotado').map((d) => ({ slug: d.slug, motivo: d.estado }));
   const total = demandas.filter((d) => d.estado === 'rodando' && d.slug !== g.slug).length;
-  const fila = { total, mostradas: Math.min(total, FILA_MAX) };
+  const naFila = demandas.filter((d) => d.estado === 'rodando' && d.slug !== g.slug);
+  const fila = { total, mostradas: Math.min(total, FILA_MAX), itens: naFila.slice(0, 5).map((d) => ({ slug: d.slug, etapa: ESTACAO_DO_ESTAGIO[d.estagio] ? t(`fab.estacao.${ESTACAO_DO_ESTAGIO[d.estagio]}`) : '' })) };
   const assentos = (id) => (id === 'conserto' ? conserto.length : id === 'entrada' ? fila.mostradas : ocupados[id] ? Math.max(...ocupados[id]) + 1 : 0);
   const viva = demandas.some((d) => d.estado === 'rodando' || d.estado === 'aguardando_aprovacao');
   const parada = !viva && !agentes.some((a) => EM_ACAO.includes(a.status) || a.status === 'esperando_voce');
@@ -118,7 +178,10 @@ export function cenaDe(estado, anterior = null, t = emPortugues) {
       tentativa: g.tentativa || 0, estagio: g.estagio || null,
     },
     legenda: legendaDe(contados, parada, t),
+    trilha: trilhaDe(g, t), freios: freiosDe(estado.freios, t), textos: { fila: t('fab.fila.titulo'), filaVazia: t('fab.fila.vazia'), telaVazia: t('fab.tela.vazia') },
+    painel: { titulo: g.estagio ? t(`fab.estacao.${ESTACAO_DO_ESTAGIO[g.estagio] || 'build'}`) : '', rodada: (g.tentativa || 0) > 1 ? t('fab.painel.rodada', { n: g.tentativa }) : '' },
   };
+  if (cena.freios) cena.legenda = `${cena.freios.titulo}, ${cena.legenda}`;
   memorias.set(cena, {
     slug: g.slug, historico: (g.historico || []).length,
     runs: Object.fromEntries(g.nos.map((n) => [n.id, { run: n.run, estado: n.estado }])),
