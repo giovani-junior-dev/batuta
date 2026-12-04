@@ -7,6 +7,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { suaVez } from '../../estudio/painel-orq.mjs';
+import { lerRascunhos } from './batedor.mjs';
+import { exigeDono } from './aprovacao.mjs';
+import { FONTES_CAIXA, textoCaixa } from './batedor-caixa.mjs';
 import { lerPausa } from './freios.mjs';
 import { mascarar } from './mascarar.mjs';
 import { lerTeam } from './pipeline.mjs';
@@ -139,8 +142,12 @@ function alertasAbertos(repo, agora, ctx) {
 
 function doDono(repo, agora, ctx) {
   const porSlug = new Map(ctx.demandas().map((d) => [d.slug, d]));
-  return suaVez(repo, ctx.demandas()).map((i) => {
-    if (i.tipo === 'intent') return { tipo: 'intent_rascunho', gravidade: 'media', slug: i.slug, marca: '', titulo: i.titulo, detalhe: i.origem || '', desde: mtime(join(repo, 'intent', `${i.slug}.md`)) };
+  // F8: o rascunho do batedor já aparece como rascunho_batedor (fonte de batedor-caixa.mjs), não também como intent_rascunho.
+  let doBatedor = new Set();
+  try { doBatedor = new Set(lerRascunhos(repo).map((r) => r.slug)); } catch { /* sem rascunhos.json */ }
+  return suaVez(repo, ctx.demandas()).filter((i) => !(i.tipo === 'intent' && doBatedor.has(i.slug))).map((i) => {
+    // Intent de fora do dono (Origem/Sugestão): o link abre o Aprovar do Estúdio (o orquestrador não aprova esses).
+    if (i.tipo === 'intent') return { tipo: 'intent_rascunho', gravidade: 'media', slug: i.slug, marca: '', titulo: i.titulo, detalhe: i.foraDoEstudio ? textoCaixa('foraDoEstudio', {}, ctx.idioma) : i.origem || '', desde: mtime(join(repo, 'intent', `${i.slug}.md`)), ...(exigeDono(repo, i.slug) ? { link: `?slug=${i.slug}&aprovar=1` } : {}) };
     if (i.tipo === 'spec') return { tipo: 'spec_por_aprovar', gravidade: 'media', slug: i.slug, marca: '', titulo: i.titulo, desde: mtime(join(repo, 'specs', i.slug, 'SPEC.md')) };
     const d = porSlug.get(i.slug);
     return { tipo: 'entrega_protegida', gravidade: 'media', slug: i.slug, marca: d?.atualizado || '', detalhe: i.base, desde: d?.atualizado };
@@ -202,6 +209,10 @@ registrarFonte((repo) => {
   }
   return out;
 });
+
+// F8: rascunhos do batedor, entregas para conferir (o link abre o diálogo do batedor, com "Tudo certo" e "Achei um
+// problema") e o resumo do dia.
+for (const f of FONTES_CAIXA) registrarFonte(f);
 
 // F7: pausa dos freios em vigor, um item por motivo (limite do dia, bloqueios seguidos, verify da base). Média e sem
 // push: o V7 do vigia já avisa. lerPausa só lê (item vencido não entra; quem limpa o arquivo é o hub).

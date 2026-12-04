@@ -6,6 +6,7 @@ import { demandas, lerAusente, modoAutonomia, pendencias, PROTEGIDAS } from '../
 import { listarAlertas } from '../hub/lib/alertas.mjs';
 import { lerTeam } from '../hub/lib/pipeline.mjs';
 import { protegidosDaBranch } from '../hub/lib/freios.mjs';
+import { aprovadoPeloDono, exigeDono } from '../hub/lib/aprovacao.mjs';
 
 const ler = (arq) => { try { return readFileSync(arq, 'utf8'); } catch { return ''; } };
 // Mesma regra do hub: vale a primeira linha que começa com "Status:".
@@ -14,7 +15,7 @@ const status = (txt) => {
   return l ? (/^Status:\s*approved\b/i.test(l) ? 'approved' : 'draft') : 'sem-status';
 };
 const linha = (txt, rotulo) => (String(txt || '').split('\n').find((x) => x.startsWith(`${rotulo}:`)) || '').slice(rotulo.length + 1).trim();
-const titulo = (txt) => (String(txt || '').split('\n').find((x) => /^#\s/.test(x)) || '').replace(/^#\s+(Intent:\s*)?/i, '').trim();
+const titulo = (txt) => (String(txt || '').split('\n').find((x) => /^#\s/.test(x)) || '').replace(/^#\s+(Intent(?:\s*\([^)]*\))?:\s*)?/i, '').trim();
 
 /** O que depende do dono: intent em rascunho, SPEC por aprovar, entrega em branch protegida ou que toca área protegida. `lista`: demandas já lidas. */
 export function suaVez(repo, lista = demandas(repo)) {
@@ -29,6 +30,11 @@ export function suaVez(repo, lista = demandas(repo)) {
       const txt = ler(join(dir, nome));
       if (status(txt) !== 'approved') {
         itens.push({ slug, tipo: 'intent', titulo: titulo(txt), origem: linha(txt, 'Origem') || null, arquivo: `intent/${nome}` });
+        continue;
+      }
+      // F8: de fora do dono e aprovado sem o Estúdio: o dono confirma (Aprovar); o orquestrador não planeja.
+      if (exigeDono(repo, slug) && !aprovadoPeloDono(repo, slug)) {
+        itens.push({ slug, tipo: 'intent', titulo: titulo(txt), origem: linha(txt, 'Origem') || null, arquivo: `intent/${nome}`, foraDoEstudio: true });
         continue;
       }
       const spec = join(repo, 'specs', slug, 'SPEC.md');

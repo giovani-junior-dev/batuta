@@ -8,13 +8,14 @@
 // O vigia (F2) lê parada.json: paradaBloqueiaReligar diz quando não religar (no dreno, religa).
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { demandas, estagioRodando } from './ausente.mjs';
+import { demandas, estagioRodando, lerTrava } from './ausente.mjs';
 import { git } from './git.mjs';
 import { alertarRepo } from './alertas.mjs';
 import { criarIntentRascunho } from './gatilhos.mjs';
 import { limparWorktrees, prepararWorktree, raizWorktrees } from './worktrees.mjs';
 import { evento } from './pipeline.mjs';
 import { gravarJson, lerJson, lerJsonl } from './util.mjs';
+import { itensDaSecao, lerVisao } from './visao.mjs';
 
 /** Sempre protegidos: a configuração do time, as regras dos agentes (em qualquer pasta: subprojeto também tem) e a licença. */
 export const SEMPRE_PROTEGIDOS = ['.agy-sdlc/**', '**/.claude/**', '**/CLAUDE.md', '**/AGENTS.md', 'LICENSE*', 'COPYING*', 'NOTICE*', 'VISION.md'];
@@ -72,10 +73,46 @@ const lerTexto = (arq) => readFileSync(arq, 'utf8');
 const lerSeguro = (arq) => { try { return lerJson(arq, null); } catch { return null; } };
 const normCaminho = (p) => String(p).replace(/\\/g, '/').replace(/^\.\//, '');
 
-/** Padrões que valem no projeto: os sempre protegidos e os do team.json (texto não vazio). */
-export function protegidosDe(team) {
+/** Temas da seção "Áreas protegidas" da visão (VISION.md) e os globs de cada um. */
+export const TEMAS = {
+  auth: ['**/auth/**', '**/*auth*.*', '**/login/**', '**/session*/**'],
+  pagamentos: ['**/payment*/**', '**/*payment*.*', '**/billing/**', '**/checkout/**', '**/pagamento*/**', '**/stripe/**'],
+  migracoes: ['**/migrations/**', '**/migration/**', '**/migrate/**', '**/*.sql', '**/prisma/schema.prisma'],
+  infraestrutura: ['.github/**', '.gitlab-ci.yml', '**/Dockerfile*', '**/docker-compose*', '**/compose.y*ml', '**/*.tf', '**/terraform/**', '**/k8s/**', '**/helm/**', '**/infra/**'],
+  licenca: ['**/LICENSE*', '**/COPYING*', '**/NOTICE*'],
+};
+const APELIDOS = {
+  auth: ['auth', 'autenticacao', 'authentication', 'autenticacion', 'login'],
+  pagamentos: ['pagamentos', 'pagamento', 'payments', 'payment', 'pagos', 'billing', 'cobranca'],
+  migracoes: ['migracoes', 'migracao', 'migrations', 'migration', 'migraciones', 'banco de dados'],
+  infraestrutura: ['infraestrutura', 'infra', 'infrastructure', 'infraestructura', 'ci', 'deploy'],
+  licenca: ['licenca', 'license', 'licencia', 'licencas', 'licenses'],
+};
+const temaDe = (t) => {
+  const n = t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[.:;,]+$/, '').trim();
+  return Object.keys(APELIDOS).find((k) => APELIDOS[k].includes(n)) || null;
+};
+
+/**
+ * Globs das "Áreas protegidas" da visão: tema conhecido vira os globs dele; linha com cara de caminho (/, *, ., {)
+ * vale como glob; o resto (tema desconhecido, texto solto, glob inválido) fica de fora.
+ */
+export function areasDaVisao(visao) {
+  const out = [];
+  for (const item of itensDaSecao(visao?.secoes?.protegidas)) {
+    const tema = temaDe(item);
+    if (tema) { out.push(...TEMAS[tema]); continue; }
+    const g = item.split(/\s+[—–-]\s+|\s+#/)[0].trim();
+    if (/[/*.{]/.test(g) && !/\s/.test(g) && g.length <= 300 && !erroDoGlob(g)) out.push(g);
+  }
+  return [...new Set(out)];
+}
+
+/** Padrões que valem no projeto: os sempre protegidos, os do team.json (texto não vazio) e, com `repo`, os da visão. */
+export function protegidosDe(team, repo = null) {
   const doTime = Array.isArray(team?.protegidos) ? team.protegidos.filter((x) => typeof x === 'string' && x.trim()) : [];
-  return [...SEMPRE_PROTEGIDOS, ...doTime.filter((x) => !SEMPRE_PROTEGIDOS.includes(x))];
+  const daVisao = repo ? areasDaVisao(lerVisao(repo)) : [];
+  return [...new Set([...SEMPRE_PROTEGIDOS, ...doTime, ...daVisao])];
 }
 
 /**
@@ -100,10 +137,13 @@ export function protegidosTocados(arquivos, padroes) {
   return (arquivos || []).map(normCaminho).filter((a) => res.some((r) => r.test(a)));
 }
 
-/** Atalho: arquivos protegidos que a branch toca. Sem como comparar (ref sumiu) → null. */
-export function protegidosDaBranch(repo, base, branch, team) {
+/**
+ * Atalho: arquivos protegidos que a branch toca. Sem como comparar (ref sumiu) → null. As áreas da visão vêm do
+ * checkout principal (`raiz`; o padrão é o próprio `repo`), não da branch: a demanda não afrouxa a própria regra.
+ */
+export function protegidosDaBranch(repo, base, branch, team, raiz = repo) {
   const t = tocados(repo, base, branch);
-  return t === null ? null : protegidosTocados(t, protegidosDe(team));
+  return t === null ? null : protegidosTocados(t, protegidosDe(team, raiz));
 }
 
 /** Arquivos da tabela "Arquivos e donos" da SPEC (primeira coluna, sem crases). */
@@ -184,6 +224,11 @@ function pastasDeSessao(repo, so = null) {
     const runs = join(specs, slug, 'runs');
     for (const run of ls(runs)) for (const ag of ls(join(runs, run))) if (existsSync(join(runs, run, ag, 'sessao.json'))) out.push({ slug, dir: join(runs, run, ag) });
   }
+  // F8: as sessões do batedor (.agy-sdlc/batedor/runs/<rodada>/<area>) também contam nos limites do dia.
+  if (!so) {
+    const runs = join(repo, '.agy-sdlc', 'batedor', 'runs');
+    for (const run of ls(runs)) for (const ag of ls(join(runs, run))) if (existsSync(join(runs, run, ag, 'sessao.json'))) out.push({ slug: null, batedor: true, dir: join(runs, run, ag) });
+  }
   return out;
 }
 
@@ -195,13 +240,16 @@ function pastasDeSessao(repo, so = null) {
 function sessoes(repo) {
   const out = [];
   const vivo = new Map();
-  for (const { slug, dir } of pastasDeSessao(repo)) {
+  for (const { slug, dir, batedor } of pastasDeSessao(repo)) {
     const s = lerSeguro(join(dir, 'sessao.json'));
     if (!s?.inicio) continue;
     let fim = s.fim ? Date.parse(s.fim) : null;
     if (fim === null) {
-      if (!vivo.has(slug)) vivo.set(slug, estagioRodando(repo, slug));
-      if (!vivo.get(slug)) fim = Math.max(mtime(join(dir, 'sessao.json')), mtime(join(dir, 'eventos.jsonl')));
+      // Sessão do batedor viva = a rodada (rodada.lock) está viva.
+      if (batedor && !vivo.has(':batedor')) vivo.set(':batedor', !!lerTrava(join(repo, '.agy-sdlc', 'batedor', 'rodada.lock'))?.vivo);
+      const chave = batedor ? ':batedor' : slug;
+      if (!vivo.has(chave)) vivo.set(chave, estagioRodando(repo, slug));
+      if (!vivo.get(chave)) fim = Math.max(mtime(join(dir, 'sessao.json')), mtime(join(dir, 'eventos.jsonl')));
     }
     out.push({ inicio: Date.parse(s.inicio), fim });
   }
@@ -541,7 +589,7 @@ export function estadoFreios(repo, team, agora = Date.now()) {
   revisarLimites(repo, team, agora);
   const uso = usoDoDia(repo, agora, fusoDe(team));
   return {
-    protegidos: { sempre: SEMPRE_PROTEGIDOS, projeto: protegidosDe(team).filter((x) => !SEMPRE_PROTEGIDOS.includes(x)) },
+    protegidos: { sempre: SEMPRE_PROTEGIDOS, projeto: protegidosDe(team).filter((x) => !SEMPRE_PROTEGIDOS.includes(x)), visao: areasDaVisao(lerVisao(repo)) },
     limites: limitesDe(team), uso, pausa: lerPausa(repo, agora), parada: lerParada(repo), andamento: emAndamento(repo),
   };
 }

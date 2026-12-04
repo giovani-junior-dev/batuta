@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cacheado, contar, horaDeAvisar, itensDoProjeto, LIMITES, normalizar, ordenar, paraAvisar, registrarFonte } from '../plugin/hub/lib/caixa.mjs';
 import { listarProjetos, registrarProjeto, removerProjeto } from '../plugin/hub/lib/projetos.mjs';
+import { aprovarIntent } from '../plugin/hub/lib/aprovacao.mjs';
 import { avisarCaixa, caixaDeTodos, caixaJaAvisou, marcarVisto } from '../plugin/estudio/caixa-portal.mjs';
 import { criarVigia } from '../plugin/estudio/vigia-portal.mjs';
 
@@ -114,7 +115,7 @@ test('G3: pergunta e cota fecham quando o agente segue (evento depois do alerta,
 test('entrega protegida, SPEC por aprovar e intent em rascunho (os de painel-orq.mjs)', () => {
   const repo = projeto('dono');
   intent(repo, 'rascunho', 'draft', 'Checkout novo');
-  intent(repo, 'aprovado', 'approved');
+  intent(repo, 'aprovado', 'approved'); aprovarIntent(repo, 'aprovado');
   mkdirSync(join(repo, 'specs', 'aprovado'), { recursive: true });
   writeFileSync(join(repo, 'specs', 'aprovado', 'SPEC.md'), '# SPEC\nStatus: draft\n');
   demanda(repo, 'pronta', 'concluido', { base: 'main' });
@@ -124,7 +125,7 @@ test('entrega protegida, SPEC por aprovar e intent em rascunho (os de painel-orq
   assert.equal(i.gravidade, 'media'); assert.equal(i.titulo, 'Checkout novo'); assert.equal(i.id, 'intent_rascunho:rascunho:');
   assert.ok(i.desde, 'desde = data do arquivo');
   assert.equal(um(repo, 'entrega_protegida').detalhe, 'main');
-  intent(repo, 'rascunho', 'approved');
+  intent(repo, 'rascunho', 'approved'); aprovarIntent(repo, 'rascunho');
   writeFileSync(join(repo, 'specs', 'aprovado', 'SPEC.md'), '# SPEC\nStatus: approved\n');
   demanda(repo, 'pronta', 'concluido', { base: 'main', entrega: { pr: 2 } });
   assert.deepEqual(tipos(repo), []);

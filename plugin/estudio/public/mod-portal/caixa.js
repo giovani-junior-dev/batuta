@@ -12,7 +12,7 @@
       'g.alta': 'urgente', 'g.media': 'importante', 'g.baixa': 'quando der',
       'tipo.pedido_navegador': 'pedido no navegador', 'tipo.bloqueada': 'demanda bloqueada', 'tipo.esgotada': 'tentativas esgotadas', 'tipo.pergunta_agente': 'agente numa pergunta',
       'tipo.cota_sem_reserva': 'cota sem motor reserva', 'tipo.entrega_protegida': 'entrega espera o seu OK', 'tipo.spec_por_aprovar': 'SPEC por aprovar', 'tipo.intent_rascunho': 'intent em rascunho',
-      'tipo.vigia': 'vigia sem solução', 'tipo.sugestao': 'sugestão da revisão', 'tipo.pausa': 'pausa', 'tipo.rascunho_batedor': 'rascunho do batedor', 'tipo.conferir_entrega': 'conferir entrega', 'tipo.outro': 'item',
+      'tipo.vigia': 'vigia sem solução', 'tipo.sugestao': 'sugestão da revisão', 'tipo.pausa': 'pausa', 'tipo.rascunho_batedor': 'rascunho do batedor', 'tipo.conferir_entrega': 'conferir entrega', 'tipo.resumo_dia': 'resumo do dia', 'tipo.outro': 'item',
     },
     en: {
       botao: 'Inbox', titulo: 'Inbox', fechar: 'Close', vazio: 'Nothing is waiting for you right now.', abrir: 'Open', visto: 'Seen', jaVisto: 'seen',
@@ -20,7 +20,7 @@
       'g.alta': 'urgent', 'g.media': 'important', 'g.baixa': 'when you can',
       'tipo.pedido_navegador': 'browser request', 'tipo.bloqueada': 'demand blocked', 'tipo.esgotada': 'attempts exhausted', 'tipo.pergunta_agente': 'agent on a question',
       'tipo.cota_sem_reserva': 'quota with no backup engine', 'tipo.entrega_protegida': 'delivery awaits your OK', 'tipo.spec_por_aprovar': 'SPEC to approve', 'tipo.intent_rascunho': 'draft intent',
-      'tipo.vigia': 'watch could not fix', 'tipo.sugestao': 'review suggestion', 'tipo.pausa': 'pause', 'tipo.rascunho_batedor': 'scout draft', 'tipo.conferir_entrega': 'check delivery', 'tipo.outro': 'item',
+      'tipo.vigia': 'watch could not fix', 'tipo.sugestao': 'review suggestion', 'tipo.pausa': 'pause', 'tipo.rascunho_batedor': 'scout draft', 'tipo.conferir_entrega': 'check delivery', 'tipo.resumo_dia': 'daily summary', 'tipo.outro': 'item',
     },
     es: {
       botao: 'Bandeja de entrada', titulo: 'Bandeja de entrada', fechar: 'Cerrar', vazio: 'Nada te espera ahora.', abrir: 'Abrir', visto: 'Visto', jaVisto: 'visto',
@@ -28,7 +28,7 @@
       'g.alta': 'urgente', 'g.media': 'importante', 'g.baixa': 'cuando puedas',
       'tipo.pedido_navegador': 'pedido en el navegador', 'tipo.bloqueada': 'demanda bloqueada', 'tipo.esgotada': 'intentos agotados', 'tipo.pergunta_agente': 'agente en una pregunta',
       'tipo.cota_sem_reserva': 'cuota sin motor de reserva', 'tipo.entrega_protegida': 'entrega espera tu OK', 'tipo.spec_por_aprovar': 'SPEC por aprobar', 'tipo.intent_rascunho': 'intent en borrador',
-      'tipo.vigia': 'vigía sin solución', 'tipo.sugestao': 'sugerencia de la revisión', 'tipo.pausa': 'pausa', 'tipo.rascunho_batedor': 'borrador del explorador', 'tipo.conferir_entrega': 'revisar entrega', 'tipo.outro': 'ítem',
+      'tipo.vigia': 'vigía sin solución', 'tipo.sugestao': 'sugerencia de la revisión', 'tipo.pausa': 'pausa', 'tipo.rascunho_batedor': 'borrador del explorador', 'tipo.conferir_entrega': 'revisar entrega', 'tipo.resumo_dia': 'resumen del día', 'tipo.outro': 'ítem',
     },
   };
   // Idioma: o escolhido no Estúdio (mesma origem); sem escolha, o do navegador (pt, en ou es); senão inglês.

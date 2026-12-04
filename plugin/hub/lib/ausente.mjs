@@ -9,6 +9,7 @@ import { gravarJson, lerJson } from './util.mjs';
 import { lerParada, lerPausa, protegidosDaBranch } from './freios.mjs';
 import { lerTeam } from './pipeline.mjs';
 import { git } from './git.mjs';
+import { aprovadoPeloDono, exigeDono } from './aprovacao.mjs';
 
 export const arqAusente = (repo) => join(repo, '.agy-sdlc', 'ausente.json');
 // Autonomia do plano (dono presente): SPEC aprovada autoriza conduzir o plano inteiro sem pedir licença.
@@ -60,6 +61,8 @@ export function semPipeline(repo) {
     const slug = nome.slice(0, -3);
     if (existsSync(join(repo, 'specs', slug, 'pipeline.json'))) continue;
     if (!aprovado(ler(join(dir, nome)))) continue;
+    // Intent de fora do dono aprovado sem passar pelo Estúdio espera o dono (Aprovar), não o orquestrador.
+    if (exigeDono(repo, slug) && !aprovadoPeloDono(repo, slug)) continue;
     const arqSpec = join(repo, 'specs', slug, 'SPEC.md');
     lista.push({ slug, spec: !existsSync(arqSpec) ? 'falta' : aprovado(ler(arqSpec)) ? 'approved' : 'draft' });
   }

@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { mascarar } from './mascarar.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
 
-const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document' };
+const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document', batedor: 'sdlc-batedor' };
 
 function validarResultado(arq, papel) {
   if (!existsSync(arq)) return { ok: false, motivo: 'resultado.json nao existe' };
@@ -21,6 +21,7 @@ function validarResultado(arq, papel) {
   if ((papel === 'reviewer' || papel === 'tester') && r.status === 'ok' && !['aprovado', 'reprovado'].includes(r.veredito)) {
     return { ok: false, motivo: 'campo veredito ausente ou invalido' };
   }
+  if (papel === 'batedor' && r.status === 'ok' && !Array.isArray(r.achados)) return { ok: false, motivo: 'campo achados ausente ou invalido' };
   return { ok: true, resultado: r };
 }
 

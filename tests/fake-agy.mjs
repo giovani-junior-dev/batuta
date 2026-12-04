@@ -1,7 +1,8 @@
 // agy falso: fala ACP por stdio como o `agy acp`, para testar o hub sem cota.
 // Cenário em FAKE_AGY_CENARIO (JSON): { "review": ["reprovado","aprovado"], "e2e": ["aprovado"],
 //   "lentes": { "seguranca": { "veredito", "gaps", "sugestoes" } }, "mudo_lente": { "testes": 2 } (sessões sem resultado),
-//   "cair_dev": 1 (cai na 1a chamada de dev), "sem_resultado_reviewer": true, "dono_gap": "dev-2" }
+//   "cair_dev": 1 (cai na 1a chamada de dev), "sem_resultado_reviewer": true, "dono_gap": "dev-2",
+//   "batedor": { "<area>": [achados] }, "batedor_achados": [achados], "batedor_notas": ["..."] }
 // Estado entre processos em FAKE_AGY_ESTADO (arquivo JSON com contadores).
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { contarFake, lerEstadoFake } from './estado-fake.mjs';
@@ -60,6 +61,7 @@ async function prompt(sid, texto) {
   }
   else if (/^# Teste end-to-end/m.test(texto)) { papel = 'tester'; s.mudo = !!cenario.sem_resultado_tester && contar('tester_sessao') <= cenario.sem_resultado_tester; }
   else if (/^# Documentação/m.test(texto)) { papel = 'document'; s.wt = extrair(texto, /Pasta \(integração\): ([^\n]+)/); }
+  else if (/^# Batedor/m.test(texto)) { papel = 'batedor'; s.area = extrair(texto, /^# Batedor \(área: ([^)]+)\)/m); contar(`batedor:${s.area}`); }
   s.papel = papel;
 
   if (papel === 'dev' && /^# Tarefa de dev/m.test(texto)) {
@@ -123,6 +125,8 @@ async function prompt(sid, texto) {
       const v = (cenario.e2e || ['aprovado'])[contar('e2e') - 1] || 'aprovado';
       r = { ...r, veredito: v, placar: v === 'aprovado' ? '3/3' : '2/3', criterios: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', observado: 'fake' }], gaps: v === 'aprovado' ? [] : [{ dono: 'dev-1', descricao: 'A1 falhou', passos: 'abrir' }], console_erros: [], ...(cenario.licoes_tester ? { licoes: cenario.licoes_tester } : {}) };
     }
+    // Batedor: achados por área (cenario.batedor[area]) ou os mesmos em toda área (cenario.batedor_achados).
+    if (papel === 'batedor') r = { ...r, area: s.area, achados: cenario.batedor?.[s.area] ?? cenario.batedor_achados ?? [], notas: cenario.batedor_notas || [] };
     if (papel === 'document') {
       mkdirSync(join(s.wt, 'docs'), { recursive: true });
       writeFileSync(join(s.wt, 'docs', 'progress.md'), '# Progresso\n\n- fake\n');

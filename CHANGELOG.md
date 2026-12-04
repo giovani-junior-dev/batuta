@@ -2,6 +2,23 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.42.0] - 2026-12-04
+
+### Adicionado
+- **Visão do projeto.** `VISION.md` na raiz, com objetivos, usuários, princípios, arquitetura, fora do escopo, barra de qualidade e áreas protegidas. O Estúdio tem um editor com prévia das seções, e o `adopt` cria o modelo.
+  - As áreas protegidas da visão somam às dos freios; temas como auth, pagamentos e migrações viram padrões de arquivo.
+  - O plano confere o intent contra a visão, e a lente de arquitetura da revisão recebe a seção Arquitetura.
+- **Batedor nível 1, desligado por padrão.** Um agente só de leitura percorre o projeto por áreas (segurança, testes, arquitetura, desempenho, bugs, experiência, documentação, dependências) e propõe trabalho como **intents em rascunho**. Nada roda sem você aprovar.
+  - Liga em `team.json` → `batedor`. Roda quando a fila de intents fica curta e o intervalo vence, nunca em pausa, parada ou dreno, e conta nos limites do dia.
+  - Achado sem evidência `arquivo:linha` real cai. O que você recusa não volta, nem com outro título.
+  - Botão "Rodar batedor" e cartão com a última rodada no Estúdio.
+- **Conferência por amostragem.** Parte das entregas automáticas (e toda entrega que tocou área protegida) vira item na caixa para você conferir: "Tudo certo" ou "Achei um problema", que vira intent em rascunho.
+- **Resumo do dia** em `.agy-sdlc/resumos/`, com entregas, reprovações, lições novas e o que espera você; vai à caixa e ao aviso.
+
+### Alterado
+- **Intent que não foi escrito por você só roda com o seu "Aprovar".** Rascunhos do batedor, gatilhos e sugestões da revisão aparecem em "Rascunhos esperando você", no Estúdio e na caixa. O orquestrador não consegue aprovar nenhum deles.
+  - Intent aprovado fora do Estúdio (editando o arquivo ou pelo chat) aparece como "aprovado fora do Estúdio: confirme" e espera você, sem travar o modo ausente. No terminal, `agy-hub intent --aprovar <slug>` (só o dono).
+
 ## [0.41.0] - 2026-12-03
 
 ### Adicionado

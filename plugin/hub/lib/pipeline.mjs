@@ -35,6 +35,10 @@ export const TEAM_PADRAO = {
   // Freios (freios.mjs): área protegida só o dono entrega (soma aos sempre protegidos); limites do dia, 0 = sem limite.
   protegidos: [],
   limites: { demandas_dia: 0, entregas_auto_dia: 0, sessoes_dia: 0, horas_agente_dia: 0 },
+  // Batedor (batedor.mjs): propõe trabalho como intent em rascunho, guiado pela visão. Desligado por padrão.
+  batedor: { ativo: false, fila_min: 2, intervalo_h: 6, areas_por_rodada: 2, max_por_rodada: 3 },
+  // Conferência humana (batedor-caixa.mjs): fração das entregas automáticas que vai à caixa para o dono conferir.
+  amostragem: 0.1,
 };
 
 export function lerTeam(repo) {
@@ -50,6 +54,7 @@ export function lerTeam(repo) {
     revisao: { ...TEAM_PADRAO.revisao, ...(t.revisao || {}) },
     protegidos: Array.isArray(t.protegidos) ? t.protegidos : [],
     limites: { ...TEAM_PADRAO.limites, ...(t.limites || {}) },
+    batedor: { ...TEAM_PADRAO.batedor, ...(t.batedor && typeof t.batedor === 'object' ? t.batedor : {}) },
   };
 }
 

@@ -1,0 +1,23 @@
+.bat-botao { position: relative; }
+.bat-botao.bat-pendente::after { content: attr(data-n); position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 999px; background: var(--destaque); color: #0b0f14; font: 700 9.5px/14px "IBM Plex Sans", system-ui, sans-serif; text-align: center; }
+.bat-dialogo { width: min(760px, calc(100vw - 32px)); }
+.bat-dialogo form { max-height: calc(100vh - 48px); overflow-y: auto; }
+.bat-estado { display: grid; gap: 2px; min-width: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.bat-estado p { margin: 0; }
+.bat-cartao { display: grid; gap: 6px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--borda-forte); background: rgba(20, 26, 34, .7); font-size: 13px; }
+.bat-cartao h3 { margin: 0; font: 600 13px/1.3 "IBM Plex Sans", system-ui, sans-serif; color: var(--texto-2); }
+.bat-cartao p { margin: 0; overflow-wrap: anywhere; }
+.bat-quando, .bat-dado { color: var(--mut); font-size: 12px; }
+.bat-rodando { color: var(--laranja-claro); }
+.bat-areas { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.bat-areas li { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.bat-lista li > div:first-child { display: grid; gap: 2px; min-width: 0; }
+.bat-titulo { overflow-wrap: anywhere; }
+.bat-conf { flex-wrap: wrap; }
+.bat-problema { flex-basis: 100%; display: grid; gap: 6px; }
+.bat-problema[hidden] { display: none; }
+.bat-resumo { margin: 0; max-height: 260px; overflow: auto; padding: 10px; border-radius: 8px; border: 1px solid var(--borda); background: #10151c; color: var(--texto-2); font: 12px/1.5 "IBM Plex Mono", ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 520px) { .bat-dialogo .bat-lista li { flex-direction: column; align-items: stretch; } .bat-dialogo .bat-lista li .botao { align-self: flex-start; } }
+.bat-ler { flex-basis: 100%; }
+.bat-ler summary { cursor: pointer; color: var(--mut); font-size: 12px; }
+.bat-ler pre { margin-top: 6px; }

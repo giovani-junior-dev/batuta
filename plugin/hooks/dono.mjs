@@ -1,6 +1,7 @@
 // "Só o dono", aplicado pelo código (freios, F7). Os hooks do orquestrador usam estas regras:
 // - Edit/Write: .agy-sdlc/pausa.json e parada.json nunca; no team.json, as chaves do dono (protegidos, limites, fuso,
-//   autonomia) não mudam pela mão do orquestrador. O resto do team.json (verify, run...) continua dele.
+//   autonomia; da F8: batedor, amostragem, resumo_diario) não mudam pela mão do orquestrador. VISION.md e
+//   .agy-sdlc/batedor/ também não (o dono edita a visão pelo Estúdio; o batedor é do hub). O resto do team.json continua dele.
 // - Bash/PowerShell: o orquestrador não roda os comandos do dono no hub: `retomar` sem slug (tira pausa e parada),
 //   `freios --limites/--protegidos`, `autonomia --modo` e `entregar ... --confirmado` (em qualquer modo: o dono entrega
 //   pelo botão do Estúdio ou pelo terminal dele). Também não mexe em pausa.json, parada.json e ausente.json nem grava no
@@ -10,7 +11,7 @@
 //   e o hub em posição de comando (lista de permitidos), sem envelope (-c, iex, crase, $(...), [Tipo]::...).
 // O dono usa o Estúdio (painel Freios) e o portal, por HTTP, ou o próprio terminal: hook só vale dentro da sessão do Claude.
 // Não é sandbox: barra o caminho óbvio, e o que escapar (um script que grava o arquivo) fica no registro de eventos.
-export const CHAVES_DO_DONO = ['protegidos', 'limites', 'fuso', 'autonomia'];
+export const CHAVES_DO_DONO = ['protegidos', 'limites', 'fuso', 'autonomia', 'batedor', 'amostragem', 'resumo_diario'];
 // O nome solto basta: `cd .agy-sdlc && rm pausa.json` não cita a pasta no mesmo trecho.
 const ARQ_FREIOS = /\b(pausa|parada|ausente)\.json\b/i;
 // Na pasta .agy-sdlc, nada destrutivo pelo shell (com ou sem glob): o hub e o dono mexem lá.
@@ -138,6 +139,29 @@ export function citaAgy(texto) {
 }
 const AGY = { test: citaAgy };
 
+/**
+ * F8: o texto cita o VISION.md? Pelo nome (também com aspas vazias ou barra invertida no meio) ou por curinga num
+ * segmento que casa com ele (`VIS*`, `V?SION.md`, `*.md`, `{VISION,x}.md`), com as mesmas regras de citaAgy.
+ */
+export function citaVisao(texto) {
+  const s = String(texto || '').replace(/""|''/g, '');
+  // O nome conta em qualquer lugar do texto (dentro de -c "...", require('...')), na raiz: `./`, `../` e `.\` sim;
+  // numa subpasta (`docs/VISION.md`), não.
+  const NOME = /(?<![\w.-])(?<![\w-][\\/])vision\.md\b/i;
+  if (NOME.test(s) || NOME.test(s.replace(/\\(?![\\/])/g, ''))) return true;
+  const foraDasAspas = s.replace(/"([^"]*)"|'([^']*)'/g, (m, a, b) => (a ?? b).replace(/[*?[\]{}]/g, '#'));
+  for (const tok of foraDasAspas.split(/[\s;&|<>()="'`]+/)) {
+    for (const v of new Set([tok, tok.replace(/\\(?![\\/])/g, '')])) {
+      const segs = v.split(/[\\/]+/);
+      // Curinga só na raiz do caminho (`VIS*`, `./*.md`, `../V?SION.md`): `dist/*` não chega ao VISION.md da raiz.
+      if (segs.slice(0, -1).some((x) => x && x !== '.' && x !== '..')) continue;
+      const re = globDoSegmento(segs[segs.length - 1]);
+      if (re && re.test('VISION.md')) return true;
+    }
+  }
+  return false;
+}
+
 /** Sobe pasta: `..` seguido de separador, aspas, espaço, ; & | ) ou fim (`main...HEAD` não conta). */
 const SOBE = /\.\.([\\/"'\s;&|)]|$)/;
 
@@ -264,6 +288,7 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
   if (ARQ_FREIOS.test(cmd)) return 'pausa.json, parada.json e ausente.json são do hub e do dono: leia com `HUB freios` ou `HUB ausente --status`; só o dono retoma (Estúdio → Freios).';
   // As rotas do dono no Estúdio e no portal, e os arquivos com os tokens deles.
   if (/\/api\/freios\//i.test(cmd) || /\b(estudio-servidor|portal)\.json\b/i.test(cmd)) return 'as rotas de freios e o token do Estúdio/portal são do dono (ele usa o painel Freios ou o portal no navegador).';
+  if (/\/api\/(batedor|visao|intent)\b/i.test(cmd)) return 'as rotas do batedor, da visão e dos intents no Estúdio são do dono (botões Batedor e Visão). Leia com `HUB batedor --status` e `HUB visao`.';
   // Cita a pasta fora dos worktrees, ou chega nela pelo cwd, por cd ou por `..`. Com `..` que não dá para seguir
   // (variável, ~), conta se o comando cita a .agy-sdlc, inclusive o worktree: não se sabe onde o `..` termina.
   const porCaminho = tocaPorCaminho(cmd, cwdRel, pastasWt);
@@ -281,15 +306,48 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
     if (estranho) return `a pasta .agy-sdlc é do hub e do dono: lá só leitores (cat, type, Get-Content, ls, grep, rg, head, tail, jq, wc...) e o HUB; \`${estranho.nome}\` não está na lista.`;
     if (alvos.some((a) => AGY.test(semWorktrees(a, pastasWt)) || ((entraNaPasta || porCaminho === true) && !/^([a-z]:)?[\\/]/i.test(a)) || (SOBE.test(a) && porCaminho !== false))) return 'a pasta .agy-sdlc é do hub e do dono: nada se grava nela por redirecionamento.';
   }
+  // F8: VISION.md é do dono (Estúdio → Visão). Comando que o cita (pelo nome ou por glob que casa com ele), fora dos
+  // worktrees do time, segue a regra da .agy-sdlc: só leitores, git que lê e o HUB, sem envelope nem redirecionamento.
+  if (citaVisao(fora)) {
+    const envelope = ENVELOPES.find(([re]) => re.test(cmd));
+    if (envelope) return `VISION.md é do dono: ${envelope[1]} não passa num comando que o cita. Leia com cat, grep ou \`HUB visao\`; ele edita pelo Estúdio (botão Visão).`;
+    const estranho = comandosEmPosicao(cmd).find((c) => !leitor(c) && !gitLeitor(c) && !NAVEGA.has(c.nome) && !ehHub(c));
+    if (estranho) return `VISION.md é do dono: num comando que o cita só passam leitores (cat, type, Get-Content, grep, head...), git que lê e o HUB; \`${estranho.nome}\` não está na lista.`;
+    if (alvos.some((a) => citaVisao(a))) return 'VISION.md é do dono: nada se grava nele por redirecionamento. Ele edita pelo Estúdio (botão Visão).';
+  }
+  // F8: nome de alvo montado na hora (`VIS$X.md`, `VIS%A%.md`, `"VIS"ION.md`) esconde o VISION.md do citaVisao. Comando
+  // que cita um .md não redireciona para alvo com $, %, crase ou aspas no meio do nome.
+  if (/\.md\b/i.test(cmd)) {
+    const montados = [...cmd.matchAll(/\d*>>?\s*([^\s;&|]+)/g)].map((m) => m[1]).filter((a) => !/^&\d+$/.test(a) && !/^(\/dev\/null|\$null|nul)$/i.test(a));
+    if (montados.some((a) => /[$%`]/.test(a) || /["']/.test(a.replace(/^(["'])([^"']*)\1$/, '$2')))) return 'redirecionamento para um nome montado na hora ($, %, crase ou aspas no meio) não passa num comando que cita .md: escreva o nome do arquivo por extenso (o VISION.md é do dono).';
+  }
+  // F8: intent se escreve com Edit/Write (o hook confere a linha Status dos que vieram de fora do dono), nunca pelo shell.
+  const INTENT = /(^|[\s"'=/\\])intent[\\/]/i;
+  // Também os caminhos que escrevem sem verbo de shell: código inline (node/python/deno/bun -e/-c/eval), chamada .NET
+  // [Tipo]::, git apply/am/merge (aplicam patch nos arquivos) e entrar na pasta (cd intent; depois o nome sai solto).
+  // `run` (bun/deno run arquivo.ts) executa um arquivo, não código inline: fica de fora.
+  const INLINE = /\b(node|nodejs|python[\d.]*|py|deno|bun)(\.exe)?\b[^;&|\n]*?\s(-e|-c|-p|--eval|--print|eval)\b/i;
+  // Entrar na pasta: o destino do cd, com os `..` resolvidos, é intent/ ou algo abaixo dela (`cd intent/..` volta à raiz).
+  const ENTRA = [...cmd.matchAll(/(?:^|[;&|(\s])(?:cd|pushd|set-location|sl|chdir)\s+["']?([^\s;&|"')]+)/gi)].some((m) => /^intent(\/|$)/i.test(normalizar(m[1])));
+  if (ENTRA) return 'intent/ não se edita pelo shell (nem entrando na pasta): use Edit/Write. Intent com Origem/Sugestão só o dono aprova (Estúdio → Batedor → Aprovar).';
+  if (INTENT.test(fora) && (INLINE.test(cmd) || /\[[\w.]+\]::/.test(cmd) || /\bgit\b[^;&|\n]*\b(apply|am|merge)\b/i.test(cmd))) {
+    return 'intent/ não se grava pelo shell (código inline, [Tipo]::, git apply/am/merge): use Edit/Write. Intent com Origem/Sugestão só o dono aprova (Estúdio → Batedor → Aprovar).';
+  }
+  if (INTENT.test(fora) && (verbos.length || alvos.some((a) => INTENT.test(` ${a}`)) || ENVELOPES.some(([re, nome]) => /-i|reescreve/.test(nome) && re.test(cmd)))) {
+    return 'intent/ não se grava pelo shell: use Edit/Write. Intent com Origem/Sugestão só o dono aprova (Estúdio → Batedor → Aprovar).';
+  }
   if (/team\.json/i.test(cmd) && (verbos.length || alvos.some((a) => /team\.json$/i.test(a)))) {
     return 'o team.json não se grava pelo shell: protegidos, limites, fuso e autonomia são do dono (Estúdio → Freios); o resto, edite com Edit.';
   }
   for (const trecho of cmd.split(/[;&|\n]+/)) {
     if (!/agy-hub|\bHUB\b/.test(trecho)) continue;
     const t = palavras(trecho);
-    const i = t.findIndex((p) => ['retomar', 'entregar', 'freios', 'autonomia'].includes(p));
+    const i = t.findIndex((p) => ['retomar', 'entregar', 'freios', 'autonomia', 'batedor', 'intent'].includes(p));
     if (i < 0) continue;
     const resto = t.slice(i + 1);
+    // F8: rodada à mão dispensa ativo, fila e intervalo: é do dono (botão Rodar batedor). A agendada confere tudo.
+    if (t[i] === 'intent' && resto.includes('--aprovar')) return '`intent --aprovar` é do dono: intent de fora dele (gatilho, revisão, batedor) só ele aprova, no Estúdio (Batedor → Aprovar) ou no terminal dele.';
+    if (t[i] === 'batedor' && resto.includes('--rodar') && !resto.includes('--agendado')) return '`batedor --rodar` à mão é do dono (Estúdio → Batedor → Rodar batedor). Você pode ver o estado com `batedor --status`; a rodada agendada (`--rodar --agendado`) só roda se o dono ligou o batedor.';
     if (t[i] === 'retomar' && posicionais(resto) === 0) return '`retomar` sem demanda tira a pausa e a parada geral: só o dono faz (Estúdio → Freios → Retomar, ou o terminal dele). Avise-o com o motivo.';
     if (t[i] === 'freios' && resto.some((p) => /^--(limites|protegidos)\b/.test(p))) return 'limites e áreas protegidas são do dono: ele edita no Estúdio (Freios) ou no terminal dele.';
     if (t[i] === 'autonomia' && resto.some((p) => /^--modo\b/.test(p))) return 'trocar o modo de autonomia é do dono: ele roda no terminal dele.';
