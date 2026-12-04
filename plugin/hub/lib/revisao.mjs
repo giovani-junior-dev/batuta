@@ -199,6 +199,16 @@ export function sugestaoParaIntent(repo, slug, id) {
   return { criado: r.criado, slug: r.slug };
 }
 
+/** Marca a sugestão como usada por um intent criado por outro caminho (batedor). Devolve true se marcou. */
+export function marcarSugestao(repo, slug, id, intent) {
+  const itens = listarSugestoes(repo, slug);
+  const s = itens.find((x) => x.id === id);
+  if (!s || s.intent) return false;
+  s.intent = intent;
+  gravarJson(arqSugestoes(repo, slug), { ...lerJson(arqSugestoes(repo, slug), { slug }), itens });
+  return true;
+}
+
 // ---------------------------------------------------------------- configuração (diálogo Time)
 export const configRevisao = (team) => ({ ...team.revisao, lentes: lentesDoEnxame(team), todasLentes: LENTES, enxames: ENXAMES });
 

@@ -95,7 +95,7 @@ const comandos = {
     const { mkdirSync: mk } = await import('node:fs');
     mk(dn(gi), { recursive: true });
     const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
-    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', '.agy-sdlc/despertadores.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
+    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', '.agy-sdlc/despertadores.json', '.agy-sdlc/batedor/', '.agy-sdlc/resumos/', '.agy-sdlc/intents-aprovados.json', '.agy-sdlc/intents-de-fora.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md', '/VISION.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
     if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
     saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, evidencias: det.evidencias, avisos: det.avisos, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
@@ -111,13 +111,16 @@ const comandos = {
     if (!existsSync(c.spec)) throw new Error(`falta a SPEC: ${c.spec}`);
     const tarefas = lerTarefas(repo, slug);
     if (!tarefas.length) throw new Error(`falta ao menos uma tarefa em ${c.tarefasDir}\\dev-1.md`);
+    // F8: intent que não nasceu do dono (Origem:/Sugestão:) só roda com a aprovação dele pelo Estúdio.
+    const { aprovadoPeloDono, exigeDono } = await import('./lib/aprovacao.mjs');
+    if (exigeDono(repo, slug) && !aprovadoPeloDono(repo, slug)) return saida({ ok: false, slug, erro: `intent/${slug}.md veio de fora do dono (Origem/Sugestão): só o dono aprova, no Estúdio (Batedor → Aprovar). O init espera a aprovação dele` }, 1);
     const team = lerTeam(repo);
     // Freios: parada geral, pausa e limites do dia barram demanda nova.
     const barra = barrarInicio(repo, team, 'init');
     if (barra) return saida({ ok: false, slug, erro: barra }, 1);
     const textoSpec = readFileSync(c.spec, 'utf8');
     const sobre = sobreposicao(repo, slug, textoSpec);
-    const protSpec = protegidosTocados(arquivosDaSpec(textoSpec), protegidosDe(team));
+    const protSpec = protegidosTocados(arquivosDaSpec(textoSpec), protegidosDe(team, repo));
     const base = flags.base || team.pr_base;
     if (!existeBranch(repo, base)) throw new Error(`branch base "${base}" não existe (pr_base do team.json)`);
     const branch = `feat/${slug}`;
@@ -569,7 +572,7 @@ const comandos = {
       if (pontaDe(repo, p) !== conferido) return await devolver([mudou]);
       const r = mergear(repo, p, base, conferido);
       delete p.espera_dono;
-      p.entrega = { quando: agora(), via: r.via, pr: r.pr, commit: r.commit, base, por: flags.confirmado ? 'dono' : ausente?.merge ? 'modo ausente' : 'plano aprovado' };
+      p.entrega = { quando: agora(), via: r.via, pr: r.pr, commit: r.commit, base, por: flags.confirmado ? 'dono' : ausente?.merge ? 'modo ausente' : 'plano aprovado', ...(protegidos?.length ? { protegidos: protegidos.slice(0, 20) } : {}) };
       p.atualizado = agora();
       writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
       evento(repo, { slug, tipo: 'entregue', ...p.entrega });
@@ -798,6 +801,54 @@ const comandos = {
       salvarFreios(repo, { limites: lim, protegidos: prot });
     }
     saida({ ok: true, ...estadoFreios(repo, lerTeam(repo)) });
+  },
+
+  // Visão do projeto (VISION.md): seções e as áreas protegidas que ela soma aos freios. Só lê.
+  async visao() {
+    const repo = repoAdotado();
+    const { lerVisao } = await import('./lib/visao.mjs');
+    const { areasDaVisao } = await import('./lib/freios.mjs');
+    const v = lerVisao(repo);
+    saida({ ok: true, existe: !!v, preenchida: !!v?.preenchida, ...(v ? { titulo: v.titulo, frase: v.frase, secoes: v.secoes, ignoradas: v.ignoradas, areas_protegidas: areasDaVisao(v) } : { aviso: 'sem VISION.md: o dono escreve pelo Estúdio (botão Visão)' }) });
+  },
+
+  // Batedor nível 1: propõe trabalho como intent em rascunho (nada roda sem o dono aprovar).
+  //   batedor --status                 configuração, se rodaria agora, última rodada, rascunhos e recusados
+  //   batedor --rodar                  rodada pedida pelo dono (dispensa ativo, fila e intervalo; freios valem)
+  //   batedor --rodar --agendado       rodada do laço do Estúdio: só roda se deveRodar deixar
+  //   batedor --resumo [--dia D]       (re)grava o resumo do dia em .agy-sdlc/resumos/<D>.md (padrão: ontem)
+  async batedor() {
+    const repo = repoAdotado();
+    const team = lerTeam(repo);
+    const b = await import('./lib/batedor.mjs');
+    const t = flags.agora ? Date.parse(String(flags.agora)) : Date.now(); // relógio falso nos testes
+    if (!Number.isFinite(t)) throw new Error('--agora: data ISO inválida');
+    if (flags.rodar) {
+      const r = await b.rodar(repo, team, { agora: t, manual: !flags.agendado });
+      return saida(r, r.ok || flags.agendado ? 0 : 1);
+    }
+    if (flags.resumo) {
+      const { gerarResumo } = await import('./lib/batedor-caixa.mjs');
+      if (flags.dia !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(String(flags.dia))) throw new Error('--dia: use AAAA-MM-DD');
+      return saida({ ok: true, ...(await gerarResumo(repo, team, t, { dia: flags.dia ? String(flags.dia) : null, soUmaVez: false })) });
+    }
+    if (!flags.status) throw new Error('use: batedor --status | --rodar [--agendado] | --resumo [--dia AAAA-MM-DD]');
+    saida({ ok: true, ...b.statusBatedor(repo, team, t) });
+  },
+
+  // Intent que veio de fora do dono (gatilho, revisão, batedor). Comando do DONO: o hook nega ao orquestrador.
+  //   intent --aprovar <slug>   aprova e registra (como o botão Aprovar do Estúdio)
+  //   intent --listar           os que esperam a aprovação do dono
+  async intent() {
+    const repo = repoAdotado();
+    const { aprovarIntent, esperandoAprovacao, exigeDono } = await import('./lib/aprovacao.mjs');
+    if (flags.aprovar) {
+      const slug = exigirSlug(String(flags.aprovar));
+      if (!exigeDono(repo, slug) || !aprovarIntent(repo, slug, 'dono')) throw new Error(`intent/${slug}.md não é um intent de fora do dono esperando aprovação`);
+      return saida({ ok: true, slug, aprovado: true });
+    }
+    if (!flags.listar) throw new Error('use: intent --aprovar <slug> | --listar');
+    saida({ ok: true, esperando: esperandoAprovacao(repo).map(({ slug, titulo, origem, foraDoEstudio }) => ({ slug, titulo, origem, foraDoEstudio })) });
   },
 
   // Alertas do time (mais novos por último). --desde <ISO> filtra.

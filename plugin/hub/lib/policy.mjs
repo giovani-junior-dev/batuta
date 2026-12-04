@@ -40,6 +40,9 @@ const SEGREDO = /([\\/](estudio-servidor|opencode-servidor)\.json|[\\/]\.agy-sdl
 // O reviewer só lê: não escreve por redirecionamento do shell (2>&1, >/dev/null e > NUL continuam livres).
 const ESCREVE_POR_SHELL = /(^|[^\d&>])>>?\s*(?!&|\/dev\/null\b|nul\b|\$null\b)[^\s|&;]|\b(Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|tee|mv|cp|touch|mkdir)\b|\bsed\s+-i/i;
 
+// Papéis que só leem: o batedor segue a mesma política do reviewer.
+const SO_LEITURA = new Set(['reviewer', 'batedor']);
+
 function comando(tc) {
   const a = tc.rawInput || tc.args || {};
   return String(a.CommandLine ?? a.command ?? a.Command ?? '');
@@ -81,8 +84,8 @@ export function decidir(req, ctx) {
     const bate = NEGAR_COMANDO.find((r) => r.test(cmd));
     if (!cmd.trim()) regra = 'comando-ilegivel';
     else if (bate) regra = `comando-proibido:${bate.source.slice(0, 40)}`;
-    else if (ctx.papel === 'reviewer' && /\b(npm|pnpm|yarn)\s+(i|install|add)\b/i.test(cmd)) regra = 'reviewer-nao-instala';
-    else if (ctx.papel === 'reviewer' && ESCREVE_POR_SHELL.test(cmd)) regra = 'reviewer-nao-escreve-por-shell';
+    else if (SO_LEITURA.has(ctx.papel) && /\b(npm|pnpm|yarn)\s+(i|install|add)\b/i.test(cmd)) regra = 'reviewer-nao-instala';
+    else if (SO_LEITURA.has(ctx.papel) && ESCREVE_POR_SHELL.test(cmd)) regra = 'reviewer-nao-escreve-por-shell';
     else { decisao = 'permitir'; regra = 'comando-liberado'; }
   } else if (kind === 'other' && typeof (tc.rawInput || {}).parentDir === 'string') {
     // OpenCode: acesso a pasta fora da pasta de trabalho (ex.: SPEC e resultado.json no repo principal).

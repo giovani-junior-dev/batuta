@@ -14,7 +14,8 @@ Os devs agy trabalham **em paralelo, em worktrees separados, sem se comunicar**.
 4. **Escopo do intent, nada além.** O que ficou "Fora do escopo" no intent vai para a SPEC como "Não fazer".
 5. **Paralelo só se compensa.** De 1 a 4 devs. Tarefa pequena demais → junte. Mais de 4 → divida a demanda em duas.
 6. **Área protegida avisa antes.** Se a tabela de donos lista arquivo de área protegida (sempre: `.agy-sdlc/**`, `.claude/`, `CLAUDE.md` e `AGENTS.md` em qualquer pasta, `LICENSE*`, `COPYING*`, `NOTICE*`, `VISION.md`; mais os `protegidos` do `team.json`, ver `agy-hub freios`), escreva logo abaixo do `Status:` a linha `Entrega: precisa do dono na entrega (área protegida: <arquivos>)`. O hub barra a entrega automática dela; só o dono entrega (Estúdio → Freios → Entregar como dono, ou o terminal dele).
-7. **Verify real.** É o comando do `team.json` (testes + build). Se a demanda cria testes, diga quais e em qual arquivo; o dono do teste é o dono do código.
+7. **Confira contra a visão antes de escrever.** Se o projeto tem `VISION.md` (`agy-hub visao` devolve as seções), leia Objetivos, Fora do escopo e Arquitetura antes da SPEC. Intent que cai em "Fora do escopo" ou contradiz um objetivo: não planeje, devolva ao dono com o trecho da visão que conflita. A SPEC segue as regras de Arquitetura (camadas, padrões obrigatórios, o que nunca fazer); se o intent pede algo que as quebra, escreva o conflito e pergunte ao dono antes de seguir. As Áreas protegidas da visão somam à regra 6 (`agy-hub freios` já as lista em `protegidos.visao`).
+8. **Verify real.** É o comando do `team.json` (testes + build). Se a demanda cria testes, diga quais e em qual arquivo; o dono do teste é o dono do código.
 
 ## Formato de `specs/<slug>/SPEC.md`
 
@@ -66,5 +67,6 @@ Pronto quando: <testes que passam / comando>
 - [ ] Cada critério tem ação e resultado observável, e algum dev é responsável por ele.
 - [ ] O `team.json` tem `verify.cmd` e `run.cmd` que servem a esta demanda.
 - [ ] A SPEC cita nomes reais do repo.
+- [ ] Com `VISION.md`: o intent cabe nos Objetivos, nada cai em Fora do escopo e a SPEC segue a Arquitetura.
 - [ ] Se algum arquivo da tabela é protegido (`agy-hub freios` lista os padrões), a SPEC tem a linha `Entrega: precisa do dono na entrega`.
 - [ ] Nenhum arquivo da tabela está na SPEC de outra demanda aberta (o `agy-hub init` avisa a sobreposição).

@@ -560,7 +560,7 @@ test('init: avisa a sobreposição com demanda aberta e marca a SPEC que lista a
 test('estadoFreios: protegidos, limites, uso, pausa e parada para o painel', () => {
   const dir = pasta({ protegidos: ['**/auth/**'], limites: { demandas_dia: 2 } });
   const e = estadoFreios(dir, lerTeam(dir), DIA);
-  assert.deepEqual(e.protegidos, { sempre: SEMPRE_PROTEGIDOS, projeto: ['**/auth/**'] });
+  assert.deepEqual(e.protegidos, { sempre: SEMPRE_PROTEGIDOS, projeto: ['**/auth/**'], visao: [] }); // visao: F8 (VISION.md)
   assert.equal(e.limites.demandas_dia, 2);
   assert.equal(e.uso.demandas_dia, 0);
   assert.equal(e.pausa, null);

@@ -8,21 +8,21 @@
       'caixa.abrir': 'Open', 'caixa.visto': 'Seen', 'caixa.jaVisto': 'seen', 'caixa.g.alta': 'urgent', 'caixa.g.media': 'important', 'caixa.g.baixa': 'when you can',
       'caixa.tipo.pedido_navegador': 'browser request', 'caixa.tipo.bloqueada': 'demand blocked', 'caixa.tipo.esgotada': 'attempts exhausted', 'caixa.tipo.pergunta_agente': 'agent on a question',
       'caixa.tipo.cota_sem_reserva': 'quota with no backup engine', 'caixa.tipo.entrega_protegida': 'delivery awaits your OK', 'caixa.tipo.spec_por_aprovar': 'SPEC to approve', 'caixa.tipo.intent_rascunho': 'draft intent',
-      'caixa.tipo.vigia': 'watch could not fix', 'caixa.tipo.sugestao': 'review suggestion', 'caixa.tipo.pausa': 'pause', 'caixa.tipo.rascunho_batedor': 'scout draft', 'caixa.tipo.conferir_entrega': 'check delivery', 'caixa.tipo.outro': 'item',
+      'caixa.tipo.vigia': 'watch could not fix', 'caixa.tipo.sugestao': 'review suggestion', 'caixa.tipo.pausa': 'pause', 'caixa.tipo.rascunho_batedor': 'scout draft', 'caixa.tipo.conferir_entrega': 'check delivery', 'caixa.tipo.resumo_dia': 'daily summary', 'caixa.tipo.outro': 'item',
     },
     pt: {
       'caixa.botao': 'Caixa de entrada', 'caixa.titulo': 'Caixa de entrada', 'caixa.ajuda': 'O que espera você neste projeto. Visto sai do contador; o item some quando o problema some.', 'caixa.vazio': 'Nada espera você agora.',
       'caixa.abrir': 'Abrir', 'caixa.visto': 'Visto', 'caixa.jaVisto': 'visto', 'caixa.g.alta': 'urgente', 'caixa.g.media': 'importante', 'caixa.g.baixa': 'quando der',
       'caixa.tipo.pedido_navegador': 'pedido no navegador', 'caixa.tipo.bloqueada': 'demanda bloqueada', 'caixa.tipo.esgotada': 'tentativas esgotadas', 'caixa.tipo.pergunta_agente': 'agente numa pergunta',
       'caixa.tipo.cota_sem_reserva': 'cota sem motor reserva', 'caixa.tipo.entrega_protegida': 'entrega espera o seu OK', 'caixa.tipo.spec_por_aprovar': 'SPEC por aprovar', 'caixa.tipo.intent_rascunho': 'intent em rascunho',
-      'caixa.tipo.vigia': 'vigia sem solução', 'caixa.tipo.sugestao': 'sugestão da revisão', 'caixa.tipo.pausa': 'pausa', 'caixa.tipo.rascunho_batedor': 'rascunho do batedor', 'caixa.tipo.conferir_entrega': 'conferir entrega', 'caixa.tipo.outro': 'item',
+      'caixa.tipo.vigia': 'vigia sem solução', 'caixa.tipo.sugestao': 'sugestão da revisão', 'caixa.tipo.pausa': 'pausa', 'caixa.tipo.rascunho_batedor': 'rascunho do batedor', 'caixa.tipo.conferir_entrega': 'conferir entrega', 'caixa.tipo.resumo_dia': 'resumo do dia', 'caixa.tipo.outro': 'item',
     },
     es: {
       'caixa.botao': 'Bandeja de entrada', 'caixa.titulo': 'Bandeja de entrada', 'caixa.ajuda': 'Lo que te espera en este proyecto. Lo visto sale del contador; el ítem desaparece cuando el problema desaparece.', 'caixa.vazio': 'Nada te espera ahora.',
       'caixa.abrir': 'Abrir', 'caixa.visto': 'Visto', 'caixa.jaVisto': 'visto', 'caixa.g.alta': 'urgente', 'caixa.g.media': 'importante', 'caixa.g.baixa': 'cuando puedas',
       'caixa.tipo.pedido_navegador': 'pedido en el navegador', 'caixa.tipo.bloqueada': 'demanda bloqueada', 'caixa.tipo.esgotada': 'intentos agotados', 'caixa.tipo.pergunta_agente': 'agente en una pregunta',
       'caixa.tipo.cota_sem_reserva': 'cuota sin motor de reserva', 'caixa.tipo.entrega_protegida': 'entrega espera tu OK', 'caixa.tipo.spec_por_aprovar': 'SPEC por aprobar', 'caixa.tipo.intent_rascunho': 'intent en borrador',
-      'caixa.tipo.vigia': 'vigía sin solución', 'caixa.tipo.sugestao': 'sugerencia de la revisión', 'caixa.tipo.pausa': 'pausa', 'caixa.tipo.rascunho_batedor': 'borrador del explorador', 'caixa.tipo.conferir_entrega': 'revisar entrega', 'caixa.tipo.outro': 'ítem',
+      'caixa.tipo.vigia': 'vigía sin solución', 'caixa.tipo.sugestao': 'sugerencia de la revisión', 'caixa.tipo.pausa': 'pausa', 'caixa.tipo.rascunho_batedor': 'borrador del explorador', 'caixa.tipo.conferir_entrega': 'revisar entrega', 'caixa.tipo.resumo_dia': 'resumen del día', 'caixa.tipo.outro': 'ítem',
     },
   });
   const { api, t, el, $ } = window.Estudio;

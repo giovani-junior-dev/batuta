@@ -2,6 +2,23 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.42.0] - 2026-12-04
+
+### Added
+- **Project vision.** `VISION.md` at the root, with goals, users, principles, architecture, out of scope, quality bar and protected areas. The Studio has an editor with a section preview, and `adopt` creates the template.
+  - The vision's protected areas add to the brakes'; themes such as auth, payments and migrations become file patterns.
+  - Planning checks the intent against the vision, and the review's architecture lens gets the Architecture section.
+- **Scout level 1, off by default.** A read-only agent walks the project by area (security, tests, architecture, performance, bugs, experience, docs, dependencies) and proposes work as **draft intents**. Nothing runs until you approve.
+  - Turn it on in `team.json` → `batedor`. It runs when the intent queue gets short and the interval is up, never during pause, stop or drain, and it counts toward the daily limits.
+  - A finding without a real `file:line` evidence is dropped. What you reject does not come back, not even under another title.
+  - "Run scout" button and a card with the last round in the Studio.
+- **Spot checks.** Part of the automatic deliveries (and every delivery that touched a protected area) becomes an inbox item for you to check: "All good" or "I found a problem", which becomes a draft intent.
+- **Daily summary** in `.agy-sdlc/resumos/`, with deliveries, rejections, new lessons and what is waiting for you; it goes to the inbox and the notice.
+
+### Changed
+- **An intent you did not write only runs after your "Approve".** Scout drafts, triggers and review suggestions show under "Drafts waiting for you", in the Studio and the inbox. The orchestrator cannot approve any of them.
+  - An intent approved outside the Studio (by editing the file or in chat) shows as "approved outside the Studio: confirm" and waits for you, without stalling away mode. In the terminal, `agy-hub intent --aprovar <slug>` (owner only).
+
 ## [0.41.0] - 2026-12-03
 
 ### Added

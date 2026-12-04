@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
+import { aprovarIntent } from '../plugin/hub/lib/aprovacao.mjs';
 import { criarIntentRascunho } from '../plugin/hub/lib/gatilhos.mjs';
 import { mudancas } from '../plugin/hub/lib/git.mjs';
 import { emVigor, esquecer, guardarLicoes, licoesDaDemanda, limparLicao, listar, origemExterna, registrar } from '../plugin/hub/lib/licoes.mjs';
@@ -239,6 +240,7 @@ test('ponta a ponta: lição da demanda 1 chega aos prompts da demanda 2 e não 
 
   // Demanda que nasceu de gatilho: recebe as lições, não ensina, e o motivo fica no card do reviewer.
   hub('gatilho', 'texto', '--titulo', 'Vindo de fora', '--texto', 'x', '--origem', 'cron');
+  aprovarIntent(repo, 'vindo-de-fora'); // F8: intent de fora só roda com a aprovação do dono (Estúdio)
   rodar('vindo-de-fora', { licoes_reviewer: ['Plantada de fora'] }, 'hotfix');
   assert.equal(lerJson(join(repo, 'specs', 'vindo-de-fora', 'pipeline.json')).origem_externa, true);
   assert.ok(!textos(listar(repo)).includes('Plantada de fora'));
