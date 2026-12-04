@@ -13,6 +13,7 @@
 .fabrica { --espera: #e0b252; --fab-vidro: rgba(11, 15, 21, .86); flex: 1; min-height: 0; position: relative; overflow: hidden; container-type: inline-size; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .05); background: #0c1016; }
 .fab-chao { position: absolute; inset: 0; cursor: grab; touch-action: none; }
 .fab-chao:active { cursor: grabbing; }
+.fab-chao:focus { outline: none; } /* recebe o foco só para as teclas da câmera; o canvas não tem o que destacar */
 .fab-chao.sobre-agente { cursor: pointer; }
 .fab-chao canvas { display: block; }
 .fab-sobre { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
@@ -96,11 +97,15 @@
 .fab-camera { position: absolute; right: 10px; bottom: 10px; z-index: 2; display: flex; gap: 2px; padding: 2px; border-radius: 8px; border: 1px solid #29303b; background: #161b23; }
 .fab-botao { min-width: 30px; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--texto-2); font: 600 12px/1 "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; }
 .fab-botao:hover { background: #1d232d; color: var(--texto); }
+/* Ângulo da câmera: uma linha acima dos botões de zoom. */
+.fab-orbita { bottom: 46px; }
+.fab-orbita .fab-botao { padding: 0 6px; font-size: 15px; }
 .fabrica button:focus-visible, .fab-modo-b:focus-visible { outline: 2px solid var(--destaque); outline-offset: 1px; }
 
 @media (pointer: coarse) {
   .fab-linha, .fab-abrir { min-height: 44px; }
   .fab-botao { min-width: 44px; height: 44px; }
+  .fab-orbita { bottom: 62px; }
   .fab-modo-b { height: 40px; }
 }
 /* Pela largura da fábrica, não da janela: as laterais do Estúdio abrem e fecham. */
@@ -168,7 +173,12 @@ body:not(.fabrica-aberta) .fab-estados { display: none; }
 .fab-etapa-det { font-weight: 500; font-size: 11px; color: var(--mut); }
 .fab-etapa[data-estado="falhou"] .fab-etapa-det, .fab-etapa-det:not(:empty) { color: #f1b8b2; }
 @container (max-width: 480px) {
-  .fab-trilha { max-width: calc(100% - 20px); bottom: 56px; }
+  /* Tela estreita: zoom, ângulo e trilha (que ocupa a largura toda) empilham, de baixo para cima. */
+  .fab-trilha { max-width: calc(100% - 20px); bottom: 86px; }
   .fab-etapa:not([aria-current]) .fab-etapa-nome, .fab-etapa:not([aria-current]) .fab-etapa-det { display: none; }
   .fab-etapa:not([aria-current]) { padding: 4px 6px 4px 18px; }
+}
+/* Toque em tela estreita: os botões são mais altos, e a trilha sobe com eles. */
+@media (pointer: coarse) {
+  @container (max-width: 480px) { .fab-trilha { bottom: 118px; } }
 }

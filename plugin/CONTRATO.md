@@ -68,6 +68,14 @@ docs/cronograma.md     hub: gerado de .agy-sdlc/eventos.jsonl
 - **OpenCode, ACP:** depois do `set_model`, `session/set_config_option { configId: "effort" }` com um dos níveis que a opção `effort` oferece para aquele modelo. Modelo sem a opção roda sem esforço.
 - A sessão grava `sessao.json → esforco` (o aplicado) e o evento `{ tipo: "esforco", pedido, aplicado, niveis }`.
 
+`motores.reserva` (opcional): motor que assume a tarefa quando a API do motor do papel falha (cota esgotada, 429, 5xx) mesmo depois das tentativas.
+- A sessão no reserva usa o modelo e o esforço do papel nesse motor: `modelos.<reserva>.<papel>`, senão `modelos.<reserva>.padrao`; `esforco.<papel>`, senão `esforco.padrao`. O hub relê o `team.json` na hora da troca: o que o dono mudou no meio do estágio vale.
+- A marca de "fora do ar" é por motor **e família do modelo** (`claude`, `gemini`, `kimi`, `glm`...: o nome antes do primeiro `-`; o provedor antes da última `/` é ignorado: `opencode-go/kimi-k3.1-pro` é `kimi`, `google/gemini-2.5-pro` é `gemini`), em `.agy-sdlc/motor-fora-do-ar.json`, chave `<motor>:<família>`. No agy, "Third-party quota reached" marca a família `terceiros`: tudo que não é Gemini (família que começa com `gemini`, como `gemini_flash`). Só as sessões dessa família vão direto ao reserva.
+- A marca vence no reset da cota que o motor informa ("Resets in 1h17m"), ou em 30 min; teto de 24 h. Uma sessão bem-sucedida no motor e família tira a marca. Trocar um modelo daquela família no `team.json` (painel ou à mão) também: a marca guarda a lista dos modelos que alcança e deixa de valer quando ela muda.
+- Cada troca avisa uma vez (alerta `reserva` e evento `motor_reserva` no `eventos.jsonl` do projeto), com agente, estágio, de qual motor e modelo para qual, o motivo e, se o esforço configurado não existe no modelo do reserva, o ajuste (`medium → low`). Os outros agentes da mesma troca só registram no run. A primeira sessão bem-sucedida de volta no motor principal, com um modelo da família que caiu, avisa (alerta `motor_volta`, evento `motor_volta`); episódio cuja marca venceu sem essa volta fecha calado. Os episódios ficam em `.agy-sdlc/motor-trocas.json`.
+
+Mudança em `motores`, `modelos`, `esforco` ou `execucao` feita fora do painel do Estúdio (à mão, pelo orquestrador) não é proibida, mas vira alerta `config_fora` e evento `config_fora`, com o antes e o depois de cada campo. O painel grava a impressão do que gravou em `.agy-sdlc/team-origem.json`; o hub confere a cada `stage`.
+
 `estudio.esforco_orq` (opcional): esforço do orquestrador (`low|medium|high|xhigh|max`). O Estúdio abre o Claude Code com `--effort <nível>`. Sem ele, vale o `effortLevel` do `~/.claude/settings.json` ou o `CLAUDE_CODE_EFFORT_LEVEL` do perfil.
 
 `licoes`: regras gerais do projeto aprendidas na revisão (`.agy-sdlc/licoes.json`, local, fora do git; versionado é ignorado). Entram como notas no prompt do dev, do reviewer e do tester das demandas iniciadas depois, no máximo `max`. `ativo: false` não coleta nem usa. Demanda que veio de gatilho externo não ensina.
@@ -195,6 +203,9 @@ Todo evento que pede decisão do orquestrador vira um alerta: vai para `.agy-sdl
 | `infra_esgotado` | erro | falhou por infra em todas as repetições | vê log e tela no run, corrige o ambiente (navegador, dependência, porta) e `retomar`; a tentativa de build não foi gasta |
 | `caiu_teto` | erro | a sessão caiu mais vezes que o teto de relançamentos | vê o log do agy no run; `retomar` depois do estágio, ou `parar` |
 | `api` | erro | a API do modelo falhou mesmo com as tentativas | espera e retoma, ou troca `modelos.<papel>` no `team.json` |
+| `reserva` | atenção | a API do motor do papel falhou e o hub passou a tarefa ao `motores.reserva` (uma vez por troca, com modelos, motivo e ajuste de esforço) | acompanha; o principal volta sozinho no reset, com uma sessão que dá certo nele ou com a troca do modelo daquela família |
+| `motor_volta` | info | o motor principal voltou a ser usado depois da troca | só acompanha |
+| `config_fora` | info | `motores`, `modelos`, `esforco` ou `execucao` do `team.json` mudaram fora do painel | só acompanha; o dono vê o antes e o depois na caixa |
 | `nao_abriu` | erro | a sessão do agy nem abriu | `doctor`; vê o log do agy no run |
 | `entrega_volta` | erro | a entrega achou código não revisado pela terceira vez | acha a causa (hook, commit à mão, processo), corrige e `retomar` |
 | `preparo` | erro | o `preparar` do worktree falhou | corrige o comando no `team.json` e retoma |

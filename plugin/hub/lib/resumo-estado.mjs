@@ -6,7 +6,7 @@ import { listarAlertas } from './alertas.mjs';
 import { versionado } from './confiados.mjs';
 import { listar as despertadores } from './despertador.mjs';
 import { mascarar } from './mascarar.mjs';
-import { motorForaDoAr } from './motores.mjs';
+import { motorForaDoAr, normalizarModelos } from './motores.mjs';
 import { lerTeam } from './pipeline.mjs';
 import { lerJson } from './util.mjs';
 
@@ -15,13 +15,23 @@ const TAG = 'batuta_estado';
 export const neutralizar = (txt) => String(txt ?? '').replace(/[​-‏⁠﻿]/g, '').replace(/batuta_estado/gi, 'batuta-estado');
 const curto = (txt, n = 120) => neutralizar(mascarar(txt)).replace(/\s+/g, ' ').trim().slice(0, n);
 
-/** Motor padrão fora do ar e sem reserva que o cubra: { motor, ate, motivo } ou null. */
+/**
+ * Motor padrão fora do ar e sem reserva que o cubra: { motor, ate, motivo } ou null. Conta a marca que alcança qualquer
+ * modelo configurado do motor (padrão e papéis; as reservas do modelo não), não só o padrão: o reviewer em Claude com a
+ * cota de terceiros esgotada para a esteira mesmo com o padrão em Gemini.
+ */
 export function motorParado(repo, team = lerTeam(repo)) {
   const padrao = team.motores?.padrao || 'agy';
-  const fora = motorForaDoAr(repo, padrao);
-  if (!fora) return null;
+  const cfg = normalizarModelos(team.modelos);
+  const modelosDe = (m) => [...new Set(Object.entries(cfg[m] || {}).filter(([k, v]) => k !== 'reservas' && typeof v === 'string' && v).map(([, v]) => v))];
   const reserva = team.motores?.reserva;
-  return reserva && reserva !== padrao && !motorForaDoAr(repo, reserva) ? null : { motor: padrao, ate: fora.ate || null, motivo: fora.motivo || null };
+  const cobre = !!reserva && reserva !== padrao && !motorForaDoAr(repo, reserva, cfg[reserva]?.padrao || null, team);
+  if (cobre) return null;
+  for (const modelo of modelosDe(padrao)) {
+    const fora = motorForaDoAr(repo, padrao, modelo, team);
+    if (fora) return { motor: padrao, ate: fora.ate || null, motivo: fora.motivo || null };
+  }
+  return null;
 }
 
 /**

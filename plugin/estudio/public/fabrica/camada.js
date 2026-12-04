@@ -57,6 +57,27 @@ const MARCAS = { Claude: 'claude', agy: 'antigravity', OpenCode: 'opencode' };
  * @param {object} o { raiz, chao, palco, el, t, lembrar, lembrado, aoEscolher(agente), inspetorAberto() }
  *   raiz: contêiner do modo; chao: elemento dentro dele onde o palco desenha.
  */
+// Onde o nome de uma estação pode ficar, em ordem de preferência: no ponto, logo acima ou abaixo, e para os lados
+// (dx em larguras do nome, dy em px).
+const DESVIOS = [[0, 0], [0, 14], [0, -14], [0.6, 0], [-0.6, 0], [0, 28], [0, -28], [0.7, 14], [-0.7, 14], [0.7, -14], [-0.7, -14], [1.15, 0], [-1.15, 0]];
+/**
+ * Lugar de cada nome de estação na tela: Map id → { x, y } (canto da caixa) ou null (não coube: some).
+ * `nomes` são { id, x, y, larg, alt }, com (x, y) o ponto da estação; `ocupados` são os retângulos que têm prioridade
+ * (placas dos agentes e seus fios, corpos, faixas fixas). O nome nunca empurra ninguém: desloca-se, com folga, ou some;
+ * e não fica em cima de outro nome.
+ */
+export function lugaresDosNomes(nomes, { ocupados, w, h, folga = 3 }) {
+  const cruza = (a, b, f) => a.x < b.x + b.larg + f && b.x < a.x + a.larg + f && a.y < b.y + b.alt + f && b.y < a.y + a.alt + f;
+  const postos = []; const lugares = new Map();
+  for (const n of nomes) {
+    const r = DESVIOS.map(([dx, dy]) => ({ x: Math.round(n.x - n.larg / 2 + dx * n.larg), y: Math.round(n.y - n.alt / 2 + dy), larg: n.larg, alt: n.alt }))
+      .find((c) => c.x > 2 && c.x + c.larg < w - 2 && c.y > 2 && c.y + c.alt < h - 2 && !ocupados.some((q) => cruza(c, q, folga)) && !postos.some((q) => cruza(c, q, 2)));
+    if (r) postos.push(r);
+    lugares.set(n.id, r ? { x: r.x, y: r.y } : null);
+  }
+  return lugares;
+}
+
 export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEscolher, inspetorAberto = () => false }) {
   const fios = new AbortController();
   const ouvir = (alvo, tipo, fn, op = {}) => alvo.addEventListener(tipo, fn, { signal: fios.signal, ...op });
@@ -86,9 +107,14 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
   const trilha = el('ol', 'fab-trilha'); trilha.hidden = true;
   const botao = (texto, fn) => { const b = el('button', 'fab-botao', texto); b.type = 'button'; b.onclick = fn; camera.append(b); return b; };
   const menos = botao('−', () => aproximar(1)); const mais = botao('+', () => aproximar(-1)); const todo = botao('', () => palco.enquadrar(true));
+  // Ângulo da câmera: girar em torno do escritório, inclinar e voltar à vista padrão (no toque, inclinar é só por aqui).
+  const QUARTO = Math.PI / 2; const PASSO_GIRO = Math.PI / 12; const PASSO_INCLINA = Math.PI / 36; const INCLINA_BOTAO = 0.2;
+  const orbita = el('div', 'fab-camera fab-orbita'); orbita.setAttribute('role', 'group');
+  const ANGULO = [['girarEsq', '↺', () => palco.girar?.(-QUARTO)], ['girarDir', '↻', () => palco.girar?.(QUARTO)], ['inclinarMais', '⇡', () => palco.girar?.(0, INCLINA_BOTAO)], ['inclinarMenos', '⇣', () => palco.girar?.(0, -INCLINA_BOTAO)], ['vistaPadrao', '⌂', () => palco.padrao?.()]];
+  const botoesAngulo = ANGULO.map(([nome, sinal, fn]) => { const b = el('button', 'fab-botao', sinal); b.type = 'button'; b.dataset.acao = nome; b.onclick = fn; orbita.append(b); return [b, nome]; });
   const ajuda = el('p', 'sr'); ajuda.id = 'fab-ajuda';
   linhas.setAttribute('aria-describedby', 'fab-ajuda');
-  raiz.append(sobre, equipe, legenda, trilha, camera, cartao, ajuda);
+  raiz.append(sobre, equipe, legenda, trilha, orbita, camera, cartao, ajuda);
   palco.canvas?.setAttribute('aria-hidden', 'true');
 
   // O palco só conhece a roda: o teclado e os botões usam a mesma, no centro da tela.
@@ -126,8 +152,13 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
   });
   ouvir(raiz, 'keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Quem está escrevendo (campo de texto ou terminal) fica com as teclas.
+    if (e.target.closest?.(ESCRITA)) return;
+    const gira = !e.shiftKey && { q: [-PASSO_GIRO, 0], e: [PASSO_GIRO, 0], r: [0, PASSO_INCLINA], f: [0, -PASSO_INCLINA] }[e.key.toLowerCase()];
     const anda = e.shiftKey && { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key];
     if (anda) palco.mover?.(...anda);
+    else if (gira) palco.girar?.(...gira);
+    else if (!e.shiftKey && e.key.toLowerCase() === 'h') palco.padrao?.();
     else if (e.key === 'Escape' && emCartao) { e.stopPropagation(); fecharCartao(); } else if (e.key === '+' || e.key === '=') aproximar(-1);
     else if (e.key === '-') aproximar(1);
     else if (e.key === '0') palco.enquadrar(true);
@@ -217,9 +248,11 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
     raiz.classList.toggle('resumo-abaixo', equipe.offsetWidth + legenda.offsetWidth + 30 > raiz.clientWidth);
     const r = raiz.getBoundingClientRect();
     // As abas das laterais, no celular, ficam por cima da cena.
-    fixos = [equipe, legenda, camera, ...(trilha.hidden ? [] : [trilha]), ...document.querySelectorAll('.lateral.fechada')].map((e) => { const q = e.getBoundingClientRect(); return { x: q.left - r.left, y: q.top - r.top, larg: q.width, alt: q.height }; });
+    fixos = [equipe, legenda, camera, orbita, ...(trilha.hidden ? [] : [trilha]), ...document.querySelectorAll('.lateral.fechada')].map((e) => { const q = e.getBoundingClientRect(); return { x: q.left - r.left, y: q.top - r.top, larg: q.width, alt: q.height }; });
     const acima = Math.max(0, ...fixos.slice(0, 2).map((q) => (q.alt < 90 ? q.y + q.alt : 0)));
-    base = Math.round(Math.max(fixos[2].alt, trilha.hidden ? 0 : trilha.offsetHeight)) + 28;
+    // Em tela estreita, zoom, ângulo e trilha empilham no pé da cena: a câmera centra acima da pilha inteira.
+    const pe = fixos.slice(2, trilha.hidden ? 4 : 5);
+    base = estreita() ? Math.round(r.height - Math.min(...pe.map((q) => q.y))) + 8 : Math.round(Math.max(fixos[2].alt, trilha.hidden ? 0 : trilha.offsetHeight)) + 28;
     palco.margens?.({ topo: Math.round(acima) + 24, ...(emCartao && estreita() ? {} : { base }) });
   }
   let base = 56;
@@ -311,7 +344,7 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
     }
     // A ação entra onde couber, sem tirar o nome de ninguém.
     for (const v of vistos) if (v.posto.n === 1 && v.m.comAcao) v.posto = tentar(v, 0) || v.posto;
-    const placas = [];
+    const placas = []; const fios = [];
     for (const { m, p, posto } of vistos) {
       m.lugar = posto.l;
       if (m.nivel !== posto.n) { m.nivel = posto.n; m.caixa.dataset.nivel = posto.n; }
@@ -324,27 +357,29 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
         m.fio.style.transform = `translate(${Math.round(f.x1 - posto.r.x)}px, ${Math.round(f.y1 - posto.r.y)}px) rotate(${(-Math.atan2(dx, dy)).toFixed(3)}rad)`;
       } else if (!m.fio.hidden) { m.fio.style.height = `${Math.round(sobe)}px`; m.fio.style.transform = `translate(${Math.round(p.x - posto.r.x)}px, ${Math.round(posto.r.alt)}px)`; }
       placas.push(posto.r);
+      // O fio da placa também é dela: nome de estação não passa por cima.
+      if (!m.fio.hidden) fios.push(...(posto.fio ? pontos(posto.fio) : [{ x: p.x - 2, y: posto.r.y + posto.r.alt, larg: 4, alt: Math.max(0, sobe) }]));
     }
-    porNomes(placas, w, h);
+    porNomes([...placas, ...fios, ...vistos.map((v) => v.corpo), ...fixos], w, h);
     porCartao(placas, w, h);
   }
 
   // Nome da estação na tela quando o do piso está pequeno demais.
   const nomes = new Map();
-  function porNomes(placas, w, h) {
+  function porNomes(ocupados, w, h) {
     const lista = palco.estacoes?.() || [];
     const vivos = new Set(lista.map((e) => e.id));
     for (const [id, n] of nomes) if (!vivos.has(id)) n.e.hidden = true;
-    for (const e of lista) {
+    const medidos = lista.map((e) => {
       let n = nomes.get(e.id);
       const texto = t(`fab.estacao.${e.id}`);
       if (!n) { n = { e: el('span', 'fab-estacao') }; nomes.set(e.id, n); sobre.prepend(n.e); }
       n.e.hidden = false;
       if (n.texto !== texto) { n.texto = texto; n.e.textContent = texto; n.larg = n.e.offsetWidth; n.alt = n.e.offsetHeight; }
-      const achou = [[0, 0], [0, 12], [0, -12], [0.6, 0], [-0.6, 0]].map(([dx, dy]) => ({ x: e.x - n.larg / 2 + dx * n.larg, y: e.y - n.alt / 2 + dy, larg: n.larg, alt: n.alt })).find((r) => r.x > 2 && r.x + r.larg < w - 2 && r.y > 2 && r.y + r.alt < h - 2 && !placas.some((q) => cruza(r, q)) && !fixos.some((q) => cruza(r, q)));
-      n.e.hidden = !achou;
-      if (achou) mover(n.e, achou.x, achou.y);
-    }
+      return { id: e.id, x: e.x, y: e.y, larg: n.larg, alt: n.alt };
+    });
+    // As placas dos agentes (com fio e corpo) e as faixas fixas escolhem primeiro; o nome se desloca ou some.
+    for (const [id, lugar] of lugaresDosNomes(medidos, { ocupados, w, h })) { const n = nomes.get(id); n.e.hidden = !lugar; if (lugar) mover(n.e, lugar.x, lugar.y); }
   }
 
   function porCartao(placas, w, h) {
@@ -391,7 +426,14 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
   const chaves = () => (cena?.agentes || []).map((a) => a.chave);
   const dedos = new Set();
   let inicio = null; let agendado = 0;
-  ouvir(chao, 'pointerdown', (e) => { dedos.add(e.pointerId); inicio = dedos.size === 1 && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null; });
+  // Clicar (ou começar a arrastar, ou a girar) na cena leva o foco para ela: daí em diante as teclas da câmera valem.
+  // Quem está escrevendo num campo ou no terminal não perde o foco.
+  const ESCRITA = 'input, textarea, select, [contenteditable], .xterm';
+  const escrevendo = () => !!document.activeElement?.closest?.(ESCRITA);
+  chao.tabIndex = -1;
+  ouvir(chao, 'mousedown', (e) => { if (escrevendo()) e.preventDefault(); });
+  ouvir(chao, 'pointerdown', (e) => { if (!escrevendo()) chao.focus({ preventScroll: true }); });
+  ouvir(chao, 'pointerdown', (e) => { dedos.add(e.pointerId); inicio = dedos.size === 1 && e.button === 0 && !e.altKey ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null; }); // Alt+arrastar e o botão direito giram a câmera: não são clique
   ouvir(chao, 'pointerup', (e) => {
     dedos.delete(e.pointerId);
     const de = inicio; inicio = null;
@@ -454,6 +496,9 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
     equipe.setAttribute('aria-label', t('fab.equipe'));
     camera.setAttribute('aria-label', t('fab.camera'));
     menos.setAttribute('aria-label', t('fab.afastar')); mais.setAttribute('aria-label', t('fab.aproximar')); todo.textContent = t('fab.enquadrar');
+    menos.title = t('fab.afastar'); mais.title = t('fab.aproximar');
+    orbita.setAttribute('aria-label', t('fab.angulo'));
+    for (const [b, nome] of botoesAngulo) { b.setAttribute('aria-label', t(`fab.${nome}`)); b.title = t(`fab.${nome}`); }
     ajuda.textContent = t('fab.ajuda');
   }
   function atualizar(novaCena, novoEstado) {
@@ -516,7 +561,7 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
       obs.disconnect(); fios.abort(); fecharCartao(); cancelAnimationFrame(agendado);
       for (const m of marcas.values()) m.trocador.parar();
       marcas.clear();
-      for (const e of [sobre, equipe, legenda, trilha, camera, cartao, ajuda]) e.remove();
+      for (const e of [sobre, equipe, legenda, trilha, orbita, camera, cartao, ajuda]) e.remove();
     },
   };
 }

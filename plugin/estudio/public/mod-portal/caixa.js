@@ -11,7 +11,7 @@
       ligando: 'Ligando o Estúdio…', explica: 'Tudo o que espera você, em todos os projetos. Visto sai do contador; o item some quando o problema some.', erroAbrir: 'Não deu para abrir: ',
       'g.alta': 'urgente', 'g.media': 'importante', 'g.baixa': 'quando der',
       'tipo.pedido_navegador': 'pedido no navegador', 'tipo.bloqueada': 'demanda bloqueada', 'tipo.esgotada': 'tentativas esgotadas', 'tipo.pergunta_agente': 'agente numa pergunta',
-      'tipo.cota_sem_reserva': 'cota sem motor reserva', 'tipo.entrega_protegida': 'entrega espera o seu OK', 'tipo.spec_por_aprovar': 'SPEC por aprovar', 'tipo.intent_rascunho': 'intent em rascunho',
+      'tipo.cota_sem_reserva': 'cota sem motor reserva', 'tipo.troca_motor': 'motor trocado pelo reserva', 'tipo.motor_volta': 'motor principal de volta', 'tipo.config_fora': 'team.json mudou fora do painel', 'tipo.entrega_protegida': 'entrega espera o seu OK', 'tipo.spec_por_aprovar': 'SPEC por aprovar', 'tipo.intent_rascunho': 'intent em rascunho',
       'tipo.vigia': 'vigia sem solução', 'tipo.sugestao': 'sugestão da revisão', 'tipo.pausa': 'pausa', 'tipo.rascunho_batedor': 'rascunho do batedor', 'tipo.conferir_entrega': 'conferir entrega', 'tipo.resumo_dia': 'resumo do dia', 'tipo.outro': 'item',
     },
     en: {
@@ -19,7 +19,7 @@
       ligando: 'Starting the Studio…', explica: 'Everything waiting for you, across all projects. Seen leaves the counter; the item goes away when the problem does.', erroAbrir: 'Could not open: ',
       'g.alta': 'urgent', 'g.media': 'important', 'g.baixa': 'when you can',
       'tipo.pedido_navegador': 'browser request', 'tipo.bloqueada': 'demand blocked', 'tipo.esgotada': 'attempts exhausted', 'tipo.pergunta_agente': 'agent on a question',
-      'tipo.cota_sem_reserva': 'quota with no backup engine', 'tipo.entrega_protegida': 'delivery awaits your OK', 'tipo.spec_por_aprovar': 'SPEC to approve', 'tipo.intent_rascunho': 'draft intent',
+      'tipo.cota_sem_reserva': 'quota with no backup engine', 'tipo.troca_motor': 'engine switched to the backup', 'tipo.motor_volta': 'main engine back', 'tipo.config_fora': 'team.json changed outside the panel', 'tipo.entrega_protegida': 'delivery awaits your OK', 'tipo.spec_por_aprovar': 'SPEC to approve', 'tipo.intent_rascunho': 'draft intent',
       'tipo.vigia': 'watch could not fix', 'tipo.sugestao': 'review suggestion', 'tipo.pausa': 'pause', 'tipo.rascunho_batedor': 'scout draft', 'tipo.conferir_entrega': 'check delivery', 'tipo.resumo_dia': 'daily summary', 'tipo.outro': 'item',
     },
     es: {
@@ -27,7 +27,7 @@
       ligando: 'Encendiendo el Estudio…', explica: 'Todo lo que te espera, en todos los proyectos. Lo visto sale del contador; el ítem desaparece cuando el problema desaparece.', erroAbrir: 'No se pudo abrir: ',
       'g.alta': 'urgente', 'g.media': 'importante', 'g.baixa': 'cuando puedas',
       'tipo.pedido_navegador': 'pedido en el navegador', 'tipo.bloqueada': 'demanda bloqueada', 'tipo.esgotada': 'intentos agotados', 'tipo.pergunta_agente': 'agente en una pregunta',
-      'tipo.cota_sem_reserva': 'cuota sin motor de reserva', 'tipo.entrega_protegida': 'entrega espera tu OK', 'tipo.spec_por_aprovar': 'SPEC por aprobar', 'tipo.intent_rascunho': 'intent en borrador',
+      'tipo.cota_sem_reserva': 'cuota sin motor de reserva', 'tipo.troca_motor': 'motor cambiado por el de reserva', 'tipo.motor_volta': 'motor principal de vuelta', 'tipo.config_fora': 'team.json cambió fuera del panel', 'tipo.entrega_protegida': 'entrega espera tu OK', 'tipo.spec_por_aprovar': 'SPEC por aprobar', 'tipo.intent_rascunho': 'intent en borrador',
       'tipo.vigia': 'vigía sin solución', 'tipo.sugestao': 'sugerencia de la revisión', 'tipo.pausa': 'pausa', 'tipo.rascunho_batedor': 'borrador del explorador', 'tipo.conferir_entrega': 'revisar entrega', 'tipo.resumo_dia': 'resumen del día', 'tipo.outro': 'ítem',
     },
   };
@@ -79,7 +79,8 @@
       let p = (await api('api/projetos')).projetos.find((x) => x.nome === i.projeto);
       if (p && !p.abrir) { toast(t('ligando')); p = (await api(`api/projetos/${encodeURIComponent(i.projeto)}/ligar`, { method: 'POST', body: '{}' })).projeto; }
       if (!p || !p.abrir) throw new Error(i.projeto);
-      location.href = p.abrir + (i.link ? `&${i.link.slice(1)}` : '');
+      // O Estúdio do projeto abre já no item (o roteador da caixa decide o destino na chegada).
+      location.href = p.abrir + `&item=${encodeURIComponent(i.id)}`;
     } catch (e) { toast(t('erroAbrir') + e.message); b.disabled = false; }
   }
 

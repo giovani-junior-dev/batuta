@@ -581,7 +581,9 @@ test('caixa (F3): itens do batedor registrados; rascunho do batedor não repete 
     const src = readFileSync(join(AQUI, '..', 'plugin', 'estudio', 'public', arq), 'utf8');
     for (const tipo of ['rascunho_batedor', 'conferir_entrega', 'resumo_dia']) assert.equal((src.match(new RegExp(`tipo.${tipo}':`, 'g')) || []).length, 3, `${arq}: ${tipo}`);
   }
-  assert.match(readFileSync(join(AQUI, '..', 'plugin', 'estudio', 'public', 'mod', 'batedor.js'), 'utf8'), /pedido\.has\('conferir'\) \|\| pedido\.has\('resumo'\)/);
+  // O link abre o Batedor na seção certa: o roteador da caixa lê o pedido e o Batedor registra o destino.
+  assert.match(readFileSync(join(AQUI, '..', 'plugin', 'estudio', 'public', 'mod', 'batedor.js'), 'utf8'), /Estudio\.aoAbrir\('batedor'/);
+  assert.match(readFileSync(join(AQUI, '..', 'plugin', 'estudio', 'public', 'caixa-rotas.js'), 'utf8'), /p\.has\('conferir'\)/);
 });
 
 // ---------------------------------------------------------------- revisão da F8 (K1 a K10)

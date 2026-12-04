@@ -98,7 +98,7 @@
 
   /** Intent que veio de fora do dono: ler o texto, Aprovar e, se for do batedor, Recusar. */
   function itemRascunho(i, doBatedor) {
-    const li = el('li', 'bat-conf'); const texto = el('div');
+    const li = el('li', 'bat-conf'); li.dataset.slug = i.slug; const texto = el('div');
     const r = doBatedor.find((x) => x.slug === i.slug);
     texto.append(el('span', 'bat-titulo', i.titulo || i.slug), el('span', 'bat-dado', `intent/${i.slug}.md · ${r ? (AREAS.includes(r.area) ? t(`bat.a.${r.area}`) : r.area || '') : i.origem}`));
     if (i.foraDoEstudio) texto.append(el('span', 'bat-dado freios-alerta', t('bat.foraDoEstudio')));
@@ -117,7 +117,7 @@
   }
 
   function itemConferir(c) {
-    const li = el('li', 'bat-conf'); const texto = el('div');
+    const li = el('li', 'bat-conf'); li.dataset.slug = c.slug; const texto = el('div');
     texto.append(el('span', 'bat-titulo', `${c.slug} → ${c.base || '?'}`), el('span', c.motivo === 'protegida' ? 'bat-dado freios-alerta' : 'bat-dado', c.motivo === 'protegida' ? `${t('bat.protegida')}: ${c.protegidos.slice(0, 4).join(', ')}` : `${t('bat.amostra')} · ${hora(c.quando)}`));
     const acoes = el('div', 'freios-acoes');
     const ok = el('button', 'botao pequeno', t('bat.ok')); ok.type = 'button'; ok.setAttribute('aria-label', `${t('bat.ok')}: ${c.slug}`);
@@ -130,7 +130,7 @@
     caixa.append(rot, area, enviar);
     ok.onclick = () => agir(() => api('api/batedor/conferir', { method: 'POST', body: JSON.stringify({ slug: c.slug, resultado: 'ok' }) }), t('bat.conferido'));
     prob.onclick = () => { caixa.hidden = !caixa.hidden; if (!caixa.hidden) area.focus(); };
-    enviar.onclick = () => agir(async () => { const r = await api('api/batedor/conferir', { method: 'POST', body: JSON.stringify({ slug: c.slug, resultado: 'problema', texto: area.value }) }); return t('bat.virouIntent', { slug: r.intent }); });
+    enviar.onclick = () => agir(async () => { const r = await api('api/batedor/conferir', { method: 'POST', body: JSON.stringify({ slug: c.slug, resultado: 'problema', texto: area.value }) }); window.Modais?.limpar(dlg); return t('bat.virouIntent', { slug: r.intent }); });
     acoes.append(ok, prob);
     li.append(texto, acoes, caixa); return li;
   }
@@ -168,7 +168,16 @@
     primeira = false;
     try { const s = await api('api/batedor'); if (dlg.open && !dlg.querySelector('.bat-problema:not([hidden])')) mostrar(s); else { ultimo = s; marcar(s); } } catch { /* tenta de novo */ } };
   vigiar(); setInterval(vigiar, 15000);
-  // Item da caixa de entrada (conferir_entrega, resumo_dia) chega com ?conferir=1 ou ?resumo=<dia>: abre o diálogo.
-  const pedido = new URLSearchParams(location.search);
-  if (pedido.has('conferir') || pedido.has('resumo') || pedido.has('aprovar')) setTimeout(() => { if (!dlg.open) botao.click(); }, 300);
+  // Destino da caixa de entrada (rascunho, conferência, resumo): abre o diálogo já na seção e destaca o item.
+  window.Estudio.aoAbrir('batedor', async ({ secao, foco } = {}) => {
+    status.textContent = '';
+    if (!dlg.open) dlg.showModal();
+    await carregar();
+    const sec = { rascunhos: secRasc, conferir: secConf, resumo: secRes }[secao];
+    const alvo = sec && foco ? [...sec.querySelectorAll('li[data-slug]')].find((li) => li.dataset.slug === foco) : null;
+    if (alvo) { const d = alvo.querySelector('details'); if (d) d.open = true; alvo.classList.add('caixa-alvo'); }
+    (alvo || sec)?.scrollIntoView({ block: 'center' });
+    (alvo?.querySelector('button') || sec?.querySelector('h3'))?.focus?.();
+    return true;
+  });
 })();

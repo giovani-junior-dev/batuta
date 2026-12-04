@@ -18,6 +18,8 @@ import { homeAgy, listarProjetos, nomeDoProjeto } from './projetos.mjs';
 import { listarSugestoes } from './revisao.mjs';
 import { gravarJson, lerJson, lerJsonl } from './util.mjs';
 import { traduzir } from './vigia-textos.mjs';
+import { textoTroca, textoVolta } from './troca-motor.mjs';
+import { textoConfig } from './config-origem.mjs';
 
 export const GRAVIDADES = ['alta', 'media', 'baixa'];
 export const LIMITES = { titulo: 200, detalhe: 400, itens: 200 };
@@ -78,16 +80,18 @@ const caches = new Map();
 // tamanho no mesmo tique ficam com a mesma chave. Como no "racy git", só confia no cache se o arquivo já era velho
 // (RECENTE ms) quando foi lido; mudado há pouco, lê de novo.
 const RECENTE = 2000;
-export function cacheado(arq, fazer, padrao) {
+// `id` separa dois valores derivados do mesmo arquivo (o alertas.jsonl serve a duas fontes).
+export function cacheado(arq, fazer, padrao, id = '') {
+  const ch = id ? `${arq}#${id}` : arq;
   let s;
-  try { s = statSync(arq); } catch { caches.delete(arq); return padrao; }
+  try { s = statSync(arq); } catch { caches.delete(ch); return padrao; }
   // ino e ctime pegam o arquivo trocado (gravação atômica por rename) com o mesmo tamanho e a mesma data.
   const chave = `${s.ino}|${s.ctimeMs}|${s.mtimeMs}|${s.size}`;
-  const c = caches.get(arq);
+  const c = caches.get(ch);
   if (c?.chave === chave && Math.max(s.mtimeMs, s.ctimeMs) < c.lido - RECENTE) return c.valor;
   const lido = Date.now();
   const valor = fazer(arq);
-  caches.delete(arq); caches.set(arq, { chave, valor, lido });
+  caches.delete(ch); caches.set(ch, { chave, valor, lido });
   if (caches.size > 2000) caches.delete(caches.keys().next().value);
   return valor;
 }
@@ -140,6 +144,19 @@ function alertasAbertos(repo, agora, ctx) {
   return out;
 }
 
+// Troca para o motor reserva, volta ao principal e mudança do team.json fora do painel: aviso do último dia, no idioma
+// de quem lê (o alerta guarda os dados; o texto sai daqui). Sem push: o reserva funciona, o dono só fica sabendo.
+const AVISOS_MOTOR = { reserva: ['troca_motor', 'media'], motor_volta: ['motor_volta', 'baixa'], config_fora: ['config_fora', 'media'] };
+function avisosDeMotor(repo, agora, ctx) {
+  const lista = cacheado(join(repo, '.agy-sdlc', 'alertas.jsonl'), (f) => lerJsonl(f).filter((a) => AVISOS_MOTOR[a.codigo] && a.dados && typeof a.dados === 'object'), [], 'motor');
+  return lista.filter((a) => agora - (Date.parse(a.t) || 0) <= 24 * 60 * MIN).map((a) => {
+    const [tipo, gravidade] = AVISOS_MOTOR[a.codigo];
+    const d = a.dados;
+    const detalhe = a.codigo === 'config_fora' ? textoConfig(d, ctx.idioma) : a.codigo === 'reserva' ? textoTroca(d, ctx.idioma) : textoVolta(d, ctx.idioma);
+    return { tipo, gravidade, slug: a.codigo === 'config_fora' ? null : d.slug, marca: a.t, titulo: a.codigo === 'config_fora' ? 'team.json' : `${d.agente} · ${d.estagio}`, detalhe, desde: a.t, link: a.codigo === 'config_fora' ? '' : undefined };
+  });
+}
+
 function doDono(repo, agora, ctx) {
   const porSlug = new Map(ctx.demandas().map((d) => [d.slug, d]));
   // F8: o rascunho do batedor já aparece como rascunho_batedor (fonte de batedor-caixa.mjs), não também como intent_rascunho.
@@ -189,7 +206,7 @@ function demandasCacheadas(repo) {
   return lista;
 }
 
-const BASE = [pedidoNavegador, paradas, alertasAbertos, doDono, vigia];
+const BASE = [pedidoNavegador, paradas, alertasAbertos, avisosDeMotor, doDono, vigia];
 const fontes = [];
 
 /** Soma uma fonte: fn(repo, agora, ctx) => [{ tipo, gravidade, slug?, marca, titulo, detalhe?, desde?, link? }]. Devolve quem tira. */
@@ -205,7 +222,7 @@ registrarFonte((repo) => {
   const out = [];
   for (const slug of readdirSync(dir)) {
     if (!existsSync(join(dir, slug, 'sugestoes.json'))) continue;
-    for (const s of listarSugestoes(repo, slug)) if (!s.intent) out.push({ tipo: 'sugestao', gravidade: 'baixa', slug, marca: s.id, titulo: s.texto, detalhe: s.lente, desde: s.criada });
+    for (const s of listarSugestoes(repo, slug)) if (!s.intent && !s.descartada) out.push({ tipo: 'sugestao', gravidade: 'baixa', slug, marca: s.id, titulo: s.texto, detalhe: s.lente, desde: s.criada });
   }
   return out;
 });

@@ -118,7 +118,7 @@ test('motores: cota/API do agy esgotada → a tarefa refaz no motor reserva e o 
   const runDev = join(repo, 'specs', 'x', 'runs', 'build-1', 'dev-1');
   assert.equal(JSON.parse(readFileSync(join(runDev, 'sessao.json'), 'utf8')).motor, 'opencode', 'dev refeito no reserva');
   assert.match(readFileSync(join(runDev, 'eventos.jsonl'), 'utf8'), /"tipo":"reserva","de":"agy","para":"opencode"/);
-  assert.ok(JSON.parse(readFileSync(join(repo, '.agy-sdlc', 'motor-fora-do-ar.json'), 'utf8')).agy, 'agy marcado fora do ar');
+  assert.ok(motorForaDoAr(repo, 'agy', 'gemini-x'), 'agy (família do modelo) marcado fora do ar');
   assert.match(readFileSync(join(repo, '.agy-sdlc', 'alertas.jsonl'), 'utf8'), /"codigo":"reserva"/);
   const r = hub('stage', 'x');
   assert.equal(r.resultado, 'pass', JSON.stringify(r));
@@ -247,7 +247,7 @@ test('motores: cota do agy acabou → sem repetir, a tarefa vai ao reserva e o a
   assert.equal(JSON.parse(readFileSync(join(runDev, 'sessao.json'), 'utf8')).motor, 'opencode', 'dev refeito no reserva');
   assert.equal(lerEstadoFake(estado).cota, 1, 'uma tentativa só no agy: nada de repetir nem trocar de modelo no mesmo motor');
   assert.match(readFileSync(join(runDev, 'eventos.jsonl'), 'utf8'), /"fase":"cota"/);
-  const fora = JSON.parse(readFileSync(join(repo, '.agy-sdlc', 'motor-fora-do-ar.json'), 'utf8')).agy;
+  const fora = motorForaDoAr(repo, 'agy', 'gemini-x');
   assert.ok(Date.parse(fora.ate) - Date.now() > 110 * 60000, 'agy fora até o reset (2 h), não só 30 min');
 });
 

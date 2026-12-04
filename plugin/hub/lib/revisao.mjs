@@ -13,7 +13,7 @@ import { criarIntentRascunho } from './gatilhos.mjs';
 import { git } from './git.mjs';
 import { origemExterna } from './licoes.mjs';
 import { mascarar } from './mascarar.mjs';
-import { MOTORES, motorDe, motorForaDoAr, opencodeBin } from './motores.mjs';
+import { MOTORES, modeloDe, motorDe, motorForaDoAr, opencodeBin } from './motores.mjs';
 import { evento } from './pipeline.mjs';
 import { agora, gravarJson, lerJson } from './util.mjs';
 
@@ -36,8 +36,9 @@ export function motorInstalado(motor, plataforma = process.platform) {
   return String(process.env.PATH || '').split(delimiter).filter(Boolean).some((d) => executavel(join(d, nome)));
 }
 
-/** Motores instalados e fora da pausa de cota. */
-export const motoresDisponiveis = (repo) => MOTORES.filter((m) => motorInstalado(m) && !motorForaDoAr(repo, m));
+/** Motores instalados e fora da pausa de cota (com o team, a pausa da família do modelo do reviewer naquele motor). */
+const modeloDoReviewer = (team, m) => (team ? modeloDe({ ...team, motores: { ...(team.motores || {}), reviewer: m } }, 'reviewer').modelo : null);
+export const motoresDisponiveis = (repo, team = null) => MOTORES.filter((m) => motorInstalado(m) && !motorForaDoAr(repo, m, modeloDoReviewer(team, m), team));
 
 /** Motor que de fato rodou a sessão (reserva e troca pelo dono regravam o sessao.json), ou null. A TUI é sempre agy. */
 export function motorUsado(runDir) {
@@ -166,13 +167,13 @@ const arqSugestoes = (repo, slug) => join(repo, 'specs', slug, 'sugestoes.json')
 export function listarSugestoes(repo, slug) {
   try {
     return lista(lerJson(arqSugestoes(repo, slug), {}).itens).filter((s) => typeof s?.id === 'string' && typeof s.texto === 'string')
-      .map((s) => ({ ...s, texto: limparTexto(s.texto, 600), evidencia: limparTexto(s.evidencia, 300), lente: LENTES.includes(s.lente) ? s.lente : 'conformidade', intent: typeof s.intent === 'string' ? s.intent : null }));
+      .map((s) => ({ ...s, texto: limparTexto(s.texto, 600), evidencia: limparTexto(s.evidencia, 300), lente: LENTES.includes(s.lente) ? s.lente : 'conformidade', intent: typeof s.intent === 'string' ? s.intent : null, descartada: s.descartada === true }));
   } catch { return []; }
 }
 
-/** Guarda as sugestões desta revisão no lugar das anteriores; as que já viraram intent ficam. */
+/** Guarda as sugestões desta revisão no lugar das anteriores; as que já viraram intent ou que o dono descartou ficam. */
 export function gravarSugestoes(repo, slug, run, sugestoes) {
-  const usadas = listarSugestoes(repo, slug).filter((s) => s.intent);
+  const usadas = listarSugestoes(repo, slug).filter((s) => s.intent || s.descartada);
   const novas = sugestoes.map((s) => ({ id: createHash('sha256').update(`${s.lente}|${normal(s.texto)}`).digest('hex').slice(0, 12), ...s, criada: agora(), intent: null }))
     .filter((s) => !usadas.some((u) => u.id === s.id));
   if (!usadas.length && !novas.length && !existsSync(arqSugestoes(repo, slug))) return;
@@ -197,6 +198,16 @@ export function sugestaoParaIntent(repo, slug, id) {
   gravarJson(arqSugestoes(repo, slug), { ...lerJson(arqSugestoes(repo, slug), { slug }), itens });
   if (r.criado) evento(repo, { tipo: externa ? 'gatilho' : 'sugestao_intent', slug: r.slug, origem: 'revisao', de: slug });
   return { criado: r.criado, slug: r.slug };
+}
+
+/** O dono descartou a sugestão (caixa de entrada): sai da caixa e a próxima revisão não a traz de volta. true se marcou. */
+export function descartarSugestao(repo, slug, id) {
+  const itens = listarSugestoes(repo, slug);
+  const s = itens.find((x) => x.id === id);
+  if (!s || s.intent) return false;
+  s.descartada = true;
+  gravarJson(arqSugestoes(repo, slug), { ...lerJson(arqSugestoes(repo, slug), { slug }), itens });
+  return true;
 }
 
 /** Marca a sugestão como usada por um intent criado por outro caminho (batedor). Devolve true se marcou. */

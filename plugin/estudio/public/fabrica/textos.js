@@ -20,7 +20,8 @@ export const TEXTOS = {
     'fab.papel.orq': 'orchestrator', 'fab.papel.hub': 'integration hub', 'fab.papel.dev': 'developer', 'fab.papel.reviewer': 'reviewer', 'fab.papel.tester': 'tester', 'fab.papel.document': 'documenter',
     'fab.card.demanda': 'Demand', 'fab.card.etapa': 'Stage', 'fab.card.motor': 'Engine', 'fab.card.acao': 'Last action', 'fab.card.tempo': 'In stage for', 'fab.card.nenhuma': 'none',
     'fab.equipe': 'Crew', 'fab.cena': 'Virtual office: the team at work', 'fab.enquadrar': 'Fit', 'fab.aproximar': 'Zoom in', 'fab.afastar': 'Zoom out', 'fab.camera': 'Camera',
-    'fab.estados': 'Crew states', 'fab.ajuda': 'Arrow keys change agent, Shift plus arrows move the camera, Enter opens, plus and minus zoom, 0 fits, Esc closes the card.',
+    'fab.angulo': 'Camera angle', 'fab.girarEsq': 'Rotate left (Q)', 'fab.girarDir': 'Rotate right (E)', 'fab.inclinarMais': 'Look from higher up (R)', 'fab.inclinarMenos': 'Look from lower down (F)', 'fab.vistaPadrao': 'Default view (H)',
+    'fab.estados': 'Crew states', 'fab.ajuda': 'Arrow keys change agent, Shift plus arrows move the camera, Q and E rotate it, R and F tilt it, H goes back to the default view, Enter opens, plus and minus zoom, 0 fits, Esc closes the card. With the mouse, drag to move and right-drag (or Alt plus drag) to rotate; on touch, twist two fingers.',
   },
   pt: {
     'fab.tela.negado': 'Permissão negada', 'fab.tela.cutucada': 'Cutucado pelo hub', 'fab.tela.relancado': 'Sessão relançada', 'fab.tela.vazia': 'Nenhum passo ainda',
@@ -42,7 +43,8 @@ export const TEXTOS = {
     'fab.papel.orq': 'orquestrador', 'fab.papel.hub': 'hub de integração', 'fab.papel.dev': 'dev', 'fab.papel.reviewer': 'reviewer', 'fab.papel.tester': 'tester', 'fab.papel.document': 'document',
     'fab.card.demanda': 'Demanda', 'fab.card.etapa': 'Etapa', 'fab.card.motor': 'Motor', 'fab.card.acao': 'Última ação', 'fab.card.tempo': 'Na etapa há', 'fab.card.nenhuma': 'nenhuma',
     'fab.equipe': 'Equipe', 'fab.cena': 'Escritório virtual: o time trabalhando', 'fab.enquadrar': 'Enquadrar', 'fab.aproximar': 'Aproximar', 'fab.afastar': 'Afastar', 'fab.camera': 'Câmera',
-    'fab.estados': 'Estados da equipe', 'fab.ajuda': 'Setas trocam de agente, Shift mais setas movem a câmera, Enter abre, mais e menos aproximam e afastam, 0 enquadra, Esc fecha o cartão.',
+    'fab.angulo': 'Ângulo da câmera', 'fab.girarEsq': 'Girar para a esquerda (Q)', 'fab.girarDir': 'Girar para a direita (E)', 'fab.inclinarMais': 'Ver mais de cima (R)', 'fab.inclinarMenos': 'Ver mais de baixo (F)', 'fab.vistaPadrao': 'Vista padrão (H)',
+    'fab.estados': 'Estados da equipe', 'fab.ajuda': 'Setas trocam de agente, Shift mais setas movem a câmera, Q e E giram, R e F inclinam, H volta à vista padrão, Enter abre, mais e menos aproximam e afastam, 0 enquadra, Esc fecha o cartão. Com o mouse, arrastar move e o botão direito (ou Alt mais arrastar) gira; no toque, torça dois dedos.',
   },
   es: {
     'fab.tela.negado': 'Permiso denegado', 'fab.tela.cutucada': 'Avisado por el hub', 'fab.tela.relancado': 'Sesión relanzada', 'fab.tela.vazia': 'Sin pasos todavía',
@@ -64,7 +66,8 @@ export const TEXTOS = {
     'fab.papel.orq': 'orquestador', 'fab.papel.hub': 'hub de integración', 'fab.papel.dev': 'dev', 'fab.papel.reviewer': 'reviewer', 'fab.papel.tester': 'tester', 'fab.papel.document': 'document',
     'fab.card.demanda': 'Demanda', 'fab.card.etapa': 'Etapa', 'fab.card.motor': 'Motor', 'fab.card.acao': 'Última acción', 'fab.card.tempo': 'En la etapa hace', 'fab.card.nenhuma': 'ninguna',
     'fab.equipe': 'Equipo', 'fab.cena': 'Oficina virtual: el equipo trabajando', 'fab.enquadrar': 'Encuadrar', 'fab.aproximar': 'Acercar', 'fab.afastar': 'Alejar', 'fab.camera': 'Cámara',
-    'fab.estados': 'Estados del equipo', 'fab.ajuda': 'Las flechas cambian de agente, Shift más flechas mueven la cámara, Enter abre, más y menos acercan y alejan, 0 encuadra, Esc cierra la ficha.',
+    'fab.angulo': 'Ángulo de la cámara', 'fab.girarEsq': 'Girar a la izquierda (Q)', 'fab.girarDir': 'Girar a la derecha (E)', 'fab.inclinarMais': 'Ver más desde arriba (R)', 'fab.inclinarMenos': 'Ver más desde abajo (F)', 'fab.vistaPadrao': 'Vista predeterminada (H)',
+    'fab.estados': 'Estados del equipo', 'fab.ajuda': 'Las flechas cambian de agente, Shift más flechas mueven la cámara, Q y E la giran, R y F la inclinan, H vuelve a la vista predeterminada, Enter abre, más y menos acercan y alejan, 0 encuadra, Esc cierra la ficha. Con el ratón, arrastrar mueve y el botón derecho (o Alt más arrastrar) gira; en táctil, gira dos dedos.',
   },
 };
 

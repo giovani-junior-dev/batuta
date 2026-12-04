@@ -7,12 +7,13 @@
 //     "opencode": { "padrao": "opencode-go/glm-5.3-flash", "reviewer": null }
 //   }
 // O formato antigo ("modelos": { "padrao": "...", "dev": "..." }) continua valendo: é lido como modelos do agy.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { agyBin } from './acp.mjs';
 import { semComentarios } from './detectar.mjs';
+import { comTrava, gravarJson } from './util.mjs';
 
 export const MOTORES = ['agy', 'opencode'];
 export const PAPEIS = ['dev', 'reviewer', 'tester', 'document'];
@@ -33,15 +34,61 @@ export const motorDe = (team, papel) => {
   return MOTORES.includes(m) ? m : 'agy';
 };
 
-/** Arquivo que marca um motor como fora do ar (cota esgotada ou API caindo) por um tempo. */
+// Marca de "fora do ar" (cota esgotada ou API caindo), por motor e família de modelo, em .agy-sdlc/motor-fora-do-ar.json:
+//   { "agy:terceiros": { desde, ate, motivo, motor, familia, modelo, impressao } }
+// A cota é do modelo, não do motor: no agy, "Third-party quota reached" barra Claude, GPT... e o Gemini segue no ar.
+// A marca vence no reset da cota (ou em PAUSA_MOTOR_MIN), some com uma sessão bem-sucedida no motor e família e deixa
+// de valer quando um modelo daquela família muda no team.json (painel ou à mão): a "impressao" não bate mais.
+// Formato antigo (chave = motor) vale para o motor inteiro (família "*") até vencer.
 const arqForaDoAr = (repo) => join(repo, '.agy-sdlc', 'motor-fora-do-ar.json');
 export const PAUSA_MOTOR_MIN = 30;
+const TERCEIROS = /third[- ]party quota/i;
 
-/** Motor fora do ar agora? (cota esgotada há menos de PAUSA_MOTOR_MIN). */
-export function motorForaDoAr(repo, motor) {
-  try { const m = JSON.parse(readFileSync(arqForaDoAr(repo), 'utf8'))[motor]; return !!m && Date.parse(m.ate) > Date.now() ? m : null; } catch { return null; }
+/** Família do modelo: o nome antes do primeiro "-", sem o provedor ("opencode-go/kimi-k3.1-pro" → "kimi"). */
+export function familiaModelo(id) {
+  const nome = String(id || '').split('/').pop().trim().toLowerCase();
+  return nome ? nome.split('-')[0] : '*';
 }
 
+/** Família barrada por uma falha: no agy, a cota de terceiros vale para tudo que não é Gemini. */
+export function familiaDaFalha(motor, modelo, motivo) {
+  if (motor === 'agy' && TERCEIROS.test(String(motivo || ''))) return 'terceiros';
+  return familiaModelo(modelo);
+}
+
+/** Família Gemini: o nome começa com "gemini" (gemini-4-hydrogen, gemini_flash, "Gemini 3 Pro"). */
+const ehGemini = (fam) => /^gemini/.test(fam);
+/** A marca da família `marca` alcança o modelo da família `fam`? */
+export const alcanca = (marca, fam) => marca === '*' || fam === '*' || marca === fam || (marca === 'terceiros' && !ehGemini(fam));
+
+/** Modelos do motor no team.json que a família alcança, em ordem: muda quando o dono troca um deles. */
+function impressao(team, motor, familia) {
+  if (!team) return null;
+  const cfg = normalizarModelos(team.modelos)[motor] || {};
+  const ids = Object.entries(cfg).flatMap(([k, v]) => (k === 'reservas' ? (Array.isArray(v) ? v : []) : [v])).filter((v) => typeof v === 'string' && v);
+  return [...new Set(ids.filter((id) => alcanca(familia, familiaModelo(id))))].sort().join('|');
+}
+
+const lerMarcas = (repo) => { try { const j = JSON.parse(readFileSync(arqForaDoAr(repo), 'utf8')); return j && typeof j === 'object' ? j : {}; } catch { return {}; } };
+const gravarMarcas = (repo, j) => gravarJson(arqForaDoAr(repo), j);
+/** Ler-mudar-gravar das marcas, um processo por vez (os devs em paralelo, o hub e o Estúdio). */
+const mudarMarcas = (repo, fn) => comTrava(arqForaDoAr(repo), () => fn(lerMarcas(repo)), { esperar: true });
+const chaveDe = (k, m) => { const [motor, familia] = k.includes(':') ? k.split(':') : [k, '*']; return { motor: m?.motor || motor, familia: m?.familia || familia }; };
+
+/**
+ * Marca do motor que alcança o modelo, em vigor agora: { motor, familia, ate, motivo, ... } ou null.
+ * Sem modelo, qualquer marca do motor. Com o team, a marca de um modelo que mudou no team.json não vale.
+ */
+export function motorForaDoAr(repo, motor, modelo = null, team = null) {
+  const fam = modelo ? familiaModelo(modelo) : '*';
+  for (const [k, m] of Object.entries(lerMarcas(repo))) {
+    const c = chaveDe(k, m);
+    if (c.motor !== motor || !m || !(Date.parse(m.ate) > Date.now()) || !alcanca(c.familia, fam)) continue;
+    if (team && typeof m.impressao === 'string' && m.impressao !== impressao(team, motor, c.familia)) continue;
+    return { ...m, motor, familia: c.familia };
+  }
+  return null;
+}
 // Cota esgotada: o agy mostra "Individual quota reached ... Resets in 1h17m43s" e para; o OpenCode/Gemini usam
 // RESOURCE_EXHAUSTED / "exceeded your current quota". Repetir não adianta até o reset: é trocar de motor ou esperar.
 export const COTA = /quota reached|RESOURCE_EXHAUSTED|exceeded your (?:current )?quota|usage limit reached|resets? in \d+\s*h\s*\d+\s*m/i;
@@ -59,17 +106,48 @@ export function avisoDeCota(texto) {
   return linha ? linha.replace(/\s+/g, ' ').trim().slice(0, 240) : null;
 }
 
+/** A marca daquele motor e família ainda vale (não venceu, não foi limpa, o modelo não mudou)? */
+export function marcaEmVigor(repo, motor, familia, team = null) {
+  for (const [k, m] of Object.entries(lerMarcas(repo))) {
+    const c = chaveDe(k, m);
+    if (c.motor !== motor || c.familia !== familia || !m || !(Date.parse(m.ate) > Date.now())) continue;
+    if (team && typeof m.impressao === 'string' && m.impressao !== impressao(team, motor, c.familia)) continue;
+    return true;
+  }
+  return false;
+}
+
 /**
- * Marca o motor como fora do ar: as próximas sessões vão direto ao reserva até passar a pausa.
+ * Marca o motor e a família do modelo como fora do ar: as próximas sessões nessa família vão direto ao reserva.
  * `ms`: quanto tempo (o reset da cota, quando o motor diz); sem ele, PAUSA_MOTOR_MIN. Teto de 24 h.
+ * `modelo` e `team`: o modelo que falhou e o team.json da hora (sem modelo, a marca vale para o motor inteiro).
  */
-export function marcarForaDoAr(repo, motor, motivo, ms = null) {
-  let atual = {};
-  try { atual = JSON.parse(readFileSync(arqForaDoAr(repo), 'utf8')); } catch { /* novo */ }
+export function marcarForaDoAr(repo, motor, motivo, ms = null, { modelo = null, team = null } = {}) {
+  const familia = familiaDaFalha(motor, modelo, motivo);
   const dur = Math.min(Number(ms) > 0 ? Number(ms) + 60000 : PAUSA_MOTOR_MIN * 60000, 24 * 3600000);
-  atual[motor] = { desde: new Date().toISOString(), ate: new Date(Date.now() + dur).toISOString(), motivo: String(motivo).slice(0, 300) };
-  mkdirSync(dirname(arqForaDoAr(repo)), { recursive: true });
-  writeFileSync(arqForaDoAr(repo), JSON.stringify(atual, null, 2));
+  const marca = {
+    desde: new Date().toISOString(), ate: new Date(Date.now() + dur).toISOString(), motivo: String(motivo).slice(0, 300),
+    motor, familia, modelo: modelo || null, impressao: impressao(team, motor, familia),
+  };
+  return mudarMarcas(repo, (atual) => {
+    delete atual[motor]; // formato antigo
+    atual[`${motor}:${familia}`] = marca;
+    gravarMarcas(repo, atual);
+    return marca;
+  });
+}
+
+/** Sessão bem-sucedida no motor com o modelo: tira as marcas do motor que alcançam a família dele (terceiros fica no Gemini). */
+export function limparForaDoAr(repo, motor, modelo) {
+  const fam = familiaModelo(modelo);
+  const tira = (c) => c.motor === motor && (c.familia === '*' || c.familia === fam || (c.familia === 'terceiros' && !ehGemini(fam) && fam !== '*'));
+  if (!Object.entries(lerMarcas(repo)).some(([k, m]) => tira(chaveDe(k, m)))) return false; // nada a limpar: sem trava
+  return mudarMarcas(repo, (atual) => {
+    let mudou = false;
+    for (const [k, m] of Object.entries(atual)) if (tira(chaveDe(k, m))) { delete atual[k]; mudou = true; }
+    if (mudou) gravarMarcas(repo, atual);
+    return mudou;
+  });
 }
 
 /** Motor reserva do time (team.json → motores.reserva), ou null. */

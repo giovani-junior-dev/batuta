@@ -619,3 +619,10 @@ body::before { display: none; }
 .nav-colar-caixa input { font: 12px "JetBrains Mono", monospace; width: 260px; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(224,178,82,.6); background: #0b0f15; color: #e6ebf2; }
 #nav-assumir.chamando { background: #e0b252; color: #1a1306; }
 @media (prefers-reduced-motion: reduce) { .nav-tela { transition: none; } }
+
+/* Faixa "Descartar alterações?" dos modais (modal.js) */
+.modal-descartar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--laranja); background: var(--laranja-fundo); color: var(--laranja-claro); }
+.modal-descartar p { margin: 0 auto 0 0; font-weight: 600; }
+.modal-descartar .modal-sim { color: #ffb4ab; border-color: #7a2e2a; }
+/* Item aberto pela caixa de entrada, destacado no diálogo de destino */
+.caixa-alvo { outline: 2px solid var(--laranja); outline-offset: 3px; border-radius: 8px; }

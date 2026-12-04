@@ -1479,6 +1479,7 @@
       const x = await api('api/mcps', { method: 'POST', body: JSON.stringify({ def: appsDef(), motores: appsMotores() }) });
       st.textContent = t('apps.feito', { nome: $('#apps-nome').value.trim(), res: JSON.stringify(x.resultado) });
       $('#apps-segredos').value = ''; $('#apps-novo').open = false;
+      window.Modais?.limpar($('#apps-dialogo'));
       appsCarregar();
     } catch (e) { st.textContent = e.message; }
     $('#apps-salvar').disabled = false;
@@ -1818,6 +1819,7 @@
       if (slugTela !== (estado.grafo?.slug ?? slugTela)) estado.pos = {}; // trocou de demanda: posições locais não valem
       if (slugTela && slugTela !== estado.slug) { estado.slug = slugTela; lembrar('slug', slugTela); }
       estado.grafo = s.grafo;
+      for (const w of esperandoDemanda.splice(0)) { if (w.slug === slugTela) w.ok(true); else esperandoDemanda.push(w); }
       // Posições locais (arraste) ficam por cima do layout salvo até a troca de demanda ou Reorganizar.
       estado.detalheEm = 0;
       render();
@@ -1825,13 +1827,36 @@
       for (const fn of ouvintes) avisarModulo(fn, s);
     };
   }
+  // ---------- abrir uma demanda a partir de outro lugar (caixa de entrada) ----------
+  // Troca a demanda como a escolha manual (o "seguir o que está rodando" espera 15 min) e resolve quando a tela já a
+  // mostra. false: a demanda não existe no projeto ou não chegou em 6 s.
+  const esperandoDemanda = [];
+  function verDemanda(slug) {
+    return new Promise((ok) => {
+      if (!slug || !estado.demandas.some((d) => d.slug === slug)) return ok(false);
+      estado.manualAte = Date.now() + 15 * 60000;
+      if (estado.grafo?.slug === slug) return ok(true);
+      const w = { slug, ok: (v) => { clearTimeout(w.fim); ok(v); } };
+      w.fim = setTimeout(() => { const i = esperandoDemanda.indexOf(w); if (i >= 0) esperandoDemanda.splice(i, 1); ok(false); }, 6000);
+      esperandoDemanda.push(w);
+      escolherDemanda({ slug });
+    });
+  }
+  // Destinos dos módulos (caixa de entrada → Batedor, Freios...): o módulo registra, o roteador da caixa chama.
+  const destinos = {};
+
   // ---------- módulos de tela (public/mod) ----------
   const ouvintes = [];
   let ultimoEstado = null;
   // Erro num módulo não pode parar a tela nem os outros módulos.
   const avisarModulo = (fn, s) => { try { fn(s); } catch (e) { console.error('módulo do Estúdio:', e); } };
   window.Estudio = {
-    api, t, el, $, lembrar, lembrado, selecionar,
+    api, t, el, $, lembrar, lembrado, selecionar, verDemanda, notificar,
+    demandas: () => estado.demandas,
+    temCard: (id) => !!estado.grafo?.nos?.some((n) => n.id === id),
+    /** O módulo abre o próprio destino: fn({ secao, foco, ... }) → true se abriu. */
+    aoAbrir(modulo, fn) { destinos[modulo] = fn; },
+    abrirDestino: async (modulo, d) => { const fn = destinos[modulo]; return fn ? !!(await fn(d)) : false; },
     aoEstado(fn) { ouvintes.push(fn); if (ultimoEstado) avisarModulo(fn, ultimoEstado); },
   };
   // Idioma: aplica os textos fixos, liga o seletor e redesenha tudo ao trocar.

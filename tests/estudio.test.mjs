@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { grafoDemanda, grafoVazio, demandas } from '../plugin/estudio/modelo.mjs';
 import { lerJsonl } from '../plugin/hub/lib/util.mjs';
 
@@ -420,4 +421,145 @@ test('estudio --detach: Estúdio que não se registra em 20 s é encerrado, e o 
   let vivo = true;
   for (let i = 0; i < 50 && vivo; i++) { try { process.kill(pid, 0); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } catch { vivo = false; } }
   assert.equal(vivo, false, 'o filho não fica para trás');
+});
+
+// ---------- modais: fechar pelo fundo e por Esc, com proteção do formulário alterado ----------
+const PUB = join(AQUI, '..', 'plugin', 'estudio', 'public');
+const modais = () => {
+  const ctx = {};
+  vm.runInNewContext(readFileSync(join(PUB, 'modal.js'), 'utf8'), ctx);
+  return ctx.Modais;
+};
+
+test('modal: fecha só com mousedown E mouseup no fundo; arrastar de dentro para fora não fecha', () => {
+  const { deveFechar } = modais();
+  const caixa = { left: 100, top: 100, right: 500, bottom: 400 };
+  const fundo = { x: 20, y: 20, noDialogo: true };
+  const dentro = { x: 200, y: 200, noDialogo: false };
+  assert.equal(deveFechar(fundo, fundo, caixa), true, 'clique no fundo');
+  assert.equal(deveFechar(dentro, fundo, caixa), false, 'seleção que começa dentro e solta fora');
+  assert.equal(deveFechar(fundo, dentro, caixa), false, 'começa fora e solta dentro');
+  assert.equal(deveFechar(dentro, dentro, caixa), false);
+  // O alvo é o <dialog> nas bordas de dentro também (padding): o que conta é o ponto estar fora do retângulo.
+  assert.equal(deveFechar({ x: 110, y: 110, noDialogo: true }, { x: 110, y: 110, noDialogo: true }, caixa), false);
+  assert.equal(deveFechar(null, fundo, caixa), false, 'mouseup sem mousedown (vindo de outra janela)');
+  assert.equal(deveFechar({ ...fundo, noDialogo: false }, fundo, caixa), false, 'mousedown num elemento de fora do diálogo (popover do select)');
+});
+
+test('modal: faixa "Descartar alterações?" nos 3 idiomas; idioma do Estúdio, senão o salvo, senão o do navegador', () => {
+  const { textos, idiomaDe } = modais();
+  for (const i of ['pt', 'en', 'es']) for (const k of ['pergunta', 'descartar', 'continuar']) assert.ok(textos(i)[k], `${i}.${k}`);
+  assert.equal(textos('pt').pergunta, 'Descartar alterações?');
+  assert.equal(textos('xx').descartar, textos('en').descartar);
+  assert.equal(idiomaDe({ I18N: { idioma: 'es' } }, 'pt', 'en-US'), 'es');
+  assert.equal(idiomaDe({}, 'pt', 'en-US'), 'pt');
+  assert.equal(idiomaDe({}, null, 'es-AR'), 'es');
+  assert.equal(idiomaDe({}, null, 'de-DE'), 'en');
+});
+
+test('modal: uma função comum carregada no Estúdio e no portal, servida pelos dois; nenhum confirm() para fechar', () => {
+  const index = readFileSync(join(PUB, 'index.html'), 'utf8');
+  const portal = readFileSync(join(PUB, 'portal.html'), 'utf8');
+  assert.ok(index.indexOf('src="modal.js"') > 0 && index.indexOf('src="modal.js"') < index.indexOf('src="estudio.js"'), 'Estúdio: antes do estudio.js');
+  assert.ok(index.indexOf('src="caixa-rotas.js"') > 0 && index.indexOf('src="caixa-rotas.js"') < index.indexOf('src="estudio.js"'));
+  assert.match(portal, /<script src="modal\.js"><\/script>/);
+  assert.match(readFileSync(join(AQUI, '..', 'plugin', 'estudio', 'server.mjs'), 'utf8'), /'\/modal\.js'.*'\/caixa-rotas\.js'|'\/caixa-rotas\.js'.*'\/modal\.js'/s);
+  assert.match(readFileSync(join(AQUI, '..', 'plugin', 'estudio', 'portal.mjs'), 'utf8'), /'\/modal\.js'/);
+  const js = readFileSync(join(PUB, 'modal.js'), 'utf8');
+  assert.doesNotMatch(js, /\bconfirm\(/);
+  assert.doesNotMatch(js, /innerHTML/);
+});
+
+// M2: o comportamento dos modais rodando de verdade (instalar) num documento falso, no vm.
+function modaisFalsos() {
+  const { instalar, reagir } = modais();
+  const handlers = {};
+  const dialogos = [];
+  class Dialogo {
+    constructor() { this.open = false; this.dataset = {}; dialogos.push(this); }
+    showModal() { this.open = true; }
+    close() { if (!this.open) return; this.open = false; disparar('close', { target: this }); }
+    matches(s) { return s === ':modal' && this.open; }
+    contains(x) { return x?.dono === this; }
+    querySelector() { return null; }
+    closest(s) { return s === 'dialog' ? this : null; }
+    getBoundingClientRect() { return { left: 100, top: 100, right: 500, bottom: 400 }; }
+  }
+  const doc = {
+    body: {}, activeElement: null,
+    addEventListener(t, f) { (handlers[t] ||= []).push(f); },
+    querySelector: (s) => (s === 'dialog[open]' ? dialogos.find((d) => d.open) || null : null),
+  };
+  function disparar(type, props = {}) {
+    const e = { type, impedido: false, preventDefault() { this.impedido = true; }, button: 0, ...props };
+    for (const f of handlers[type] || []) f(e);
+    return e;
+  }
+  const ui = { mostradas: 0, cbs: null, tirar() {}, mostrar(d, cbs) { this.mostradas++; this.cbs = cbs; } };
+  const api = instalar({ document: doc, HTMLDialogElement: Dialogo, navigator: { language: 'pt-BR' } }, ui);
+  const novo = () => { const d = new Dialogo(); d.showModal(); return d; };
+  const campo = (d) => ({ dono: d, closest: (s) => (s === 'dialog' ? d : null), focus() {} });
+  const fundo = (d, de = d) => { disparar('mousedown', { target: de, clientX: 5, clientY: 5 }); disparar('mouseup', { target: d, clientX: 5, clientY: 5 }); };
+  return { api, reagir, ui, doc, Dialogo, disparar, novo, campo, fundo };
+}
+
+test('M2 modal: reagir — alterado segura e pergunta; limpo fecha', () => {
+  const { reagir } = modais();
+  assert.deepEqual(JSON.parse(JSON.stringify(reagir(true))), { impedir: true, acao: 'confirmar' });
+  assert.deepEqual(JSON.parse(JSON.stringify(reagir(false))), { impedir: false, acao: 'fechar' });
+});
+
+test('M2 modal: limpo fecha pelo fundo e o Esc nativo segue; alterado (input) segura cancel, Esc e fundo e mostra a faixa', () => {
+  const m = modaisFalsos();
+  const a = m.novo();
+  assert.equal(m.disparar('cancel', { target: a }).impedido, false, 'limpo: o Esc nativo fecha');
+  m.fundo(a); assert.equal(a.open, false, 'limpo: fundo fecha');
+  const b = m.novo();
+  m.disparar('input', { target: m.campo(b) });
+  assert.equal(m.api.sujo(b), true, 'input marca o diálogo como alterado');
+  assert.equal(m.disparar('cancel', { target: b }).impedido, true, 'cancel alterado é segurado');
+  assert.equal(m.ui.mostradas, 1);
+  // B2: Esc repetido não descarta: cada keydown é segurado (nada chega ao cancel nativo).
+  for (let k = 0; k < 3; k++) assert.equal(m.disparar('keydown', { key: 'Escape', target: m.campo(b) }).impedido, true, `Esc ${k + 1}`);
+  m.fundo(b); assert.equal(b.open, true, 'alterado: fundo não fecha');
+  assert.equal(m.ui.mostradas, 5);
+  m.ui.cbs.continuar(); assert.equal(b.open, true, 'Continuar editando mantém');
+  m.ui.cbs.descartar(); assert.equal(b.open, false, 'Descartar fecha');
+  assert.equal(m.api.sujo(b), false);
+});
+
+test('M2 modal: arrastar de dentro para fora não fecha; limpar() depois de salvar libera o fechar; o foco volta a quem abriu', () => {
+  const m = modaisFalsos();
+  const a = m.novo();
+  m.fundo(a, m.campo(a)); assert.equal(a.open, true, 'mousedown dentro, mouseup fora');
+  m.disparar('input', { target: m.campo(a) });
+  m.api.limpar(a);
+  assert.equal(m.disparar('cancel', { target: a }).impedido, false, 'salvo: não pergunta');
+  a.close();
+  let focou = false;
+  m.doc.activeElement = { isConnected: true, focus() { focou = true; } };
+  const b = new m.Dialogo(); b.showModal(); m.doc.activeElement = null;
+  b.close(); assert.equal(focou, true, 'foco volta ao botão que abriu');
+});
+
+test('M2 roteador: popstate abre o pedido da URL, fecha tudo sem pedido e só confirma o back do próprio roteador', () => {
+  const ctx = { URLSearchParams };
+  vm.runInNewContext(readFileSync(join(PUB, 'caixa-rotas.js'), 'utf8'), ctx);
+  const { aoPopstate } = ctx.CaixaRotas;
+  const chamadas = [];
+  const op = (voltando) => ({ voltando, abrir: (p) => chamadas.push(['abrir', p.item]), fecharTudo: () => chamadas.push(['fechar']) });
+  assert.equal(aoPopstate('?item=a%3Ab', op(false)), 'abrir');
+  assert.equal(aoPopstate('', op(false)), 'fechar');
+  assert.equal(aoPopstate('', op(true)), 'volta');
+  assert.deepEqual(JSON.parse(JSON.stringify(chamadas)), [['abrir', 'a:b'], ['fechar']]);
+  const js = readFileSync(join(PUB, 'mod', 'caixa.js'), 'utf8');
+  assert.match(js, /R\.aoPopstate\(/, 'o roteador da caixa usa a função testada');
+});
+
+test('B3: quem salva sem fechar limpa o "alterado" do modal (Batedor → Achei um problema, Freios, Visão, Apps)', () => {
+  const bat = readFileSync(join(PUB, 'mod', 'batedor.js'), 'utf8');
+  assert.match(bat, /enviar\.onclick = \(\) => agir\(async \(\) => \{[^\n]*api\('api\/batedor\/conferir'[^\n]*Modais\?\.limpar\(dlg\)/, 'Batedor: depois do Enviar');
+  assert.match(readFileSync(join(PUB, 'mod', 'freios.js'), 'utf8'), /api\/freios\/config[\s\S]{0,200}Modais\?\.limpar\(dlg\)/);
+  assert.match(readFileSync(join(PUB, 'mod', 'visao.js'), 'utf8'), /visao\.salva'\); window\.Modais\?\.limpar\(dlg\)/);
+  assert.match(readFileSync(join(PUB, 'estudio.js'), 'utf8'), /Modais\?\.limpar\(\$\('#apps-dialogo'\)\)/);
 });

@@ -6,15 +6,15 @@
 //   .agy-sdlc/pausa.json   { itens: [{ tipo, motivo, desde, escopo: 'tudo'|'entregas', dia?, ate? }] }   pausa do hub
 //   .agy-sdlc/parada.json  { desde, modo: 'dreno'|'imediata'|'parado', motivo, limite_em?, ficou? }    parada geral
 // O vigia (F2) lê parada.json: paradaBloqueiaReligar diz quando não religar (no dreno, religa).
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { demandas, estagioRodando, lerTrava } from './ausente.mjs';
 import { git } from './git.mjs';
 import { alertarRepo } from './alertas.mjs';
 import { criarIntentRascunho } from './gatilhos.mjs';
 import { limparWorktrees, prepararWorktree, raizWorktrees } from './worktrees.mjs';
 import { evento } from './pipeline.mjs';
-import { gravarJson, lerJson, lerJsonl } from './util.mjs';
+import { TRAVA_PRESA_MS, comTrava, gravarJson, lerJson, lerJsonl } from './util.mjs';
 import { itensDaSecao, lerVisao } from './visao.mjs';
 
 /** Sempre protegidos: a configuração do time, as regras dos agentes (em qualquer pasta: subprojeto também tem) e a licença. */
@@ -321,22 +321,8 @@ const itensDaPausa = (repo) => { const p = lerSeguro(arqPausa(repo)); return Arr
  * já está fazendo a mesma limpeza); quem grava (`esperar`) espera a vez. Trava com mais de TRAVA_PRESA_MS (processo
  * morto no meio) é presa: sai, para todos. Devolve o que `fn` devolveu, ou false.
  */
-export const TRAVA_PRESA_MS = 10000;
-function comTravaDaPausa(repo, fn, { esperar = false } = {}) {
-  const trava = `${arqPausa(repo)}.trava`;
-  mkdirSync(dirname(trava), { recursive: true });
-  let fd;
-  for (;;) {
-    try { if (Date.now() - statSync(trava).mtimeMs > TRAVA_PRESA_MS) apagar(trava); } catch { /* sem trava */ }
-    try { fd = openSync(trava, 'wx'); break; } catch (e) {
-      if (e.code !== 'EEXIST' && e.code !== 'EPERM') throw e;
-      if (!esperar) return false; // a limpeza desiste: o outro processo já está fazendo
-      // Quem grava não desiste: espera curta e tenta de novo (a trava presa sai pelo prazo acima).
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15 + Math.floor(Math.random() * 20));
-    }
-  }
-  try { return fn(); } finally { try { closeSync(fd); } catch { /* já fechou */ } apagar(trava); }
-}
+export { TRAVA_PRESA_MS };
+const comTravaDaPausa = (repo, fn, op) => comTrava(arqPausa(repo), fn, op);
 
 /** Itens vencidos saem (sem trava: quem chama já a tem). true se tirou. */
 function tirarVencidos(repo, agora) {

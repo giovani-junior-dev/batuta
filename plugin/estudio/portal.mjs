@@ -26,6 +26,7 @@ const PAGINA = join(AQUI, 'public', 'portal.html');
 export const arqPortal = () => join(homeAgy(), 'portal.json');
 const ESTATICOS_PORTAL = {
   '/monitor.js': { arq: 'monitor.js', tipo: 'text/javascript; charset=utf-8' },
+  '/modal.js': { arq: 'modal.js', tipo: 'text/javascript; charset=utf-8' },
   '/sw.js': { arq: 'sw.js', tipo: 'text/javascript; charset=utf-8' },
   '/app.webmanifest': { arq: 'app.webmanifest', tipo: 'application/manifest+json; charset=utf-8' },
   '/marcas/batuta.svg': { arq: join('marcas', 'batuta.svg'), tipo: 'image/svg+xml' },

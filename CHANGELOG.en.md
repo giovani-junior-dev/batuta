@@ -2,6 +2,19 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.44.0] - 2026-12-04
+
+### Added
+- **Factory at any angle.** Orbit and tilt the office with the right mouse button (or Alt + drag), two fingers on a phone, the Q/E, R/F and H keys, or the ↺ ↻ ⇡ ⇣ ⌂ buttons. The wall in front hides, monitors and signs follow the angle, and "Fit" works from any view. The angle is saved per project.
+- **More human characters.** Adult proportions, elbows and knees, hands and shoes, a face that blinks, 8 hairstyles and beards, detailed clothes by role and a contact shadow. They really sit, type with their forearms and walk with their knees. The orchestrator mascot stays the same as on the site, with new animation.
+- **Engine alerts.** When the hub falls back to the reserve engine, the inbox says which agent and stage, from which engine and model to which, and why (including the effort adjustment). It also tells you when the main engine is back. Engine, model or effort changes made outside the Team panel raise an alert with the before and after.
+
+### Fixed
+- **The reserve follows your settings.** When switching engines, the hub re-reads `team.json` and uses that role's model and effort for that engine.
+- **Quota per model family.** Running out of Claude models inside agy no longer takes agy's Gemini offline.
+- **Inbox "Open".** Opens the item in place, without reloading: a blocked demand with its reason and Resume and Guide the orchestrator; a review suggestion with Turn into intent and Discard; Scout and Brakes at the right section. Resume respects a stop and warns about a pause.
+- **Dialogs close on outside click and on Esc**, in the Studio and the portal. With unsaved changes, "Discard changes?" shows up.
+
 ## [0.43.0] - 2026-12-04
 
 ### Changed

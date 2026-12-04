@@ -66,8 +66,9 @@
     let r;
     try { r = await api(`api/revisao/sugestoes?slug=${encodeURIComponent(daVez)}`); } catch (e) { status.textContent = e.message; return; }
     if (daVez !== slug) return;
-    lista.replaceChildren(...r.sugestoes.map(item));
-    status.textContent = [aviso, r.sugestoes.length ? '' : t('rev.vazio')].filter(Boolean).join(' ');
+    const vivas = r.sugestoes.filter((s) => !s.descartada); // descartada pela caixa de entrada
+    lista.replaceChildren(...vivas.map(item));
+    status.textContent = [aviso, vivas.length ? '' : t('rev.vazio')].filter(Boolean).join(' ');
   }
   botao.addEventListener('click', () => { slug = slugTela; lista.replaceChildren(); dlg.showModal(); carregar(); });
   window.addEventListener('idioma', () => { if (dlg.open) carregar(); });
