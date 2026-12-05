@@ -11,7 +11,7 @@ export const ALERTAS = {
   bloqueado: { nivel: 'atencao', acao: 'leia o motivo no resultado.json; se for ambiente (permissão, dependência, porta), corrija e relance o agente; se for a tarefa, escreva orientacao.md ou mande uma mensagem a ele' },
   pergunta: { nivel: 'atencao', acao: 'o agente está parado numa pergunta do agy; veja a tela (agy-hub controle <slug> <agente> tela) e responda ou relance' },
   sandbox: { nivel: 'atencao', acao: 'um comando do agente foi negado pelo sistema (EPERM/acesso negado): é ambiente, não código; corrija a permissão ou o preparo do worktree e relance o agente' },
-  sem_resultado: { nivel: 'info', acao: 'o agente terminou sem resultado.json válido mesmo depois de cobrado; é infra, não código: o hub repete o estágio numa sessão nova sem gastar tentativa de build' },
+  sem_resultado: { nivel: 'info', acao: 'o agente terminou sem resultado.json válido (nem bloco json na resposta) mesmo depois de cobrado: o hub repete uma vez numa sessão nova, sem gastar tentativa de build' },
   infra_repeticao: { nivel: 'info', acao: 'o hub está repetindo o agente numa sessão nova (falha de infra: sem resultado, caiu, travou); só acompanhe' },
   infra_esgotado: { nivel: 'erro', acao: 'o agente falhou por infra em todas as repetições (team.json → max_repeticoes_infra); veja o log e a tela no run, corrija o ambiente (navegador, dependência, porta) e retome; a tentativa de build não foi gasta' },
   travado: { nivel: 'atencao', acao: 'sem progresso depois das cutucadas; veja a tela e relance, ou pare o estágio' },

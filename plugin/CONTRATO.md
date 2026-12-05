@@ -24,6 +24,8 @@ specs/<slug>/
   orientacao.md        orquestrador (opcional): instrução extra para a próxima tentativa
   pipeline.json        hub (único escritor)
   sugestoes.json       hub: sugestões da revisão que não bloqueiam (fora de commit automático)
+  revisao.json         hub: rodadas de revisão e checklist K1..Kn (fora de commit automático)
+  rubrica-revisao.md   hub: rubrica de entrega da revisão (critérios, checklist, sugestões); vai no corpo da PR
   runs/<estagio>-<tentativa>/<papel>[-<n>]/
     prompt.md          hub: o que foi mandado ao agy
     resultado.json     agy: o resultado (formato abaixo)
@@ -54,7 +56,7 @@ docs/cronograma.md     hub: gerado de .agy-sdlc/eventos.jsonl
   "modelos": { "padrao": "gemini-4-hydrogen-medium", "dev": null, "reviewer": null, "tester": null, "document": null, "reservas": ["gemini-4-hydrogen-high", "gemini-3.8-flash-high"] },
   "esforco": { "padrao": null, "reviewer": "high" },
   "licoes": { "ativo": true, "max": 20 },
-  "revisao": { "cruzada": true, "enxame": "auto", "lentes": ["arquitetura", "testes", "seguranca"], "limite_linhas": 400, "limite_arquivos": 15 }
+  "revisao": { "cruzada": true, "enxame": "auto", "lentes": ["arquitetura", "testes", "seguranca"], "limite_linhas": 400, "limite_arquivos": 15, "max_rodadas": 3, "janela_serie_h": 24 }
 }
 ```
 
@@ -84,6 +86,10 @@ Mudança em `motores`, `modelos`, `esforco` ou `execucao` feita fora do painel d
 - `cruzada`: sem `motores.reviewer` definido, o reviewer roda num motor instalado, fora da pausa de cota e diferente do que construiu (a última sessão de build de cada dev). `motores.reviewer` definido vence. Se o motor escolhido falhar, a revisão é refeita no de sempre. Se quem revisou acabou sendo o mesmo motor do build, o evento `revisao_mesmo_motor` vai para o `.agy-sdlc/eventos.jsonl` e para o card.
 - `enxame`: `sempre`, `nunca` ou `auto` (passa de `limite_linhas` ou de `limite_arquivos`, sem contar a SPEC, o intent e os lockfiles). Além do `reviewer` (conformidade), roda em paralelo um `reviewer-<lente>` para cada item de `lentes`: `arquitetura`, `testes`, `seguranca`, `desempenho`. No motor automático, as lentes alternam os motores disponíveis.
 - O hub une os gaps e tira os duplicados (mesmo dono e mesma evidência, ou mesmo texto no mesmo arquivo). Uma lente com gap reprova tudo. Lente sem resultado repete como infra; esgotou, a revisão é erro de infraestrutura.
+- **Rodadas** (`hub/lib/rodadas.mjs`): a rodada 1 é a revisão completa; os gaps viram a checklist numerada K1..Kn (dono, arquivo:linha, esperado) em `specs/<slug>/revisao.json` e voltam aos donos. Gaps do e2e e da aprovação também entram nela. Da rodada 2 em diante (re-review) roda só a conformidade (mais a lente de segurança, só sobre o delta, se o delta tocar área protegida): o reviewer recebe a checklist e o delta `git diff <commit da rodada anterior>..HEAD`, marca cada item feito ou não feito e procura regressão no delta. Gap novo sem `item`, fora do delta (± 3 linhas) e sem `criterio` de um item da SPEC em falha é rebaixado a sugestão (evento `gap_rebaixado`, com o motivo).
+- `max_rodadas` (padrão 3): reprovou na última rodada → `bloqueado` com "teto de rodadas de revisão", `revisao_teto` no pipeline e item `revisao_teto` na caixa, com a checklist aberta. É do dono: `retomar` libera uma rodada (os devs corrigem antes).
+- A cada rodada o hub grava a rubrica de entrega em `specs/<slug>/rubrica-revisao.md`: critérios da SPEC (`itens`) com evidência, a checklist com o estado final e as sugestões. A PR aberta por `entregar` leva a rubrica no corpo.
+- `janela_serie_h` (padrão 24): o `init` de uma demanda que corrige outra concluída dentro da janela (linha `Corrige: <slug>` no intent, ou slug `<base>-N` com N de 1 a 9 e o mesmo intent de origem; "Depende de" e citação solta não contam) grava `seguimento_de` e `serie`. Com `serie >= 2`: evento `rodadas_em_serie`, item `rodadas_serie` na caixa e `precisa_do_dono` na saída do init. Não barra.
 - As sugestões vão, mascaradas, para `specs/<slug>/sugestoes.json`. No Estúdio, cada uma pode virar intent em rascunho, marcado `Sugestão:`. Só leva `Origem:` (texto de fora) se a demanda revisada veio de gatilho externo ou se o arquivo está versionado.
 
 `protegidos` e `limites` (freios, `hub/lib/freios.mjs`):
@@ -121,10 +127,12 @@ Mudança em `motores`, `modelos`, `esforco` ou `execucao` feita fora do painel d
 
 ## `resultado.json` (escrito pelo agy no caminho que o prompt manda)
 
+O arquivo é da pasta de execução do hub, não do projeto: regra de escrita do projeto não vale para ele. Se o agente não gravar, mas a última resposta trouxer o mesmo JSON num bloco ```json``` válido para o papel, o hub grava o arquivo e segue (evento `resultado_pela_resposta` no run e em `.agy-sdlc/eventos.jsonl`).
+
 Comum: `{ "papel": "...", "status": "ok" | "bloqueado", "resumo": "...", "bloqueio": "motivo, se bloqueado" }`
 
 - dev: `+ { "arquivos": ["caminho relativo"], "testes": { "comando": "...", "passou": true, "saida": "últimas linhas" } }`
-- reviewer: `+ { "veredito": "aprovado" | "reprovado", "itens": [{ "id": "A1", "status": "ok" | "falha", "evidencia": "arquivo:linha" }], "gaps": [{ "dono": "dev-1", "descricao": "...", "evidencia": "arquivo:linha" }], "licoes": ["..."] }`
+- reviewer: `+ { "veredito": "aprovado" | "reprovado", "itens": [{ "id": "A1", "status": "ok" | "falha", "evidencia": "arquivo:linha" }], "checklist": [{ "id": "K1", "status": "feito" | "nao_feito", "evidencia": "arquivo:linha" }], "gaps": [{ "dono": "dev-1", "descricao": "...", "evidencia": "arquivo:linha", "esperado": "...", "criterio": "A2", "item": "K1" }], "sugestoes": [{ "texto": "...", "evidencia": "arquivo:linha" }], "rubrica": { "resumo": "..." }, "licoes": ["..."] }`. `checklist` só na re-review; `checklist`, `sugestoes`, `rubrica`, `esperado`, `criterio` e `item` são opcionais (o formato antigo vale igual).
 - reviewer de lente: `+ { "lente": "seguranca", "veredito": "aprovado" | "reprovado", "gaps": [...], "sugestoes": [{ "texto": "...", "evidencia": "arquivo:linha" }] }` (até 5 sugestões; não bloqueiam)
 - tester: `+ { "veredito": "aprovado" | "reprovado", "placar": "11/11", "criterios": [{ "id": "A1", "status": "ok" | "falha", "observado": "..." }], "gaps": [{ "dono": "dev-1", "descricao": "...", "passos": "..." }], "console_erros": [], "licoes": ["..."] }`
 - document: `+ { "arquivos": ["docs/progress.md", "..."] }`
@@ -151,7 +159,7 @@ Transições:
 - `pass` → próximo estágio. Depois de `document`, vai para `aprovar` (estado `aguardando_aprovacao`).
 - `fail` em `review` ou `e2e` → `build` com `tentativa_build + 1`. Os gaps vão para o prompt dos devs donos.
 - `fail` em `build` (verify vermelho, conflito) → `build` de novo, contando tentativa.
-- Agente que termina sem `resultado.json` válido, cai além do teto, trava ou nem abre é **infra, não código**: o hub repete o mesmo agente numa pasta de run nova (`e2e-1b`, `e2e-1c`…) até `max_repeticoes_infra` vezes (padrão 2), sem voltar ao build e sem contar tentativa. Cada repetição vira evento `infra` em `.agy-sdlc/eventos.jsonl` e alerta `infra_repeticao`. Esgotou → `erro` com motivo `infra: …` e alerta `infra_esgotado`.
+- Agente que termina sem `resultado.json` válido, cai além do teto, trava ou nem abre é **infra, não código**: o hub repete o mesmo agente numa pasta de run nova (`e2e-1b`, `e2e-1c`…) até `max_repeticoes_infra` vezes (padrão 2), sem voltar ao build e sem contar tentativa. Agente que terminou o turno sem resultado (fase `sem_resultado`, não queda) repete no máximo 1 vez. Agente que recusa gravar o resultado (pt, en, es) e não entrega o bloco json não é infra: vira agente bloqueado na hora, com o trecho mascarado no motivo. Cada repetição vira evento `infra` em `.agy-sdlc/eventos.jsonl` e alerta `infra_repeticao`. Esgotou → `erro` com motivo `infra: …` e alerta `infra_esgotado`.
 - `tentativa_build > max_tentativas_build` → `esgotado`.
 - Gaps iguais em duas reprovações seguidas → `bloqueado` (thrash).
 - `erro` (infra: agy caiu além do teto, timeout do verify, cota) **não** conta tentativa → `bloqueado` com motivo.

@@ -1,23 +1,29 @@
 ---
 name: aprovar
-description: Gate final do orquestrador do agy-sdlc — checklist para aprovar ou reprovar uma demanda que o time agy entregou (estado aguardando_aprovacao). Use sempre antes de HUB approve ou HUB reject; nada sai sem o orquestrador ler o diff e rodar o verify.
+description: Gate final do orquestrador do agy-sdlc — checklist objetivo para aprovar ou reprovar uma demanda que o time agy entregou (estado aguardando_aprovacao). Confere critérios da SPEC, verify, segredos e a rubrica do reviewer; não é uma revisão nova. Use sempre antes de HUB approve ou HUB reject.
 ---
 
 # aprovar
 
-Você é o último revisor. O reviewer e o tester agy já aprovaram, mas você não confia em resumo. Confira no disco.
+Você é o gate final, não um segundo revisor. O review do hub é a fonte da revisão de código: a rubrica dele (`specs/<slug>/rubrica-revisao.md`) lista os critérios da SPEC com evidência, a checklist com o estado final de cada item e as sugestões. Você confere esses fatos no disco; não procura coisa nova.
+
+Não rode revisão de código extra (code-review alto, passada geral de qualidade) por cima do review do hub.
 
 `W` = `.agy-sdlc/wt/<slug>/integracao` (branch `feat/<slug>`). `base` = `pr_base` do pipeline.
 
 ## Checklist (tudo com evidência)
-1. **Diff inteiro.** Rode `git -C W diff --stat <base>...HEAD` e `git -C W diff <base>...HEAD`. Leia todo o diff.
-   - Arquivo fora da tabela de donos da SPEC → reprova.
-   - Segredo, `innerHTML`/`eval` com texto do usuário, teste apagado ou enfraquecido, dependência nova não listada → reprova.
-2. **Verify você mesmo.** Rode o `verify.cmd` do `team.json` dentro de W. Precisa passar agora, não só no relatório. Se for longo, use Bash em background.
-3. **Critérios contra o relatório do tester.** Abra `specs/<slug>/runs/e2e-<n>/tester/resultado.json`. Cada critério A1..An da SPEC tem que estar ok, com um "observado" coerente.
-4. **Um caso que o tester não cobriu.** Escolha uma borda relevante (dado corrompido, entrada vazia, tela estreita, recarregar no meio) e confira. Pelo código, ou rodando o app (`run.cmd`) e usando o navegador que você tiver (claude-in-chrome ou agent-desktop).
+1. **Rubrica do reviewer.** Leia `specs/<slug>/rubrica-revisao.md`. Todo critério da SPEC está ok com evidência, e todo item da checklist (K1..Kn) está `feito`.
+2. **Diff contra os donos e segredos.** Rode `git -C W diff --stat <base>...HEAD` e confira:
+   - arquivo fora da tabela de donos da SPEC → reprova;
+   - segredo, `innerHTML`/`eval` com texto do usuário, teste apagado ou enfraquecido, dependência nova não listada → reprova (`git -C W diff <base>...HEAD` nos arquivos suspeitos).
+3. **Verify você mesmo.** Rode o `verify.cmd` do `team.json` dentro de W. Precisa passar agora, não só no relatório. Se for longo, use Bash em background.
+4. **Critérios contra o relatório do tester.** Abra `specs/<slug>/runs/e2e-<n>/tester/resultado.json`. Cada critério A1..An da SPEC tem que estar ok, com um "observado" coerente.
 5. **Docs.** `docs/progress.md` tem a entrada desta demanda, `docs/cronograma.md` existe e `docs/bugs.md` registra as reprovações que houve.
 6. **Escopo.** Nada do "Não fazer" foi feito, e nada do intent ficou de fora.
+
+## Achado novo
+- Não bloqueia (acessibilidade extra, teste ou doc a mais, refactor, estilo): não reprova. Vai para `docs/bugs.md` ou para `specs/<slug>/sugestoes.json`, como pendência para o dono. O orquestrador nunca abre demanda nova sozinho com isso.
+- Bloqueia de verdade (critério da SPEC não cumprido, bug, regressão, segurança): reprove com `reject`. Demanda já concluída: no máximo uma demanda de correção, com a linha `Corrige: <slug>` no intent, e depois o OK do dono.
 
 ## Commit
 O `approve` grava a ponta da branch, e a entrega só sai dela. Depois da revisão só pode ter entrado texto e imagem em `docs/`. Se `HUB entregar` disser "há commit novo depois da revisão", a demanda já voltou ao `review`: rode `HUB stage <slug>` e aprove de novo.

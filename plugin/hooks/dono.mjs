@@ -3,7 +3,7 @@
 //   autonomia; da F8: batedor, amostragem, resumo_diario) não mudam pela mão do orquestrador. VISION.md e
 //   .agy-sdlc/batedor/ também não (o dono edita a visão pelo Estúdio; o batedor é do hub). O resto do team.json continua dele.
 // - Bash/PowerShell: o orquestrador não roda os comandos do dono no hub: `retomar` sem slug (tira pausa e parada),
-//   `freios --limites/--protegidos`, `autonomia --modo` e `entregar ... --confirmado` (em qualquer modo: o dono entrega
+//   `retomar <slug> --dono` (teto de rodadas de revisão), `freios --limites/--protegidos`, `autonomia --modo` e `entregar ... --confirmado` (em qualquer modo: o dono entrega
 //   pelo botão do Estúdio ou pelo terminal dele). Também não mexe em pausa.json, parada.json e ausente.json nem grava no
 //   team.json ou na pasta .agy-sdlc pelo shell.
 // - Bash/PowerShell: nada de chamar /api/freios/ nem ler estudio-servidor.json ou portal.json (os tokens).
@@ -16,6 +16,11 @@ export const CHAVES_DO_DONO = ['protegidos', 'limites', 'fuso', 'autonomia', 'ba
 const ARQ_FREIOS = /\b(pausa|parada|ausente)\.json\b/i;
 // Registro da origem das mudanças do team.json (D4): pelo nome também, com leitores liberados.
 const ARQ_ORIGEM = /team-origem/i;
+// Estado do hub na pasta da demanda (pipeline, checklist e teto da revisão, rubrica): pelo shell, só se lê.
+const ARQ_HUB_SPECS = /\b(pipeline|revisao)\.json\b|\brubrica-revisao\.md\b/i;
+// Código inline (node -e/--eval/-p, python -c...) e as libs do hub: importar retomar.mjs contornaria os freios.
+const INLINE_COD = /\b(node|nodejs|python[\d.]*|py|deno|bun)(\.exe)?\b[^;&|\n]*?\s(-e|-c|-p|--eval|--print|eval)\b/i;
+const LIB_HUB = /hub[\\/]+lib\b|agy-hub|retomar\.mjs|pipeline\.mjs|rodadas\.mjs/i;
 // Na pasta .agy-sdlc, nada destrutivo pelo shell (com ou sem glob): o hub e o dono mexem lá.
 // Verbos que apagam, movem, copiam ou gravam: os do shell e os do PowerShell 5.1, com os aliases (sc = Set-Content,
 // ac = Add-Content, ni = New-Item, rni = Rename-Item, mi = Move-Item, cpi = Copy-Item, rd/ri = Remove-Item,
@@ -253,6 +258,29 @@ export function chavesDoDonoMudadas(antes, depois) {
 }
 
 /** Palavras de um trecho de comando (aspas juntas). */
+/**
+ * A pasta da demanda (specs/<slug>) guarda o estado do hub (pipeline, revisao.json, rubrica). Verbo destrutivo sobre a
+ * pasta inteira, sobre specs/ ou com glob lá dentro, e `git clean` na raiz ou em specs/, apagariam esse estado: nega.
+ * Arquivo nomeado (rm specs/x/rascunho.md) passa; os do hub o ARQ_HUB_SPECS já barra pelo nome.
+ */
+function pastaDaDemanda(cmd) {
+  const norm = (a) => normalizar(String(a).replace(/["']/g, '')).replace(/\\/g, '/');
+  const naPasta = (a) => { const p = norm(a); return /^specs(\/[^/]+)?$/i.test(p) || (/^specs(\/|$)/i.test(p) && /[*?[]/.test(p)); };
+  const sobSpecs = (a) => /^specs(\/|$)/i.test(norm(a));
+  for (const c of comandosEmPosicao(cmd)) {
+    if (c.nome === 'git') {
+      const i = c.t.findIndex((x) => x.toLowerCase() === 'clean');
+      if (i < 0) continue;
+      const caminhos = c.t.slice(i + 1).filter((x) => !x.startsWith('-'));
+      if (!caminhos.length || caminhos.some(sobSpecs)) return '`git clean` na raiz ou em specs/ apaga o estado do hub (pipeline.json, revisao.json, rubrica-revisao.md): não passa. Apague arquivo por arquivo, pelo nome.';
+      continue;
+    }
+    if (!DESTRUTIVO.has(c.nome)) continue;
+    if (c.t.slice(1).filter((x) => !/^-/.test(x)).some(naPasta)) return 'a pasta da demanda (specs/<slug>) guarda o estado do hub: apagar, mover ou copiar a pasta inteira ou com glob não passa. Mexa arquivo por arquivo, pelo nome (pipeline, revisao.json e a rubrica só o hub grava).';
+  }
+  return null;
+}
+
 const palavras = (s) => (s.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((p) => p.replace(/^["']|["']$/g, ''));
 
 /** Quantos argumentos posicionais seguem o subcomando, com a regra do hub: `--x valor` consome o valor. */
@@ -314,6 +342,14 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
     const estranho = comandosEmPosicao(cmd).find((c) => !leitor(c) && !gitLeitor(c) && !ehHub(c));
     if (envelope || estranho || alvos.some((a) => ARQ_ORIGEM.test(a)) || comVariavel(cmd)) return 'team-origem.json é o registro do painel e do hub (de onde veio cada mudança de motor e modelo): pelo shell, só se lê (cat, type, Get-Content).';
   }
+  if (INLINE_COD.test(cmd) && (LIB_HUB.test(cmd) || LIB_HUB.test(cmd.replace(/["'`+\s]/g, '')))) return 'código inline (node -e/--eval/-p) com as libs do hub não passa: use o hub pela linha de comando (node …/agy-hub.mjs <cmd>). O que é do dono (teto de rodadas, freios) ele faz no Estúdio.';
+  if (ARQ_HUB_SPECS.test(cmd) || ARQ_HUB_SPECS.test(cmd.replace(/["'`+\s]/g, ''))) {
+    const envelope = ENVELOPES.find(([re]) => re.test(cmd));
+    const estranho = comandosEmPosicao(cmd).find((c) => !leitor(c) && !gitLeitor(c) && !NAVEGA.has(c.nome) && !ehHub(c));
+    if (envelope || estranho || alvos.some((a) => ARQ_HUB_SPECS.test(a)) || comVariavel(cmd)) return 'pipeline.json, revisao.json e rubrica-revisao.md são do hub (estado da demanda, checklist e teto da revisão): pelo shell, só se leem (cat, type, Get-Content, jq).';
+  }
+  const pastaSpecs = pastaDaDemanda(cmd);
+  if (pastaSpecs) return pastaSpecs;
   // As rotas do dono no Estúdio e no portal, e os arquivos com os tokens deles. A URL como o servidor a vê.
   const rota = normalizarRota(cmd);
   if (/\/api\/freios\//i.test(rota) || /\b(estudio-servidor|portal)\.json\b/i.test(cmd)) return 'as rotas de freios e o token do Estúdio/portal são do dono (ele usa o painel Freios ou o portal no navegador).';
@@ -380,6 +416,7 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
     // F8: rodada à mão dispensa ativo, fila e intervalo: é do dono (botão Rodar batedor). A agendada confere tudo.
     if (t[i] === 'intent' && resto.includes('--aprovar')) return '`intent --aprovar` é do dono: intent de fora dele (gatilho, revisão, batedor) só ele aprova, no Estúdio (Batedor → Aprovar) ou no terminal dele.';
     if (t[i] === 'batedor' && resto.includes('--rodar') && !resto.includes('--agendado')) return '`batedor --rodar` à mão é do dono (Estúdio → Batedor → Rodar batedor). Você pode ver o estado com `batedor --status`; a rodada agendada (`--rodar --agendado`) só roda se o dono ligou o batedor.';
+    if (t[i] === 'retomar' && resto.some((p) => /^--dono\b/.test(p))) return '"retomar --dono" libera o teto de rodadas de revisão: é do dono (caixa de entrada do Estúdio → Retomar, ou o terminal dele). Mande a ele a checklist aberta e pare.';
     if (t[i] === 'retomar' && posicionais(resto) === 0) return '`retomar` sem demanda tira a pausa e a parada geral: só o dono faz (Estúdio → Freios → Retomar, ou o terminal dele). Avise-o com o motivo.';
     if (t[i] === 'freios' && resto.some((p) => /^--(limites|protegidos)\b/.test(p))) return 'limites e áreas protegidas são do dono: ele edita no Estúdio (Freios) ou no terminal dele.';
     if (t[i] === 'autonomia' && resto.some((p) => /^--modo\b/.test(p))) return 'trocar o modo de autonomia é do dono: ele roda no terminal dele.';

@@ -16,6 +16,8 @@ import { lerTeam } from './pipeline.mjs';
 import { lerPedido } from './navegador.mjs';
 import { homeAgy, listarProjetos, nomeDoProjeto } from './projetos.mjs';
 import { listarSugestoes } from './revisao.mjs';
+import { lerRevisao } from './rodadas.mjs';
+import { SERIE_ALERTA, textoSerie } from './serie.mjs';
 import { gravarJson, lerJson, lerJsonl } from './util.mjs';
 import { traduzir } from './vigia-textos.mjs';
 import { textoTroca, textoVolta } from './troca-motor.mjs';
@@ -56,7 +58,7 @@ export function ordenar(itens) {
 // Push: o que o V4 do vigia já cobre (pedido do navegador, bloqueada, esgotada, SPEC, intent, entrega protegida) e o
 // achado do vigia ficam com o push do vigia. A caixa só manda o resto (pergunta de agente, cota sem reserva, tipos de
 // fases seguintes), com a mesma espera do V4 e nunca com o orquestrador ocupado.
-export const COBERTOS_PELO_VIGIA = new Set(['pedido_navegador', 'bloqueada', 'esgotada', 'spec_por_aprovar', 'intent_rascunho', 'entrega_protegida', 'vigia']);
+export const COBERTOS_PELO_VIGIA = new Set(['pedido_navegador', 'bloqueada', 'revisao_teto', 'esgotada', 'spec_por_aprovar', 'intent_rascunho', 'entrega_protegida', 'vigia']);
 
 /** Itens que o dono ainda não viu. */
 export const contar = (itens) => itens.filter((i) => !i.visto).length;
@@ -102,8 +104,23 @@ function pedidoNavegador(repo) {
 }
 
 function paradas(repo, agora, ctx) {
-  return ctx.demandas().filter((d) => d.estado === 'bloqueado' || d.estado === 'esgotado')
+  return ctx.demandas().filter((d) => (d.estado === 'bloqueado' && !d.revisao_teto) || d.estado === 'esgotado')
     .map((d) => ({ tipo: d.estado === 'bloqueado' ? 'bloqueada' : 'esgotada', gravidade: 'alta', slug: d.slug, marca: d.atualizado || '', titulo: d.motivo || '', desde: d.atualizado }));
+}
+
+// Teto de rodadas de revisão: a demanda parou com a checklist aberta; o detalhe lista os itens para o dono decidir.
+function tetoRevisao(repo, agora, ctx) {
+  return ctx.demandas().filter((d) => d.estado === 'bloqueado' && d.revisao_teto).map((d) => {
+    let abertos = [];
+    try { abertos = lerRevisao(repo, d.slug).checklist.filter((k) => k.estado !== 'feito'); } catch { /* revisao.json ilegível: o motivo basta */ }
+    return { tipo: 'revisao_teto', gravidade: 'alta', slug: d.slug, marca: d.atualizado || '', titulo: d.motivo || 'teto de rodadas de revisão', detalhe: abertos.map((k) => `${k.id} [${k.dono}] ${k.descricao}`).join('; '), desde: d.atualizado };
+  });
+}
+
+// Rodadas de ajustes em série (serie.mjs): enquanto a demanda não conclui, e por 24 h depois de criada.
+function rodadasEmSerie(repo, agora, ctx) {
+  return ctx.demandas().filter((d) => Number.isInteger(d.serie) && d.serie >= SERIE_ALERTA && (d.estado !== 'concluido' || agora - (Date.parse(d.criado) || 0) < 24 * 60 * MIN))
+    .map((d) => ({ tipo: 'rodadas_serie', gravidade: 'alta', slug: d.slug, marca: String(d.serie), titulo: textoSerie(d.serie), detalhe: `segue ${d.seguimento_de || '?'}`, desde: d.criado }));
 }
 
 // Alerta em aberto: é o último daquele código e agente na demanda, a demanda segue rodando, nenhum estágio terminou
@@ -206,7 +223,7 @@ function demandasCacheadas(repo) {
   return lista;
 }
 
-const BASE = [pedidoNavegador, paradas, alertasAbertos, avisosDeMotor, doDono, vigia];
+const BASE = [pedidoNavegador, paradas, tetoRevisao, rodadasEmSerie, alertasAbertos, avisosDeMotor, doDono, vigia];
 const fontes = [];
 
 /** Soma uma fonte: fn(repo, agora, ctx) => [{ tipo, gravidade, slug?, marca, titulo, detalhe?, desde?, link? }]. Devolve quem tira. */

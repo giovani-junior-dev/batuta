@@ -20,7 +20,8 @@ import { lerVisao } from './visao.mjs';
 import { empacotarEvidencias } from './evidencias.mjs';
 import { aplicarPassagem, marcarInicio, runsInterrompidos } from './passagem.mjs';
 import { guardarLicoes, licoesDaDemanda } from './licoes.mjs';
-import { consolidar, deveEnxamear, escolhaAutomatica, falhasDe, gapsDe, gravarSugestoes, lentesDoEnxame, mascararGap, motorDaLente, motorDoReviewer, motoresDisponiveis, motoresDoBuild, motorUsado, tamanhoDoDiff } from './revisao.mjs';
+import { consolidar, deveEnxamear, escolhaAutomatica, falhasDe, gapsDe, gravarSugestoes, itensDe, lentesDoEnxame, limparTexto, mascararGap, MAX_SUGESTOES, motorDaLente, motorDoReviewer, motoresDisponiveis, motoresDoBuild, motorUsado, tamanhoDoDiff } from './revisao.mjs';
+import { anexarGaps, conferirRodada, deltaDe, gapGenerico, gravarRevisao, gravarRubrica, itemDoGap, lerRevisao, rubricaDe } from './rodadas.mjs';
 
 export const caminhos = (repo, slug) => {
   const wtBase = join(raizWorktrees(repo), slug);
@@ -177,6 +178,11 @@ const permBase = (repo, team) => ({ leitura: [repo], rede: team.rede_permitida }
 // válido, caiu além do teto, travou, não retomou ou nem abriu. Fora daqui: api do modelo (já tem reserva e
 // tentativas), tempo_maximo (tarefa grande demais: o orquestrador decide) e execucao=tui sem Estúdio (configuração).
 const INFRA_REPETIVEL = /terminou sem resultado|caiu|nao retomou|travado|nao abriu sessao(?!: execucao=tui)/;
+// Agente que terminou o turno sem resultado (fase "sem_resultado", não queda) repete no máximo isto. Recusa explícita de
+// gravar (fase "recusa") não repete: é agente bloqueado, não infra.
+const MAX_SEM_RESULTADO = 1;
+/** Falha do agente que para o estágio (erro), em vez de virar gap de código. */
+const paraEstagio = (r) => ERROS_INFRA.test(r.erro || '') || r.fase === 'recusa';
 
 /**
  * Executa o agente e, se ele falhar por infra repetível, roda de novo numa pasta de run nova (estagio-tb, -tc...),
@@ -188,14 +194,17 @@ async function executarComRepeticao(repo, team, p, c, estagio, nome, runInicial,
   let run = runInicial;
   const anteriores = [];
   let motivoAnterior = null;
+  let semResultado = 0;
   for (let k = 0; ; k++) {
     const o = { ...montar(run), base: p.branch, anteriores: [...anteriores], motivoAnterior };
     const r = await executar(repo, team, o);
     if (o.aoTerminar) o.aoTerminar(o.runDir);
-    if (r.ok || !INFRA_REPETIVEL.test(r.erro || '')) return { ...r, run, runDir: o.runDir };
-    const info = { slug: p.slug, tipo: 'infra', estagio, agente: nome, tentativa: p.tentativa_build, repeticao: k + 1, run, motivo: r.erro };
+    if (r.pelaResposta) evento(repo, { slug: p.slug, tipo: 'resultado_pela_resposta', estagio, agente: nome, tentativa: p.tentativa_build, run });
+    if (r.ok || r.fase === 'recusa' || !INFRA_REPETIVEL.test(r.erro || '')) return { ...r, run, runDir: o.runDir };
+    const info = { slug: p.slug, tipo: 'infra', estagio, agente: nome, tentativa: p.tentativa_build, repeticao: k + 1, run, motivo: r.erro, ...(r.fase ? { fase: r.fase } : {}) };
     evento(repo, info);
-    if (k >= max) {
+    if (r.fase === 'sem_resultado') semResultado++;
+    if (k >= max || semResultado > MAX_SEM_RESULTADO) {
       await alertar(o.runDir, 'infra_esgotado', `${nome} falhou por infra ${k + 1}x (${r.erro}); estágio parado sem gastar tentativa de build`);
       return { ...r, ok: false, erro: `infra: ${nome} sem resultado depois de ${k + 1} execuções (${r.erro})`, run, runDir: o.runDir };
     }
@@ -266,7 +275,7 @@ export async function build(repo, p, team) {
   for (const r of res) {
     if (r.falha) { gapsNovos.push({ dono: `dev-${r.n}`, descricao: r.falha }); continue; }
     if (!r.ok) {
-      if (ERROS_INFRA.test(r.erro)) return { resultado: 'erro', motivo: `dev-${r.n}: ${r.erro}`, inicio, run };
+      if (paraEstagio(r)) return { resultado: 'erro', motivo: `dev-${r.n}: ${r.erro}`, inicio, run };
       gapsNovos.push({ dono: `dev-${r.n}`, descricao: `entrega incompleta: ${r.erro}` });
       continue;
     }
@@ -323,7 +332,7 @@ async function agenteUnico(repo, p, team, papel, montarPrompt, extra = {}) {
     };
   });
   const run = r.run;
-  if (!r.ok) return { resultado: ERROS_INFRA.test(r.erro) ? 'erro' : 'fail', motivo: `${nome}: ${r.erro}`, inicio, run, gaps: [] };
+  if (!r.ok) return { resultado: paraEstagio(r) ? 'erro' : 'fail', motivo: `${nome}: ${r.erro}`, inicio, run, gaps: [] };
   if (r.resultado.status === 'bloqueado') return { resultado: 'erro', motivo: `${nome} bloqueado: ${r.resultado.bloqueio || r.resultado.resumo}`, inicio, run };
   return { r: r.resultado, inicio, run };
 }
@@ -344,7 +353,12 @@ async function revisor(repo, p, team, motor, montarPrompt, extra) {
   return agenteUnico(repo, p, team, 'reviewer', montarPrompt, { ...extra, run: null });
 }
 
-/** Revisão: conformidade sempre (agente `reviewer`); em demanda grande ou sensível, as lentes em paralelo (`reviewer-<lente>`). */
+/**
+ * Revisão: conformidade sempre (agente `reviewer`); em demanda grande ou sensível, as lentes em paralelo (`reviewer-<lente>`).
+ * Em rodadas (rodadas.mjs): a 1ª é completa e os gaps viram a checklist; da 2ª em diante só a conformidade roda, conferindo
+ * a checklist e o delta desde a última rodada (a lente de segurança volta só se o delta tocar área protegida). Gap novo
+ * fora do delta e sem critério em falha é rebaixado a sugestão. Reprovou na última rodada do teto: bloqueado, para o dono.
+ */
 export async function review(repo, p, team) {
   const c = caminhos(repo, p.slug);
   const solto = foraDaBranch(c.integracao, p.branch);
@@ -357,23 +371,32 @@ export async function review(repo, p, team) {
   const doBuild = motoresDoBuild(c.runs, devs, team);
   const disponiveis = motoresDisponiveis(repo, team);
   const escolhido = motorDoReviewer(team, doBuild, disponiveis);
+  const estadoRev = lerRevisao(repo, p.slug);
+  const rodada = estadoRev.rodada + 1;
+  // Re-review só com o delta legível (commit anterior ainda existe); sem ele, a rodada é completa.
+  const delta = rodada > 1 && estadoRev.commit_revisado ? deltaDe(c.integracao, estadoRev.commit_revisado) : null;
+  const reRevisao = !!delta;
+  const desde = reRevisao ? estadoRev.commit_revisado : p.base;
   // Área protegida tocada (freios.mjs): enxame no automático e a lista no prompt de cada revisor.
   // Sem como comparar (git falhou), conta como tocado: o enxame roda (falha fechada).
-  const doDiff = protegidosDaBranch(c.integracao, p.base, 'HEAD', team, repo);
+  const doDiff = protegidosDaBranch(c.integracao, desde, 'HEAD', team, repo);
   const protegidos = doDiff || [];
-  const lentes = deveEnxamear(team, tamanhoDoDiff(c.integracao, p.base, p.slug), doDiff === null || protegidos.length > 0) ? lentesDoEnxame(team) : [];
+  const tocaProtegido = doDiff === null || protegidos.length > 0;
+  const lentes = reRevisao ? (tocaProtegido ? ['seguranca'] : [])
+    : deveEnxamear(team, tamanhoDoDiff(c.integracao, p.base, p.slug), tocaProtegido) ? lentesDoEnxame(team) : [];
   const run = novoRun(c, p.estagio, p.tentativa_build);
   const dividida = lentes.length > 0;
   // A lente de arquitetura recebe a seção Arquitetura da visão (VISION.md do checkout principal, escrito pelo dono).
   const arquitetura = lentes.includes('arquitetura') ? lerVisao(repo)?.secoes?.arquitetura || '' : '';
+  const checklist = estadoRev.checklist.filter((k) => k.estado !== 'feito');
   // Erro numa lente (disco, EPERM) vira resultado de infra dela: as outras são aguardadas antes de o estágio soltar a trava.
   const res = await emLotes([null, ...lentes].map((lente, i) => ({ lente, i })), Math.max(1, team.max_paralelo || 1), async ({ lente, i }) => {
     const nome = lente ? `reviewer-${lente}` : 'reviewer';
     const ficha = { nome, lente: lente || 'conformidade' };
     try {
       const a = await revisor(repo, p, team, motorDaLente(team, i, escolhido, disponiveis), ({ resultado }) => {
-        const o = { slug: p.slug, wt: c.integracao, spec: c.spec, base: p.base, tarefas, licoes, dividida, resultado, protegidos, arquitetura };
-        return lente ? promptLente(lente, o) : promptReviewer(o);
+        const o = { slug: p.slug, wt: c.integracao, spec: c.spec, base: desde, tarefas, licoes, dividida, resultado, protegidos, arquitetura };
+        return lente ? promptLente(lente, o) : promptReviewer({ ...o, base: p.base, rodada: reRevisao ? rodada : 1, desde: reRevisao ? desde : null, checklist });
       }, { nome, run, pastaDividida: dividida });
       return { ...a, ...ficha, motor: motorUsado(runDirDe(c, a.run, nome)) };
     } catch (e) { return { ...ficha, resultado: 'erro', motivo: `infra: ${nome}: ${e.message}`, inicio: agora(), run, motor: null }; }
@@ -392,18 +415,57 @@ export async function review(repo, p, team) {
   }
   guardarLicoes(repo, team, a.r.licoes, { slug: p.slug, run: a.run, papel: 'reviewer' }, runDirDe(c, a.run, 'reviewer'));
   const itens = (a.r.itens || []).length;
-  if (lentes.length) {
-    const { aprovado, gaps, sugestoes, cortados } = consolidar(res.map((x) => ({ lente: x.lente, resultado: x.r })), devs);
-    try { gravarSugestoes(repo, p.slug, a.run, sugestoes); } catch (e) { evento(repo, { slug: p.slug, tipo: 'sugestoes', erro: e.message }); }
-    const quem = res.map((x) => x.lente).join(', ');
-    if (aprovado) return { ...fecho, resultado: 'pass', motivo: `revisão aprovada (${itens} itens; lentes: ${quem})` };
-    return { ...fecho, resultado: 'fail', motivo: `revisão reprovada: ${gaps.length} gap(s)${cortados ? ` e mais ${cortados} além do limite, fora da lista` : ''} (lentes: ${quem})`, gaps };
+  // Re-review: a checklist conferida e os gaps novos filtrados pelo delta; o rebaixado vira sugestão, com o motivo.
+  // Rodada > 1 sem delta legível foi revisão completa: a checklist também é conferida, sem rebaixar nada.
+  let conf = a.r;
+  const completa = !reRevisao && rodada > 1 && estadoRev.checklist.length > 0;
+  if (reRevisao || completa) {
+    const f = conferirRodada(estadoRev, a.r, { delta, rodada, wt: c.integracao, completa });
+    for (const x of f.rebaixados) evento(repo, { slug: p.slug, tipo: 'gap_rebaixado', estagio: 'review', rodada, run: a.run, dono: x.dono, texto: x.texto, evidencia: x.evidencia, motivo: x.motivo });
+    conf = { ...a.r, gaps: f.gaps, veredito: f.gaps.length || falhasDe(a.r) ? 'reprovado' : 'aprovado', sugestoes: [...itensDe(a.r.sugestoes), ...f.rebaixados.map((x) => ({ texto: x.texto, evidencia: x.evidencia }))] };
   }
-  const falhas = falhasDe(a.r);
-  const meus = gapsDe(a.r);
-  if (a.r.veredito === 'aprovado' && !falhas && !meus.length) return { ...fecho, resultado: 'pass', motivo: `revisão aprovada (${itens} itens)` };
-  const gaps = (meus.length ? meus : [{ dono: '*', descricao: `revisão reprovou ${falhas} item(ns) sem gap detalhado: ${a.r.resumo}` }]).map((g) => mascararGap(g, devs));
-  return { ...fecho, resultado: 'fail', motivo: `revisão reprovada: ${gaps.length} gap(s)`, gaps };
+  let resultado; let motivo; let gaps = []; let sugestoes;
+  if (lentes.length) {
+    const cons = consolidar(res.map((x) => (x.lente === 'conformidade' ? { lente: x.lente, resultado: conf } : { lente: x.lente, resultado: x.r })), devs);
+    const quem = res.map((x) => x.lente).join(', ');
+    sugestoes = [...cons.sugestoes, ...(reRevisao ? sugestoesDe(conf).slice(MAX_SUGESTOES) : [])];
+    gaps = cons.gaps;
+    resultado = cons.aprovado ? 'pass' : 'fail';
+    motivo = cons.aprovado ? `revisão aprovada (${itens} itens; lentes: ${quem})` : `revisão reprovada: ${gaps.length} gap(s)${cons.cortados ? ` e mais ${cons.cortados} além do limite, fora da lista` : ''} (lentes: ${quem})`;
+  } else {
+    sugestoes = sugestoesDe(conf);
+    const falhas = falhasDe(conf);
+    const meus = gapsDe(conf);
+    if (conf.veredito === 'aprovado' && !falhas && !meus.length) { resultado = 'pass'; motivo = `revisão aprovada (${itens} itens)`; }
+    else {
+      gaps = (meus.length ? meus : [gapGenerico(conf)]).map((g) => mascararGap(g, devs));
+      resultado = 'fail'; motivo = `revisão reprovada: ${gaps.length} gap(s)`;
+    }
+  }
+  try { gravarSugestoes(repo, p.slug, a.run, sugestoes, { somar: rodada > 1 }); } catch (e) { evento(repo, { slug: p.slug, tipo: 'sugestoes', erro: e.message }); }
+  // Checklist: todo gap sem item (rodada 1, lente, regressão, critério em falha sem detalhe) vira K; cada gap leva o id
+  // do seu item para o prompt do dev.
+  const comItem = () => gaps.map((g) => (g.item ? g : { ...g, item: itemDoGap(estadoRev, g) })).map(({ item, ...g }) => (item ? { ...g, item } : g));
+  gaps = comItem();
+  anexarGaps(estadoRev, gaps.filter((g) => !g.item), { origem: 'review', rodada });
+  gaps = comItem();
+  estadoRev.rodada = rodada;
+  estadoRev.commit_revisado = commit_revisado;
+  estadoRev.rubrica = rubricaDe(estadoRev, conf, sugestoes);
+  try { gravarRevisao(repo, p.slug, estadoRev); gravarRubrica(repo, p.slug, estadoRev.rubrica); } catch (e) { evento(repo, { slug: p.slug, tipo: 'revisao', erro: e.message }); }
+  const rodadaTxt = rodada > 1 ? ` · rodada ${rodada}` : '';
+  if (resultado === 'pass') return { ...fecho, resultado, motivo: `${motivo}${rodadaTxt}` };
+  const max = (Number.isInteger(team.revisao?.max_rodadas) && team.revisao.max_rodadas > 0 ? team.revisao.max_rodadas : 3) + (p.rodadas_extra || 0);
+  if (rodada >= max) {
+    const abertos = estadoRev.checklist.filter((k) => k.estado !== 'feito');
+    return { ...fecho, resultado: 'fail', gaps, teto: { rodada, max, abertos: abertos.length }, motivo: `teto de rodadas de revisão (${max}): ${abertos.length} item(ns) aberto(s) na checklist (${abertos.slice(0, 8).map((k) => k.id).join(', ')}); a decisão é do dono` };
+  }
+  return { ...fecho, resultado, motivo: `${motivo}${rodadaTxt}`, gaps };
+}
+
+/** Sugestões de um resultado (texto ou objeto), limpas. */
+function sugestoesDe(r) {
+  return itensDe(r.sugestoes).map((s) => ({ lente: 'conformidade', texto: limparTexto(typeof s === 'string' ? s : s?.texto, 600), evidencia: limparTexto(s?.evidencia, 300) })).filter((s) => s.texto);
 }
 
 function matarArvore(proc) {

@@ -25,7 +25,7 @@ Rode `echo "$AGY_SDLC_DENTRO_ESTUDIO"` (no PowerShell: `$env:AGY_SDLC_DENTRO_EST
 ## Laço (até `concluido`, ou até um caso da lista fechada)
 - **`rodando`:** `HUB stage <slug>` com Bash `run_in_background: true`. Espere a notificação; não faça polling. Leia a última linha JSON do arquivo de saída e mande ao dono uma linha de progresso. Depois siga a tabela da persona.
 - **Chegou um `[agy-sdlc · alerta …]` no meio do estágio:** trate na hora, pela seção "Alertas do time" da persona (`HUB controle`, `HUB parar` + `HUB retomar`). Não espere o estágio acabar para agir num agente bloqueado ou travado.
-- **`aguardando_aprovacao`:** carregue a skill `agy-sdlc:aprovar` e siga-a.
+- **`aguardando_aprovacao`:** carregue a skill `agy-sdlc:aprovar` e siga-a. O gate confere os critérios da SPEC, o verify, segredos e a rubrica do reviewer (`specs/<slug>/rubrica-revisao.md`); não rode revisão de código extra por cima do review do hub.
   - Passou: grave `specs/<slug>/aprovacao.md` e rode `HUB approve <slug> --rubrica specs/<slug>/aprovacao.md`.
   - Não passou: grave os gaps num JSON `[{ "dono": "dev-N", "descricao": "...", "evidencia": "arquivo:linha" }]` e rode `HUB reject <slug> --gaps <arq>`.
 - **`bloqueado` / `esgotado`:**
@@ -33,6 +33,7 @@ Rode `echo "$AGY_SDLC_DENTRO_ESTUDIO"` (no PowerShell: `$env:AGY_SDLC_DENTRO_EST
   2. Corrija o que é seu: SPEC ou tarefa dentro do intent, `orientacao.md`, `team.json`.
   3. Depois `HUB retomar <slug> [--mais-tentativas 2] --motivo "<o que mudou>"`.
   4. Segundo bloqueio igual, ou caso da lista fechada: PushNotification e uma mensagem consolidada ao dono.
+  5. **Teto de rodadas de revisão** (motivo "teto de rodadas"): é do dono. Mande a checklist aberta numa mensagem só e pare; não rode `retomar`.
 - **`concluido`:**
   1. Grave `notes/entrega-<slug>.md` no ai-memory do projeto: o que foi entregue, tentativas, gaps corrigidos, placar do e2e e a branch.
   2. Mostre ao dono o resumo: branch `feat/<slug>`, commits, placar, cronograma e `docs/progress.md`.
@@ -40,7 +41,9 @@ Rode `echo "$AGY_SDLC_DENTRO_ESTUDIO"` (no PowerShell: `$env:AGY_SDLC_DENTRO_EST
      - **Modo ausente ligado com merge** (`HUB ausente --status`): rode `HUB entregar <slug>`. O dono autorizou por escrito; o hub confere os gates (todos os estágios aprovados, revisão depois do último build) e nunca faz merge em `main`/`master`. Se os gates falharem, resolva o que falta ou pare com `HUB ausente --parar --motivo "..."`.
      - **dono presente, autonomia do plano** (padrão; `team.json → autonomia: "plano"`): a SPEC aprovada por ele autoriza o plano inteiro, inclusive o merge na base. Rode `HUB entregar <slug>` sem perguntar. Se a base for `main`/`master`, o hub recusa: deixe uma linha de pendência e siga.
      - **`autonomia: "manual"`:** a entrega é do dono. Peça a ele para usar Estúdio → Freios → **Entregar como dono** (ou rodar `entregar <slug> --confirmado` no terminal dele). Um hook nega a você `entregar --confirmado` em qualquer modo.
-  4. Siga para a próxima SPEC aprovada sem pedir licença (`HUB autonomia --status` lista o que falta), uma demanda por vez, respeitando o "Depende de" do intent.
+  4. A demanda acabou. Achado novo que não bloqueia vai para `docs/bugs.md` ou `sugestoes.json`: o orquestrador nunca abre demanda nova sozinho com ele. Bloqueante de verdade: no máximo uma demanda de correção (intent com a linha `Corrige: <slug>`), depois o OK do dono. Se o `init` devolver `precisa_do_dono` ("rodadas de ajustes em série"), pare e peça o OK.
+  5. A PR que o hub abre na entrega (`HUB entregar` num remoto GitHub) já leva no corpo da PR a `rubrica-revisao.md`. Se for você quem abre a PR (`gh pr create`), ponha a rubrica no corpo.
+  6. Siga para a próxima SPEC aprovada sem pedir licença (`HUB autonomia --status` lista o que falta), uma demanda por vez, respeitando o "Depende de" do intent.
 
 ## Nunca
 - Editar código nos worktrees dos agy (o hook barra) ou o `pipeline.json`.

@@ -132,7 +132,7 @@ test('enxame: auto só acima do limite ou em área protegida; sempre, nunca; len
   assert.equal(deveEnxamear(team({ revisao: { enxame: 'nunca' } }), { linhas: 9999, arquivos: 99 }, true), false);
   assert.equal(deveEnxamear(team({ revisao: { enxame: 'sempre', lentes: ['../x', 'reviewer'] } }), { linhas: 9999, arquivos: 99 }), false, 'sem lente válida');
   assert.deepEqual(lentesDoEnxame(team({ revisao: { lentes: ['seguranca', 'outra', 'testes', 'testes'] } })), ['testes', 'seguranca']);
-  assert.deepEqual(lerTeam(mkdtempSync(join(tmpdir(), 'agy-vazio-'))).revisao, { cruzada: true, enxame: 'auto', lentes: ['arquitetura', 'testes', 'seguranca'], limite_linhas: 400, limite_arquivos: 15 });
+  assert.deepEqual(lerTeam(mkdtempSync(join(tmpdir(), 'agy-vazio-'))).revisao, { cruzada: true, enxame: 'auto', lentes: ['arquitetura', 'testes', 'seguranca'], limite_linhas: 400, limite_arquivos: 15, max_rodadas: 3, janela_serie_h: 24 });
 });
 
 test('tamanho do diff: conta a mudança, sem a SPEC e o intent da demanda', () => {

@@ -9,21 +9,10 @@ import { ARQ_SERVIDOR_OC, COTA, acpDe, avisoDeCota, resetDaCota, ajustarEsforco,
 import { randomBytes } from 'node:crypto';
 import { mascarar } from './mascarar.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
+import { recusaNoTexto, resultadoDaResposta, validarResultado } from './resultado.mjs';
 
 const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document', batedor: 'sdlc-batedor' };
 
-function validarResultado(arq, papel) {
-  if (!existsSync(arq)) return { ok: false, motivo: 'resultado.json nao existe' };
-  let r;
-  try { r = lerJson(arq); } catch (e) { return { ok: false, motivo: `resultado.json invalido: ${e.message}` }; }
-  if (!r || typeof r !== 'object') return { ok: false, motivo: 'resultado.json nao e objeto' };
-  if (!['ok', 'bloqueado'].includes(r.status)) return { ok: false, motivo: 'campo status ausente ou invalido' };
-  if ((papel === 'reviewer' || papel === 'tester') && r.status === 'ok' && !['aprovado', 'reprovado'].includes(r.veredito)) {
-    return { ok: false, motivo: 'campo veredito ausente ou invalido' };
-  }
-  if (papel === 'batedor' && r.status === 'ok' && !Array.isArray(r.achados)) return { ok: false, motivo: 'campo achados ausente ou invalido' };
-  return { ok: true, resultado: r };
-}
 
 /**
  * @param {object} o
@@ -67,6 +56,8 @@ async function rodarSessao(o, abertos) {
   let idsModelos = []; // ids de modelo que a sessão aceita (no agy, o esforço vem no fim do id)
   let textoAtual = '';
   let textoTurno = '';
+  let textoAnterior = ''; // o turno antes deste: a recusa conta só nele e no turno da cobrança
+  let textoFinal = ''; // o texto depois da última ferramenta do turno: só ele vale como resposta final
   // Mascara antes de cortar (um segredo partido escapa da máscara). Cota e erro de API leem o textoTurno, cru.
   const flushTexto = () => { if (textoAtual.trim()) anexarJsonl(eventos, { tipo: 'texto', mascarado: true, trecho: mascarar(textoAtual).slice(-2000) }); textoAtual = ''; };
   // Erro do backend do modelo (ex.: "⚠ NOT_FOUND (code 404)", cota, 5xx): infra, não culpa do agente.
@@ -97,8 +88,9 @@ async function rodarSessao(o, abertos) {
       ultimoEvento = Date.now();
       const tipo = u.sessionUpdate;
       if (tipo === 'config_option_update') { if (Array.isArray(u.configOptions)) opcoesConfig = u.configOptions; return; }
-      if (tipo === 'agent_message_chunk') { const t = u.content?.text || ''; textoAtual += t; textoTurno += t; return; }
+      if (tipo === 'agent_message_chunk') { const t = u.content?.text || ''; textoAtual += t; textoTurno += t; textoFinal += t; return; }
       if (tipo === 'tool_call' || tipo === 'tool_call_update') {
+        textoFinal = '';
         flushTexto();
         if (tipo === 'tool_call' || u.status === 'completed' || u.status === 'failed') {
           anexarJsonl(eventos, { tipo: 'passo', ferramenta: u.name || u.kind || '', titulo: mascarar(u.title), status: u.status || 'pending', toolCallId: u.toolCallId });
@@ -222,7 +214,9 @@ async function rodarSessao(o, abertos) {
     }
 
     ultimoEvento = Date.now();
+    textoAnterior = textoTurno.slice(-20000);
     textoTurno = '';
+    textoFinal = '';
     let travou = false;
     interrompidoPorControle = false;
     const vigia = setInterval(() => {
@@ -300,7 +294,7 @@ async function rodarSessao(o, abertos) {
       continue;
     }
 
-    const v = validarResultado(resultadoArq, papel);
+    let v = validarResultado(resultadoArq, papel);
     // Cota esgotada: repetir ou trocar de modelo no mesmo motor não adianta; o hub vai ao motor reserva.
     if (!v.ok && COTA.test(textoTurno.slice(-3000))) {
       const aviso = avisoDeCota(textoTurno) || 'cota esgotada';
@@ -327,20 +321,35 @@ async function rodarSessao(o, abertos) {
       await new Promise((r) => setTimeout(r, s * 1000));
       continue; // mesmo prompt
     }
+    // O agente não gravou (regra do projeto, sandbox), mas entregou o JSON na resposta: o hub grava e segue.
+    const daResposta = !v.ok && resultadoDaResposta(textoFinal, papel, { exigirPapel: true });
+    if (daResposta) {
+      gravarJson(resultadoArq, daResposta);
+      anexarJsonl(eventos, { tipo: 'resultado_pela_resposta', motivo: v.motivo });
+      v = { ok: true, resultado: daResposta, pelaResposta: true };
+    }
     if (v.ok) {
       anexarJsonl(eventos, { tipo: 'fim', status: v.resultado.status, stop });
       if (v.resultado.status === 'bloqueado') await alertar(runDir, 'bloqueado', v.resultado.bloqueio || v.resultado.resumo || 'sem motivo');
       fechar({});
-      return { ok: true, resultado: v.resultado, sessionId: sessao.sessionId };
+      return { ok: true, resultado: v.resultado, sessionId: sessao.sessionId, ...(v.pelaResposta ? { pelaResposta: true } : {}) };
+    }
+    // Recusa explícita de gravar (regra do projeto) não é infra: repetir dá o mesmo. Vira agente bloqueado.
+    const recusa = cobrouResultado && recusaNoTexto(`${textoAnterior}\n${textoTurno}`);
+    if (recusa) {
+      anexarJsonl(eventos, { tipo: 'erro', fase: 'recusa', erro: recusa });
+      await alertar(runDir, 'bloqueado', `recusou gravar o resultado: ${recusa}`);
+      fechar({ erro: 'recusa' });
+      return { ok: false, erro: `bloqueado: recusou gravar o resultado e não entregou o bloco json (${recusa})`, fase: 'recusa', sessionId: sessao.sessionId };
     }
     if (cobrouResultado) {
       anexarJsonl(eventos, { tipo: 'erro', fase: 'resultado', erro: v.motivo });
       await alertar(runDir, 'sem_resultado', v.motivo);
       fechar({ erro: 'sem_resultado' });
-      return { ok: false, erro: `agente terminou sem resultado valido: ${v.motivo}`, sessionId: sessao.sessionId };
+      return { ok: false, erro: `agente terminou sem resultado valido: ${v.motivo}`, fase: 'sem_resultado', sessionId: sessao.sessionId };
     }
     cobrouResultado = true;
     anexarJsonl(eventos, { tipo: 'cutucada', motivo: `resultado: ${v.motivo}` });
-    proximoPrompt = `Falta o resultado (${v.motivo}). Grave AGORA o arquivo ${resultadoArq} exatamente no formato JSON pedido na tarefa, com os campos obrigatórios. Não refaça o trabalho.`;
+    proximoPrompt = `Falta o resultado (${v.motivo}). Grave AGORA o arquivo ${resultadoArq} exatamente no formato JSON pedido na tarefa, com os campos obrigatórios. Não refaça o trabalho. O arquivo é da pasta de execução do hub, não do projeto: as regras de escrita do projeto não valem para ele. Se mesmo assim não puder gravar, responda só com o mesmo JSON num bloco ${'```'}json${'```'}.`;
   }
 }

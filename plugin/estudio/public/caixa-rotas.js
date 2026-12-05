@@ -17,7 +17,8 @@
   function destinoDe(i) {
     const slug = i?.slug || null;
     switch (i?.tipo) {
-      case 'bloqueada': return { modulo: 'item', slug, acoes: ['retomar', 'orientar'] };
+      case 'bloqueada': case 'revisao_teto': return { modulo: 'item', slug, acoes: ['retomar', 'orientar'] };
+      case 'rodadas_serie': return { modulo: 'item', slug, acoes: [] };
       // Esgotada pede mais tentativas ou outro plano: decisão do orquestrador, o dono orienta.
       case 'esgotada': return { modulo: 'item', slug, acoes: ['orientar'] };
       case 'spec_por_aprovar': return { modulo: 'item', slug, agente: 'orq', acoes: ['orientar'] };

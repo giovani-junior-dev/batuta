@@ -97,7 +97,7 @@ const comandos = {
     const { mkdirSync: mk } = await import('node:fs');
     mk(dn(gi), { recursive: true });
     const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
-    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', '.agy-sdlc/despertadores.json', '.agy-sdlc/batedor/', '.agy-sdlc/resumos/', '.agy-sdlc/intents-aprovados.json', '.agy-sdlc/intents-de-fora.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md', '/VISION.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
+    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', 'specs/*/revisao.json', 'specs/*/rubrica-revisao.md', '.agy-sdlc/despertadores.json', '.agy-sdlc/batedor/', '.agy-sdlc/resumos/', '.agy-sdlc/intents-aprovados.json', '.agy-sdlc/intents-de-fora.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md', '/VISION.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
     if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
     saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, evidencias: det.evidencias, avisos: det.avisos, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
@@ -138,12 +138,24 @@ const comandos = {
     const intentArq = join(repo, 'intent', `${slug}.md`);
     if (existsSync(intentArq)) { mkdirSync(join(c.integracao, 'intent'), { recursive: true }); cpSync(intentArq, join(c.integracao, 'intent', `${slug}.md`)); }
     commitar(c.integracao, `docs(${slug}): intent, SPEC e tarefas aprovadas`);
-    const p = criarPipeline(repo, slug, adw, base, { commit_inicial: git(c.integracao, ['rev-parse', 'HEAD'], { permitirFalha: true })?.trim() || null, ...(origemExterna(repo, slug) ? { origem_externa: true } : {}) });
+    // R3: demanda que segue uma concluída há pouco é rodada de ajustes; da 2ª em série, o dono é avisado (não barra).
+    const { seguimentoDe, SERIE_ALERTA, textoSerie } = await import('./lib/serie.mjs');
+    const seg = seguimentoDe(repo, slug, team);
+    const p = criarPipeline(repo, slug, adw, base, { commit_inicial: git(c.integracao, ['rev-parse', 'HEAD'], { permitirFalha: true })?.trim() || null, ...(origemExterna(repo, slug) ? { origem_externa: true } : {}), ...(seg ? { seguimento_de: seg.de, serie: seg.serie } : {}) });
+    const emSerie = seg && seg.serie >= SERIE_ALERTA;
+    if (emSerie) evento(repo, { slug, tipo: 'rodadas_em_serie', serie: seg.serie, de: seg.de });
+    // Tudo o que é do dono numa linha só: área protegida e rodadas em série podem vir juntas.
+    const doDono = [
+      ...(protSpec.length ? ['a SPEC lista arquivo de área protegida: só o dono entrega'] : []),
+      ...(emSerie ? [`${textoSerie(seg.serie)} (segue ${seg.de}). Achado que não bloqueia vai para docs/bugs.md ou sugestoes.json; peça o OK do dono antes de rodar esta demanda`] : []),
+    ];
     if (sobre.length) evento(repo, { slug, tipo: 'sobreposicao', com: sobre.map((s) => s.slug), arquivos: [...new Set(sobre.flatMap((s) => s.arquivos))].slice(0, 50) });
     saida({
       ok: true, slug, adw, base, branch, integracao: c.integracao, devs: tarefas.map((t) => `dev-${t.n}`), estagio: p.estagio,
       ...(sobre.length ? { sobreposicao: sobre, aviso: `a SPEC lista arquivos de demanda aberta: ${sobre.map((s) => `${s.slug} (${s.arquivos.slice(0, 5).join(', ')})`).join('; ')}. Conflito provável na entrega: considere esperar a outra ou ajustar a divisão` } : {}),
-      ...(protSpec.length ? { protegidos: protSpec, precisa_do_dono: 'a SPEC lista arquivo de área protegida: só o dono entrega' } : {}),
+      ...(protSpec.length ? { protegidos: protSpec } : {}),
+      ...(seg ? { seguimento_de: seg.de, serie: seg.serie } : {}),
+      ...(doDono.length ? { precisa_do_dono: doDono.join('; ') } : {}),
     });
   },
 
@@ -227,7 +239,7 @@ const comandos = {
       return saida({ ok: true, retomado: tinha.pausa || tinha.parada, ...tinha });
     }
     const slug = exigirSlug(pos[0]);
-    saida({ ok: true, ...retomarDemanda(repo, slug, { maisTentativas: Number(flags['mais-tentativas']) || 0, motivo: flags.motivo || '' }) });
+    saida({ ok: true, ...retomarDemanda(repo, slug, { maisTentativas: Number(flags['mais-tentativas']) || 0, motivo: flags.motivo || '', dono: !!flags.dono }) });
   },
 
   async status() {
