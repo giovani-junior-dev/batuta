@@ -1,9 +1,58 @@
 // Cena da fábrica: função pura que traduz o estado do Estúdio (SSE) no que o palco desenha. Roda no navegador e no node.
 import { emPortugues } from './textos.js';
 import { textoDaAcao } from './camada.js';
+import { VAGAS_SALA, lugarDoAgente } from './movimento.js';
 
 /** Estações na ordem da esteira. */
-export const ESTACOES = ['entrada', 'build', 'integracao', 'revisao', 'e2e', 'docs', 'aprovacao', 'entrega', 'conserto'];
+export const ESTACOES = ['entrada', 'build', 'integracao', 'revisao', 'e2e', 'docs', 'aprovacao', 'entrega', 'conserto', 'jogos'];
+/** Papéis que, ao terminar a sua parte, vão para a sala de jogos e, no fim da demanda, vão embora. */
+const JOGAM = new Set(['dev', 'reviewer', 'tester', 'document']);
+/** Estados do pipeline em que a demanda acabou (cancelado ainda não existe no hub, mas já vale). */
+const FIM = new Set(['concluido', 'cancelado']);
+/** Mesas da sala de jogos, na ordem em que enchem; duas vagas por mesa (lado 0 e 1). Da vaga 6 em diante, torcida. */
+export const MESAS = ['sinuca', 'pingpong', 'toto'];
+const VAGAS = MESAS.length * 2;
+const BANCO = 8; // vagas da espera (o banco no fundo da sala)
+
+/**
+ * Vaga de cada um na sala de jogos (`chaves` na ordem do grafo; `antes`: chave → vaga da cena anterior). Quem já estava
+ * fica onde está; quem chega fecha a dupla de quem joga sozinho, depois abre a próxima mesa, e sobra para a torcida.
+ * Dois sozinhos em mesas diferentes viram dupla (o da mesa de trás vai até o outro), e vaga aberta na mesa puxa a torcida.
+ */
+export function salaDeJogos(antes, chaves) {
+  const vaga = new Map(); const usadas = new Set();
+  const pegar = (k, n) => { vaga.set(k, n); usadas.add(n); };
+  for (const k of chaves) if (antes.has(k) && !usadas.has(antes.get(k))) pegar(k, antes.get(k));
+  const sozinho = () => { for (let m = 0; m < MESAS.length; m++) if (usadas.has(2 * m) !== usadas.has(2 * m + 1)) return m; return -1; };
+  const livre = () => {
+    const m = sozinho();
+    if (m >= 0) return usadas.has(2 * m) ? 2 * m + 1 : 2 * m;
+    for (let n = 0; n < VAGAS; n += 2) if (!usadas.has(n)) return n;
+    let n = VAGAS; while (usadas.has(n)) n++;
+    return n;
+  };
+  for (const k of chaves) if (!vaga.has(k)) pegar(k, livre());
+  const mudar = (k, n) => { usadas.delete(vaga.get(k)); pegar(k, n); };
+  const torcida = () => [...vaga].filter(([, v]) => v >= VAGAS).sort((x, y) => x[1] - y[1])[0]?.[0];
+  for (;;) {
+    const m = sozinho();
+    if (m >= 0) {
+      // Fecha a dupla com alguém da torcida ou, sem torcida, com quem joga sozinho numa mesa mais adiante.
+      const adiante = [...vaga].find(([, v]) => v < VAGAS && Math.floor(v / 2) > m && !usadas.has(v ^ 1))?.[0];
+      const quem = torcida() ?? adiante;
+      if (quem === undefined) break;
+      mudar(quem, usadas.has(2 * m) ? 2 * m + 1 : 2 * m);
+      continue;
+    }
+    const vazia = [0, 2, 4].find((n) => !usadas.has(n));
+    if (vazia === undefined || torcida() === undefined) break;
+    mudar(torcida(), vazia);
+  }
+  // Torcida sem buracos: quem está atrás chega para a frente, na ordem em que estava.
+  [...vaga].filter(([, v]) => v >= VAGAS).sort((a, b) => a[1] - b[1]).forEach(([k], i) => vaga.set(k, VAGAS + i));
+  return vaga;
+}
+export { lugarDoAgente };
 const ESTACAO_DO_PAPEL = { dev: 'build', hub: 'integracao', reviewer: 'revisao', tester: 'e2e', document: 'docs', orq: 'aprovacao' };
 // De onde a caixa sai quando o estágio termina, e onde entra quando o estágio começa.
 const LUGAR = { build: 'integracao', review: 'revisao', e2e: 'e2e', document: 'docs', aprovar: 'aprovacao' };
@@ -22,6 +71,15 @@ export function statusDe(no, estado) {
   return STATUS[no.estado] || 'ocioso';
 }
 const EM_ACAO = ['trabalhando', 'pensando'];
+/**
+ * A revisão da demanda já passou? Com review no pipeline, quando o estágio vai além dele (ou a demanda conclui); sem
+ * review, quando passa do build. Até lá, o dev que entregou espera o veredito na mesa.
+ */
+function revisaoPassou(g) {
+  if (FIM.has(g.estado) || g.entrega) return true;
+  const est = g.estagios || []; const i = est.indexOf(g.estagio);
+  return i >= 0 && i > est.indexOf(est.includes('review') ? 'review' : 'build');
+}
 const papelDe = (no) => (no.id === 'orq' || no.id === 'hub' ? no.id : no.papel);
 
 // Memória da cena anterior que não faz parte do contrato (demanda, runs, histórico já contado).
@@ -128,7 +186,7 @@ function esperaDe(estado, t) {
 function legendaDe(agentes, parada, t) {
   const n = (f) => agentes.filter(f).length;
   const partes = CONTAGENS.map(([e, k]) => [k, n((a) => a.estacao === e && EM_ACAO.includes(a.status))]);
-  partes.push(['esperando', n((a) => a.status === 'esperando_voce')], ['bloqueados', n((a) => a.status === 'bloqueado')], ['falhas', n((a) => a.status === 'falhou')]);
+  partes.push(['aguardandoRevisao', n((a) => a.status === 'aguardando_revisao')], ['esperando', n((a) => a.status === 'esperando_voce')], ['bloqueados', n((a) => a.status === 'bloqueado')], ['falhas', n((a) => a.status === 'falhou')]);
   const frases = partes.filter(([, q]) => q).map(([k, q]) => t(`fab.leg.${k}`, { n: q }));
   if (parada) frases.unshift(t('fab.leg.parada'));
   return frases.length ? frases.join(', ') : t('fab.leg.ninguem');
@@ -147,7 +205,8 @@ export function cenaDe(estado, anterior = null, t = emPortugues) {
 
   const agentes = g.nos.map((no) => {
     const papel = papelDe(no);
-    const status = statusDe(no, estado);
+    const st = statusDe(no, estado);
+    const status = st === 'entregou' && papel === 'dev' && !revisaoPassou(g) ? 'aguardando_revisao' : st;
     return {
       chave: no.id, papel, motor: no.motor || null, modelo: no.modelo || null,
       estacao: ESTACAO_DO_PAPEL[papel] || 'entrada', assento: null,
@@ -157,13 +216,26 @@ export function cenaDe(estado, anterior = null, t = emPortugues) {
     };
   });
   const ocupados = sentar(agentes, antes ? anterior.agentes : []);
+  // Quem terminou a sua parte vai para a sala de jogos; no fim da demanda, os quatro papéis vão embora. A casa
+  // (estação e assento) não muda: a bancada continua de pé e o card segue dizendo a etapa do agente.
+  const terminou = !!g.slug && (FIM.has(g.estado) || !!g.entrega);
+  if (terminou) { for (const a of agentes) if (JOGAM.has(a.papel)) a.foi = true; } else {
+    const vagas = salaDeJogos(antes?.sala || new Map(), agentes.filter((a) => JOGAM.has(a.papel) && a.status === 'entregou').map((a) => a.chave));
+    // Sala cheia: os próximos vão ao banco da espera; acabou o banco, ficam na mesa com o ✓.
+    for (const a of agentes) {
+      const n = vagas.get(a.chave);
+      if (n === undefined || n >= VAGAS_SALA + BANCO) continue;
+      a.sala = { n, jogo: n < VAGAS ? MESAS[Math.floor(n / 2)] : 'torcida', lado: n % 2, ...(n >= VAGAS_SALA ? { banco: n - VAGAS_SALA } : {}) };
+    }
+  }
   agentes.sort((a, b) => ESTACOES.indexOf(a.estacao) - ESTACOES.indexOf(b.estacao) || a.assento - b.assento);
 
   const conserto = demandas.filter((d) => d.estado === 'bloqueado' || d.estado === 'esgotado').map((d) => ({ slug: d.slug, motivo: d.estado }));
   const total = demandas.filter((d) => d.estado === 'rodando' && d.slug !== g.slug).length;
   const naFila = demandas.filter((d) => d.estado === 'rodando' && d.slug !== g.slug);
   const fila = { total, mostradas: Math.min(total, FILA_MAX), itens: naFila.slice(0, 5).map((d) => ({ slug: d.slug, etapa: ESTACAO_DO_ESTAGIO[d.estagio] ? t(`fab.estacao.${ESTACAO_DO_ESTAGIO[d.estagio]}`) : '' })) };
-  const assentos = (id) => (id === 'conserto' ? conserto.length : id === 'entrada' ? fila.mostradas : ocupados[id] ? Math.max(...ocupados[id]) + 1 : 0);
+  const naSala = agentes.filter((a) => a.sala && a.sala.banco === undefined).map((a) => a.sala.n + 1);
+  const assentos = (id) => (id === 'jogos' ? Math.max(0, ...naSala) : id === 'conserto' ? conserto.length : id === 'entrada' ? fila.mostradas : ocupados[id] ? Math.max(...ocupados[id]) + 1 : 0);
   const viva = demandas.some((d) => d.estado === 'rodando' || d.estado === 'aguardando_aprovacao');
   const parada = !viva && !agentes.some((a) => EM_ACAO.includes(a.status) || a.status === 'esperando_voce');
   const caixas = caixasDe(g, antes);
@@ -183,7 +255,7 @@ export function cenaDe(estado, anterior = null, t = emPortugues) {
   };
   if (cena.freios) cena.legenda = `${cena.freios.titulo}, ${cena.legenda}`;
   memorias.set(cena, {
-    slug: g.slug, historico: (g.historico || []).length,
+    slug: g.slug, historico: (g.historico || []).length, sala: new Map(agentes.filter((a) => a.sala).map((a) => [a.chave, a.sala.n])),
     runs: Object.fromEntries(g.nos.map((n) => [n.id, { run: n.run, estado: n.estado }])),
     emitidas: new Set([...(antes ? antes.emitidas : []), ...caixas.map((c) => c.id)]),
   });

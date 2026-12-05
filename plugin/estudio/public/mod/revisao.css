@@ -5,5 +5,7 @@
 .revisao-campos input:focus-visible { outline: 2px solid var(--destaque); outline-offset: 1px; }
 .revisao-lentes { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: flex-end; }
 .revisao-lentes label { display: flex; align-items: center; gap: 6px; }
+.campo-com-ajuda.desligado > :first-child { opacity: 0.5; }
+.campo-com-ajuda.desligado input { cursor: not-allowed; }
 #time-dialogo, #met-dialogo, #sugestoes-dialogo { max-height: calc(100dvh - 32px); overflow-y: auto; }
 @media (max-width: 520px) { .revisao-lentes { justify-content: flex-start; } .revisao-campos input[type="checkbox"] { align-self: flex-start; } }

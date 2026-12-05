@@ -2,7 +2,7 @@
 // quem cuida de hover, clique, teclado e textos é a camada.
 import * as THREE from '../vendor/three/three.module.js';
 import { criarLaco } from './laco.js';
-import { MUNDO, ZONAS, bancadas, criarMovimento } from './movimento.js';
+import { MUNDO, ZONAS, bancadas, criarMovimento, lugarDoAgente } from './movimento.js';
 import { MONITOR_MESA, criarMundo, lerPaleta, monitorDaMesa } from './mundo.js';
 import { ALTURA, criarEquipe } from './equipe.js';
 import { anguloPadrao, centrar, criarBarreiraDoMenu, encaixar, giroMonitor, intermediario, limitarAngulo, normalizar, paredesOcultas, pivotar, rotulosNoPiso, telaDeFrente, vetores } from './orbita.js';
@@ -111,11 +111,11 @@ export function criarPalco(contenedor, { reduzido = false, aoQuadro = () => {}, 
   // Altura do boneco em unidades de tela. Vista de cima ele encurta: o piso em 0,5 não deixa o zoom automático chegar perto demais.
   const altPx = (el) => ALTURA * Math.max(0.5, Math.cos(el));
   const altMaxima = (el) => altPx(el) * alt / (larg >= 740 ? 52 : larg >= 500 ? 46 : 40); // acima disso o boneco fica pequeno demais (com capacete, pés e largura ele ocupa 1,3 vez isso)
-  const URGENCIA = ['esperando_voce', 'falhou', 'bloqueado', 'trabalhando', 'pensando', 'entregou', 'ocioso'];
+  const URGENCIA = ['esperando_voce', 'falhou', 'bloqueado', 'trabalhando', 'pensando', 'aguardando_revisao', 'entregou', 'ocioso'];
   /** Vista de todos os agentes (onde estão e aonde vão), com espaço para a placa. A cabine e a doca entram se o boneco seguir legível. */
   function calcularOcupado(ang = rumo()) {
     const V = (x, y, z) => [x, y, z]; const pontos = [];
-    for (const a of cena?.agentes || []) for (const l of [mov.planta.lugares.get(`${a.estacao}:${a.assento}`), mov.posicao(a.chave)]) if (l) pontos.push(V(l.x - 0.8, 0, l.z + 0.8), V(l.x + 0.8, 0, l.z - 0.8), V(l.x, ALTURA + 0.9, l.z));
+    for (const a of cena?.agentes || []) for (const l of [mov.planta.lugares.get(lugarDoAgente(a)), mov.posicao(a.chave)]) if (l) pontos.push(V(l.x - 0.8, 0, l.z + 0.8), V(l.x + 0.8, 0, l.z - 0.8), V(l.x, ALTURA + 0.9, l.z));
     if (!pontos.length) return { ...todo(ang) };
     // A placa fica acima da cabeça e é mais larga que o corpo.
     const folga = larg < 500 ? { topo: 26, lado: 26 } : { topo: 40, lado: 40 };
@@ -168,7 +168,7 @@ export function criarPalco(contenedor, { reduzido = false, aoQuadro = () => {}, 
         if (k >= 1) { Object.assign(vista, voo.para); voo = null; }
         aplicar();
       }
-      const parada = equipe.parada; equipe.passo(dt, agora); mundo.animar(dt, equipe.caixaNaEsteira);
+      const parada = equipe.parada; equipe.passo(dt, agora); mundo.animar(dt, equipe.caixaNaEsteira, equipe.emJogo);
       if (parada !== equipe.parada) luz();
       conferirVista(agora);
       renderer.shadowMap.needsUpdate = true;
@@ -256,7 +256,7 @@ export function criarPalco(contenedor, { reduzido = false, aoQuadro = () => {}, 
       equipe.atualizar(cena, relogio.agora()); mundo.atualizar(cena, mov.contagens);
       if (antes !== `${equipe.parada}${equipe.espera}`) luz();
       // Enquanto o dono não mexe na câmera, ela acompanha as estações ocupadas e quem precisa de atenção.
-      const o = cena.agentes.map((a) => `${a.chave}${a.estacao}${a.assento}`).join();
+      const o = cena.agentes.map((a) => `${a.chave}${lugarDoAgente(a)}`).join();
       if (o !== ocupacao && !mexeu && larg > 1) { if (primeira) { Object.assign(vista, calcularOcupado()); aplicar(); } else acompanhar(); }
       ocupacao = o;
       laco.acordar();
@@ -322,6 +322,8 @@ export function criarPalco(contenedor, { reduzido = false, aoQuadro = () => {}, 
     estacoes() { const longe = alt / vista.alt < LER_PISO || !rotulosNoPiso(vista.az); if (longe === nomesPiso) { nomesPiso = !longe; mundo.nomes(nomesPiso); laco.acordar(); } return longe ? Object.entries(ZONAS).map(([id, z]) => ({ id, ...px(v3.set((z.x0 + z.x1) / 2, 0, z.z1 - 0.35)) })) : []; },
     tema() { if (vivo) { construir(); laco.acordar(); } },
     pausar(sim) { laco.travar('manual', !!sim); },
+    /** Quantos ainda andam até a porta para ir embora. */
+    get saindo() { return equipe.saindo; },
     /** Quadros desenhados até agora (medição). */
     get quadros() { return laco.quadros; },
     destruir() {

@@ -2,6 +2,13 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.45.0] - 2026-12-04
+
+### Added
+- **Game room in the Factory.** Whoever finishes does not sit idle at the desk: after the confetti, they get up and play pool, ping-pong or foosball in pairs (spectators and a bench when the room fills up). When the demand ends, everyone leaves through the door; if it reopens, those on their way out come back.
+- **Devs wait for the verdict.** A dev who delivered stays at the desk with an hourglass, "awaiting review", and only goes to play after the review approves. If it sends work back, they get back to work.
+- **Team panel explained.** Each review and reserve-engine field got a short explanation: the swarm is review-only (never build), and lenses and limits are disabled when they do not apply.
+
 ## [0.44.0] - 2026-12-04
 
 ### Added

@@ -1,6 +1,6 @@
 // Enquanto a fábrica está aberta, a lateral e o inspetor do Estúdio usam a mesma tabela de estados da cena, e a legenda
-// da lateral vira a dos 7 estados. Só pinta (data-status) e acrescenta a legenda: nada do Fluxo muda ao sair.
-const ORDEM = ['trabalhando', 'pensando', 'esperando_voce', 'bloqueado', 'falhou', 'entregou', 'ocioso'];
+// da lateral vira a dos 8 estados. Só pinta (data-status) e acrescenta a legenda: nada do Fluxo muda ao sair.
+const ORDEM = ['trabalhando', 'pensando', 'esperando_voce', 'bloqueado', 'falhou', 'aguardando_revisao', 'entregou', 'ocioso'];
 
 export function criarVizinhos({ el, t }) {
   const achar = (s) => document.querySelector(s);

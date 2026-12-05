@@ -821,3 +821,66 @@ test('Estúdio: rotas da revisão (token, validação, config, intent) e textos 
   assert.equal(src.match(/innerHTML/g).length, 1, 'só o ícone fixo');
   assert.doesNotMatch(src, /I18N\.aplicar\(\)/, 'nunca aplica na página inteira (desfaz textos do Estúdio)');
 });
+
+// ---------- painel Time: ajuda dos campos (f13) ----------
+test('painel Time: cada campo da Revisão explica o que faz, nos 3 idiomas; Nunca desabilita lentes e limites, Sempre só os limites', () => {
+  const src = readFileSync(join(AQUI, '..', 'plugin', 'estudio', 'public', 'mod', 'revisao.js'), 'utf8');
+  let somado = null; const win = { I18N: { somar: (t) => { somado = t; } } };
+  assert.throws(() => vm.runInNewContext(src, { window: win }));
+  const { camposDoEnxame } = win.RevisaoTime;
+  assert.deepEqual({ ...camposDoEnxame('nunca') }, { lentes: false, limites: false });
+  assert.deepEqual({ ...camposDoEnxame('sempre') }, { lentes: true, limites: false }, 'em Sempre o enxame não olha os limites (deveEnxamear)');
+  assert.deepEqual({ ...camposDoEnxame('auto') }, { lentes: true, limites: true });
+  for (const i of ['pt', 'en', 'es']) for (const k of ['rev.ajuda.cruzada', 'rev.ajuda.enxame', 'rev.ajuda.lentes', 'rev.ajuda.linhas', 'rev.ajuda.arquivos']) assert.ok(somado[i][k]?.length > 20, `${i}: ${k}`);
+  assert.match(somado.pt['rev.ajuda.enxame'], /só na revisão/i); assert.match(somado.pt['rev.ajuda.enxame'], /build/);
+  assert.match(somado.en['rev.ajuda.enxame'], /only in review/i); assert.match(somado.es['rev.ajuda.enxame'], /solo en la revisión/i);
+  for (const k of ['rev.ajuda.linhas', 'rev.ajuda.arquivos']) assert.match(somado.pt[k], /Automático/);
+  assert.match(somado.pt['rev.ajuda.lentes'], /Automático ou Sempre/);
+  // Sem lente marcada, o enxame não roda nem em Sempre (deveEnxamear).
+  assert.match(somado.pt['rev.ajuda.enxame'], /Sempre: em toda revisão \(precisa de ao menos uma lente\)/);
+  assert.match(somado.en['rev.ajuda.enxame'], /Always: in every review \(needs at least one lens\)/);
+  assert.match(somado.es['rev.ajuda.enxame'], /Siempre: en toda revisión \(necesita al menos una lente\)/);
+  // Ajuda ligada ao campo para leitor de tela, e o fieldset reage à troca do enxame.
+  assert.match(src, /aria-describedby/); assert.match(src, /enxame\.addEventListener\('change'/);
+});
+
+test('painel Time: Motor reserva e Orquestrador reserva também explicam quando entram, nos 3 idiomas', () => {
+  const pub = join(AQUI, '..', 'plugin', 'estudio', 'public');
+  const html = readFileSync(join(pub, 'index.html'), 'utf8');
+  for (const [campo, chave] of [['time-reserva', 'time.ajudaReserva'], ['time-reserva-orq', 'time.ajudaReservaOrq']]) {
+    assert.match(html, new RegExp(`id="${campo}"[^>]*aria-describedby="${campo}-ajuda"`), campo);
+    assert.match(html, new RegExp(`id="${campo}-ajuda"[^>]*data-i18n="${chave}"`), chave);
+  }
+  const win = { dispatchEvent() {} };
+  vm.runInNewContext(readFileSync(join(pub, 'i18n.js'), 'utf8'), { window: win, document: { documentElement: {}, querySelectorAll: () => [] }, localStorage: { getItem: () => null, setItem() {} }, CustomEvent: class {} });
+  for (const i of ['pt', 'en', 'es']) { win.I18N.mudar(i); for (const k of ['time.ajudaReserva', 'time.ajudaReservaOrq']) assert.ok(win.I18N.t(k) !== k && win.I18N.t(k).length > 20, `${i}: ${k}`); }
+  win.I18N.mudar('pt'); assert.match(win.I18N.t('time.ajudaReserva'), /cota/); assert.match(win.I18N.t('time.ajudaReservaOrq'), /mesma conversa/);
+});
+
+test('F2 painel Time (DOM falso): Nunca desabilita lentes e limites, Sempre só os limites, e o POST guarda os valores antigos', async () => {
+  const src = readFileSync(join(AQUI, '..', 'plugin', 'estudio', 'public', 'mod', 'revisao.js'), 'utf8');
+  class E {
+    constructor(tag) { Object.assign(this, { tag, children: [], dataset: {}, attrs: {}, ouvintes: {}, disabled: false, checked: false, value: '', id: '', open: false, textContent: '' }); this.classList = { set: new Set(), toggle: (c, s) => (s ? this.classList.set.add(c) : this.classList.set.delete(c)), contains: (c) => this.classList.set.has(c) }; }
+    append(...c) { this.children.push(...c); } replaceChildren(...c) { this.children = c; } after(x) { soltos.push(x); } before(x) { soltos.push(x); }
+    setAttribute(k, v) { this.attrs[k] = v; } addEventListener(n, f) { this.ouvintes[n] = f; } showModal() { this.open = true; } focus() {}
+    todos() { return this.children.flatMap((c) => [c, ...(c.todos ? c.todos() : [])]); }
+    querySelectorAll(sel) { return this.todos().filter((c) => c.tag === 'input' && (sel !== 'input:checked' || c.checked)); }
+  }
+  const soltos = []; const ids = {}; for (const id of ['time', 'time-status', 'time-form', 'time-salvar', 'time-dialogo', 'met-status', 'metricas']) ids[id] = new E('div');
+  const posts = [];
+  const api = async (url, op) => { if (op?.method === 'POST') { posts.push(JSON.parse(op.body)); return {}; } return { cruzada: true, enxame: 'auto', enxames: ['auto', 'sempre', 'nunca'], lentes: ['arquitetura', 'testes'], todasLentes: ['arquitetura', 'testes', 'seguranca'], limite_linhas: 400, limite_arquivos: 15 }; };
+  const window = { I18N: { somar() {}, aplicar() {} }, addEventListener() {}, Estudio: { api, t: (k) => k, el: (tag, cls, txt) => Object.assign(new E(tag), { className: cls || '', textContent: txt || '' }), $: (s) => ids[s.slice(1)] || null, aoEstado() {} } };
+  vm.runInNewContext(src, { window, document: { body: new E('body') } });
+  await ids.time.ouvintes.click();
+  const achar = (id) => soltos.flatMap((r) => [r, ...r.todos()]).find((c) => c.id === id);
+  const [enxame, linhas, arquivos, caixaLentes] = ['rev-enxame', 'rev-linhas', 'rev-arquivos', 'rev-lentes'].map(achar);
+  const lentes = () => caixaLentes.querySelectorAll('input');
+  assert.equal(lentes().length, 3); assert.ok(lentes().every((i) => !i.disabled) && !linhas.disabled, 'Automático: tudo valendo');
+  enxame.value = 'nunca'; enxame.ouvintes.change();
+  assert.ok(lentes().every((i) => i.disabled) && linhas.disabled && arquivos.disabled, 'Nunca: lentes e limites desabilitados');
+  enxame.value = 'sempre'; enxame.ouvintes.change();
+  assert.ok(lentes().every((i) => !i.disabled) && linhas.disabled && arquivos.disabled, 'Sempre: só os limites');
+  enxame.value = 'nunca'; enxame.ouvintes.change();
+  await ids['time-form'].ouvintes.submit();
+  assert.deepEqual(posts.map((p) => JSON.parse(JSON.stringify(p))), [{ cruzada: true, enxame: 'nunca', lentes: ['arquitetura', 'testes'], limite_linhas: 400, limite_arquivos: 15 }], 'desabilitado não apaga o valor guardado');
+});

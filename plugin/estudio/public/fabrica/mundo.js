@@ -1,15 +1,15 @@
 // O escritório: piso, paredes, as 9 áreas e o que se acende nelas. Tudo geometria própria, fundida em poucas malhas com cor
 // por vértice. Recebe o three por parâmetro (o teste usa o do node) e as telas 2D por `novaTela`. As telas com dado real
 // (monitor de cada mesa, trilha, fila e freios) são pintadas por telas.js e só repintam quando o conteúdo muda.
-import { CABINE, DOCA, ESTEIRA, MESA_REVISAO, MUNDO, PALETE, PLACA_FREIO, ZONAS, bancadas } from './movimento.js';
+import { CABINE, DOCA, ESTEIRA, JOGOS, MESA_REVISAO, MUNDO, PALETE, PLACA_FREIO, ZONAS, bancadas } from './movimento.js';
 import { AZ_PADRAO, escalaDaPlaca, giroMonitor } from './orbita.js';
 import { FONTE, MONITOR, assinaturaMonitor, pintarFila, pintarFreios, pintarMonitor, pintarPlacar, pintarTrilha } from './telas.js';
 
 /** Nomes pintados no piso, por idioma. */
-const NOMES = {
-  en: { entrada: 'Reception', build: 'Dev desks', integracao: 'Integration', revisao: 'Review room', e2e: 'Test lab', docs: 'Docs', aprovacao: 'Orchestrator', entrega: 'Delivery', conserto: 'Support' },
-  pt: { entrada: 'Recepção', build: 'Mesas dos devs', integracao: 'Integração', revisao: 'Sala de revisão', e2e: 'Testes', docs: 'Docs', aprovacao: 'Orquestrador', entrega: 'Entrega', conserto: 'Suporte' },
-  es: { entrada: 'Recepción', build: 'Mesas de devs', integracao: 'Integración', revisao: 'Sala de revisión', e2e: 'Pruebas', docs: 'Docs', aprovacao: 'Orquestador', entrega: 'Entrega', conserto: 'Soporte' },
+export const NOMES_PISO = {
+  en: { entrada: 'Reception', build: 'Dev desks', integracao: 'Integration', revisao: 'Review room', e2e: 'Test lab', docs: 'Docs', aprovacao: 'Orchestrator', entrega: 'Delivery', conserto: 'Support', jogos: 'Game room' },
+  pt: { entrada: 'Recepção', build: 'Mesas dos devs', integracao: 'Integração', revisao: 'Sala de revisão', e2e: 'Testes', docs: 'Docs', aprovacao: 'Orquestrador', entrega: 'Entrega', conserto: 'Suporte', jogos: 'Sala de jogos' },
+  es: { entrada: 'Recepción', build: 'Mesas de devs', integracao: 'Integración', revisao: 'Sala de revisión', e2e: 'Pruebas', docs: 'Docs', aprovacao: 'Orquestador', entrega: 'Entrega', conserto: 'Soporte', jogos: 'Sala de juegos' },
 };
 
 /** Paleta a partir das variáveis de cor do Estúdio, nos temas claro e escuro: escritório em cinza, madeira e um azul petróleo. */
@@ -124,7 +124,7 @@ function pintarPiso(ctx, p) {
   // Áreas: carpete com borda, e faixa de cuidado no suporte.
   for (const [id, z] of Object.entries(ZONAS)) {
     redondo(ctx, X(z.x0), Z(z.z0), (z.x1 - z.x0) * PX, (z.z1 - z.z0) * PX, 10);
-    ctx.fillStyle = css(id === 'build' || id === 'revisao' || id === 'docs' ? p.carpete : p.zona); ctx.fill();
+    ctx.fillStyle = css(id === 'build' || id === 'revisao' || id === 'docs' || id === 'jogos' ? p.carpete : p.zona); ctx.fill();
     ctx.strokeStyle = p.claro ? 'rgba(30,50,70,.22)' : 'rgba(200,225,255,.1)'; ctx.lineWidth = 2; ctx.stroke();
     ctx.save(); ctx.clip();
     // Trama do carpete.
@@ -135,10 +135,6 @@ function pintarPiso(ctx, p) {
     } else if (id !== 'aprovacao') { ctx.fillStyle = css(p.acento); ctx.globalAlpha = 0.7; ctx.fillRect(X(z.x0), Z(z.z1) - 5, (z.x1 - z.x0) * PX, 5); }
     ctx.restore(); ctx.globalAlpha = 1;
   }
-  // Tapete redondo do saguão (área de espera).
-  const mx = X(-3.2); const mz = Z(4.4);
-  for (const [r, cor, a] of [[2.3, p.acento, 0.55], [2.05, p.zona, 1], [1.95, p.acento, 0.18]]) { ctx.globalAlpha = a; ctx.fillStyle = css(cor); ctx.beginPath(); ctx.arc(mx, mz, r * PX, 0, Math.PI * 2); ctx.fill(); }
-  ctx.globalAlpha = 1;
 }
 
 function pintarApp(ctx, w, h, p) {
@@ -283,7 +279,45 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
   s.caixa(0.9, 0.42, 2.6, p.acento, { x: 10.7, y: 0.21, z: 3.95, r: 0.08 }); s.caixa(0.3, 0.9, 2.6, p.acento.clone().multiplyScalar(0.85), { x: 11.05, y: 0.45, z: 3.95, r: 0.08 }); for (const z of [2.7, 5.2]) s.caixa(0.9, 0.62, 0.22, p.acento.clone().multiplyScalar(0.85), { x: 10.7, y: 0.31, z, r: 0.06 });
   s.caixa(0.6, 0.06, 1.2, p.madeira, { x: 9.65, y: 0.42, z: 3.95, r: 0.02 }); for (const dz of [-0.5, 0.5]) k.caixa(0.5, 0.39, 0.04, p.metal, { x: 9.65, y: 0.2, z: 3.95 + dz });
   k.barra([9.5, 0, 5.5], [9.5, 1.7, 5.5], 0.025, p.metal); s.cil(0.12, 0.22, 0.25, p.creme, { x: 9.5, y: 1.75, z: 5.5 });
-  for (const [x, z] of [[2.5, 6.7], [-8.7, 6.8], [9.6, 6.8]]) vaso(x, z);
+  for (const [x, z] of [[2.7, 7], [9.6, 6.8]]) vaso(x, z);
+
+  // ---- Sala de jogos: sinuca, ping-pong e totó, e o banco da espera no fundo
+  const FELTRO = new THREE.Color('#2f7d4f'); const MESA_PP = new THREE.Color('#2b5d9e'); const BRANCO = new THREE.Color('#f4f1ea');
+  {
+    const j = JOGOS.sinuca; const A = 0.82; const W = j.larg; const D = j.prof;
+    for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) s.caixa(0.16, A - 0.12, 0.16, p.madeiraEscura, { x: j.x + dx * (W / 2 - 0.16), y: (A - 0.12) / 2, z: j.z + dz * (D / 2 - 0.14), r: 0.03 });
+    s.caixa(W, 0.18, D, p.madeiraEscura, { x: j.x, y: A - 0.1, z: j.z, r: 0.04 });
+    s.caixa(W - 0.2, 0.04, D - 0.2, FELTRO, { x: j.x, y: A + 0.01, z: j.z, r: 0.01 });
+    for (const dz of [-1, 1]) s.caixa(W, 0.07, 0.1, p.madeira, { x: j.x, y: A + 0.04, z: j.z + dz * (D / 2 - 0.05), r: 0.02 });
+    for (const dx of [-1, 1]) s.caixa(0.1, 0.07, D, p.madeira, { x: j.x + dx * (W / 2 - 0.05), y: A + 0.04, z: j.z, r: 0.02 });
+    for (const dx of [-1, 0, 1]) for (const dz of [-1, 1]) s.cil(0.055, 0.055, 0.02, p.tinta, { x: j.x + dx * (W / 2 - 0.11), y: A + 0.035, z: j.z + dz * (D / 2 - 0.11), lados: 12 });
+    const cores = [p.laranja, p.vermelho, p.agy, p.verde, p.claude, p.tinta, p.espera, p.acento, p.agyClaro, p.laranja];
+    let i = 0; for (let f = 0; f < 4; f++) for (let k = 0; k <= f; k++) s.bola(0.045, cores[i++ % cores.length], { x: j.x + 0.35 + f * 0.078, y: A + 0.075, z: j.z + (k - f / 2) * 0.092, lados: 12, aneis: 8 });
+    s.bola(0.045, BRANCO, { x: j.x - 0.45, y: A + 0.075, z: j.z + 0.05, lados: 12, aneis: 8 });
+    s.caixa(0.04, 0.06, 0.3, p.creme, { x: j.x - 0.75, y: A + 0.05, z: j.z - 0.28, ry: 0.3, r: 0.01 }); // giz
+  }
+  {
+    const j = JOGOS.pingpong; const A = 0.76; const W = j.larg; const D = j.prof;
+    for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) k.caixa(0.06, A - 0.04, 0.06, p.metal, { x: j.x + dx * (W / 2 - 0.15), y: (A - 0.04) / 2, z: j.z + dz * (D / 2 - 0.12), r: 0.01 });
+    s.caixa(W, 0.04, D, MESA_PP, { x: j.x, y: A, z: j.z, r: 0.01 });
+    for (const dz of [-1, 1]) s.caixa(W, 0.006, 0.025, BRANCO, { x: j.x, y: A + 0.022, z: j.z + dz * (D / 2 - 0.015), r: 0 });
+    for (const dx of [-1, 1]) s.caixa(0.025, 0.006, D, BRANCO, { x: j.x + dx * (W / 2 - 0.015), y: A + 0.022, z: j.z, r: 0 });
+    s.caixa(W, 0.006, 0.012, BRANCO, { x: j.x, y: A + 0.022, z: j.z, r: 0 });
+    v.caixa(0.012, 0.11, D + 0.08, BRANCO, { x: j.x, y: A + 0.075, z: j.z, r: 0 }); k.caixa(0.02, 0.012, D + 0.1, BRANCO, { x: j.x, y: A + 0.135, z: j.z, r: 0 });
+    for (const dz of [-1, 1]) k.cil(0.012, 0.012, 0.15, p.metal, { x: j.x, y: A + 0.07, z: j.z + dz * (D / 2 + 0.05), lados: 8 });
+  }
+  {
+    const j = JOGOS.toto; const A = 0.86; const W = j.larg; const D = j.prof;
+    for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) s.caixa(0.1, A - 0.2, 0.1, p.madeiraEscura, { x: j.x + dx * (W / 2 - 0.08), y: (A - 0.2) / 2, z: j.z + dz * (D / 2 - 0.08), r: 0.02 });
+    s.caixa(W, 0.12, D, p.madeira, { x: j.x, y: A - 0.24, z: j.z, r: 0.03 });
+    s.caixa(W - 0.1, 0.02, D - 0.1, FELTRO, { x: j.x, y: A - 0.17, z: j.z, r: 0 });
+    for (const dz of [-1, 1]) s.caixa(W, 0.22, 0.05, p.madeira, { x: j.x, y: A - 0.07, z: j.z + dz * (D / 2 - 0.025), r: 0.015 });
+    for (const dx of [-1, 1]) { s.caixa(0.05, 0.22, D, p.madeira, { x: j.x + dx * (W / 2 - 0.025), y: A - 0.07, z: j.z, r: 0.015 }); s.caixa(0.03, 0.08, 0.2, p.tinta, { x: j.x + dx * (W / 2 - 0.04), y: A - 0.12, z: j.z, r: 0 }); }
+    s.caixa(0.01, 0.004, D - 0.12, BRANCO, { x: j.x, y: A - 0.155, z: j.z, r: 0 });
+  }
+  // Banco da espera, no fundo da sala, e um placar de jogos na ponta.
+  s.caixa(9.8, 0.08, 0.42, p.madeira, { x: -3.4, y: 0.44, z: 7.62, r: 0.03 });
+  for (const x of [-8.1, -5.2, -2.2, 0.8]) k.caixa(0.06, 0.4, 0.36, p.metal, { x, y: 0.2, z: 7.62, r: 0.01 });
 
   malha(s.montar(), matSolido); malha(k.montar(), matMetal); malha(l.montar(), matLuz, false);
   for (const pr of [fundo, lateral]) pr.grupo.add(malha(pr.s.montar(), matSolido), malha(pr.k.montar(), matMetal), malha(pr.l.montar(), matLuz, false));
@@ -296,6 +330,35 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
   const mr = new THREE.Matrix4(); let giro = 0;
   const girar = () => { for (let i = 0; i < nRol; i++) { mr.makeRotationZ(giro).setPosition(ESTEIRA.x0 + 0.12 + i * 0.2, ESTEIRA.y - 0.05, ESTEIRA.z); roletes.setMatrixAt(i, mr); } roletes.instanceMatrix.needsUpdate = true; };
   girar();
+
+  // ---- Peças que mexem na sala de jogos: a bolinha do ping-pong e as barras do totó (com os bonequinhos)
+  const PP = JOGOS.pingpong; const TT = JOGOS.toto;
+  const bolinha = new THREE.Mesh(guardar(new THREE.SphereGeometry(0.035, 12, 8)), guardar(new THREE.MeshStandardMaterial({ color: '#ff9a3c', roughness: 0.4 })));
+  bolinha.name = 'bolinha'; bolinha.castShadow = true; bolinha.position.set(PP.x - 0.55, 0.92, PP.z + 0.15); grupo.add(bolinha);
+  const geoBarra = (() => {
+    const m = criarMontador(THREE);
+    m.cil(0.012, 0.012, TT.prof + 0.5, p.aluminio, { rx: Math.PI / 2, lados: 8 });
+    for (const z of [-0.36, 0.36]) m.cil(0.028, 0.028, 0.12, p.tinta, { z: z * (TT.prof + 0.5) / 0.86 + Math.sign(z) * 0.02, rx: Math.PI / 2, lados: 10 });
+    return guardar(m.montar());
+  })();
+  const geoBoneco = (cor) => { const m = criarMontador(THREE); m.caixa(0.05, 0.07, 0.03, cor, { y: -0.035, r: 0.01 }); m.bola(0.025, p.creme, { y: 0.02, lados: 8, aneis: 6 }); m.caixa(0.04, 0.05, 0.02, cor, { y: -0.1, r: 0.008 }); return guardar(m.montar()); };
+  const bonecos = [geoBoneco(p.vermelho), geoBoneco(p.agy)];
+  const barras = [-0.39, -0.13, 0.13, 0.39].map((dx, i) => {
+    const g = new THREE.Group(); g.name = 'barra-toto'; g.position.set(TT.x + dx * TT.larg / 1.2, 0.86 - 0.02, TT.z);
+    g.add(new THREE.Mesh(geoBarra, matMetal));
+    for (const z of [-0.17, 0, 0.17]) { const b = new THREE.Mesh(bonecos[i % 2], matSolido); b.position.z = z; b.castShadow = true; g.add(b); }
+    grupo.add(g); return g;
+  });
+  let emJogo = new Set(); let tJogo = 0;
+  /** Bolinha indo e voltando por cima da rede, e barras girando: só enquanto a dupla joga. */
+  const jogar = (dt) => {
+    tJogo += dt;
+    if (emJogo.has('pingpong')) {
+      const k = (tJogo / 1200) % 2; const ida = k < 1 ? k : 2 - k; // vai e volta numa linha
+      bolinha.position.set(PP.x - 0.72 + ida * 1.44, 0.8 + Math.sin((k % 1) * Math.PI) * 0.28, PP.z + Math.sin(tJogo / 900) * 0.25);
+    }
+    if (emJogo.has('toto')) barras.forEach((b, i) => { b.rotation.z = Math.sin(tJogo / 160 + i * 1.7) * 0.9 + (Math.sin(tJogo / 1100 + i) > 0.85 ? (tJogo / 40) % (Math.PI * 2) : 0); });
+  };
 
   // ---- Luz do verify (faixa de luz no portal)
   const matVerify = guardar(new THREE.MeshBasicMaterial({ color: p.agyClaro, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
@@ -314,7 +377,7 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
   const matNomes = guardar(new THREE.MeshBasicMaterial({ map: texNomes, transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
   const pintarNomes = (lingua) => {
     const ctx = texNomes.ctx; ctx.clearRect(0, 0, 1024, ids.length * 128); ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.font = `600 76px ${FONTE}`;
-    ids.forEach((id, i) => { ctx.fillStyle = css(p.claro ? p.tinta : p.creme); ctx.globalAlpha = p.claro ? 0.8 : 0.88; ctx.fillText((NOMES[lingua] || NOMES.en)[id], 12, i * 128 + 68); });
+    ids.forEach((id, i) => { ctx.fillStyle = css(p.claro ? p.tinta : p.creme); ctx.globalAlpha = p.claro ? 0.8 : 0.88; ctx.fillText((NOMES_PISO[lingua] || NOMES_PISO.en)[id], 12, i * 128 + 68); });
     ctx.globalAlpha = 1; texNomes.needsUpdate = true;
   };
   pintarNomes(idioma);
@@ -402,7 +465,7 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
     grupo,
     /** Reflete a cena nos objetos: monitores, pilhas, painéis e freios. `contagens` vem do movimento (assentos em uso). */
     atualizar(cena, contagens) {
-      parada = !!cena.parada;
+      parada = !!cena.parada; if (parada) emJogo = new Set();
       refazerMesas(contagens.build || 0);
       const naMesa = new Map(cena.agentes.filter((a) => a.estacao === 'build').map((a) => [a.assento, a]));
       cursores = [];
@@ -445,13 +508,17 @@ export function criarMundo(THREE, { paleta: p, idioma = 'en', novaTela }) {
     paredes(ocultas) { fundo.grupo.visible = !ocultas.fundo; lateral.grupo.visible = !ocultas.lateral; },
     /** Nomes no piso só quando dá para ler; de longe, a camada escreve os nomes na tela. */
     nomes(visiveis) { for (const m of nomesPiso) m.visible = visiveis; },
-    /** Liga a esteira por causa de uma caixa passando, mesmo com o hub quieto; o cursor dos monitores pisca. */
-    animar(dt, caixaNaEsteira) {
+    /**
+     * Liga a esteira por causa de uma caixa passando, mesmo com o hub quieto; o cursor dos monitores pisca. `jogos`: mesas
+     * da sala de jogos com dupla jogando (a bolinha e as barras do totó mexem).
+     */
+    animar(dt, caixaNaEsteira, jogos = new Set()) {
       if (esteiraAtiva || caixaNaEsteira) { giro -= dt * 0.006; girar(); }
+      emJogo = parada ? new Set() : jogos; if (emJogo.size) jogar(dt);
       tempo += dt; const aceso = Math.floor(tempo / 530) % 2 === 0;
       for (const c of cursores) c.visible = aceso;
     },
-    get emLaco() { return !parada && (esteiraAtiva || cursores.length > 0); },
+    get emLaco() { return !parada && (esteiraAtiva || cursores.length > 0 || emJogo.size > 0); },
     destruir() { for (const mon of monitores) { mon.t.dispose(); mon.mat.dispose(); } for (const x of lixo) x.dispose(); grupo.clear(); },
   };
 }
