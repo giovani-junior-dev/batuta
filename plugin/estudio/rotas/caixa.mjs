@@ -35,7 +35,7 @@ export function rotas({ repo, json, lerCorpo }) {
       if (!existsSync(join(repo, 'specs', b.slug, 'pipeline.json'))) { json(res, 404, { erro: 'demanda não encontrada', codigo: 'sumiu' }); return true; }
       if (lerParada(repo)) { json(res, 409, { erro: 'parada geral em vigor: retome pelos Freios antes', codigo: 'parada' }); return true; }
       const pausa = lerPausa(repo);
-      try { json(res, 200, { ok: true, ...retomarDemanda(repo, b.slug, { motivo: 'dono pela caixa de entrada' }), ...(pausa?.tudo ? { pausa: pausa.motivo } : {}) }); } catch (e) {
+      try { json(res, 200, { ok: true, ...retomarDemanda(repo, b.slug, { motivo: 'dono pela caixa de entrada', dono: true }), ...(pausa?.tudo ? { pausa: pausa.motivo } : {}) }); } catch (e) {
         if (!e.codigo) throw e;
         json(res, 409, { erro: e.message, codigo: e.codigo });
       }

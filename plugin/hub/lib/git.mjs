@@ -4,7 +4,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Arquivos que nunca entram em commit automático.
-const NUNCA_COMMITAR = [/(^|\/)\.env(\..*)?$/i, /\.(pem|key|p12|pfx)$/i, /(^|\/)(credentials|secrets?)\.(json|ya?ml|txt)$/i, /(^|\/)id_(rsa|ed25519)/i, /(^|\/)node_modules\//, /(^|\/)\.agy-sdlc\/wt\//, /(^|\/)\.playwright-mcp\//, /(^|\/)\.agy-sdlc\/licoes\.json(\.|$)/i, /(^|\/)specs\/[^/]+\/sugestoes\.json(\.|$)/i, /(^|\/)sobra-entrega-[^/]*\.patch$/i];
+const NUNCA_COMMITAR = [/(^|\/)\.env(\..*)?$/i, /\.(pem|key|p12|pfx)$/i, /(^|\/)(credentials|secrets?)\.(json|ya?ml|txt)$/i, /(^|\/)id_(rsa|ed25519)/i, /(^|\/)node_modules\//, /(^|\/)\.agy-sdlc\/wt\//, /(^|\/)\.playwright-mcp\//, /(^|\/)\.agy-sdlc\/licoes\.json(\.|$)/i, /(^|\/)specs\/[^/]+\/sugestoes\.json(\.|$)/i, /(^|\/)specs\/[^/]+\/(revisao\.json|rubrica-revisao\.md)(\.|$)/i,/(^|\/)sobra-entrega-[^/]*\.patch$/i];
 
 /** Arquivo que o hub nunca commita (segredo, dependência, sobra de ferramenta)? */
 export const proibido = (f) => NUNCA_COMMITAR.some((r) => r.test(f.replace(/\\/g, '/')));

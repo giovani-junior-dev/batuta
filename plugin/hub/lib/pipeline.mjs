@@ -2,6 +2,7 @@
 import { join } from 'node:path';
 import { agora, anexarJsonl, gravarJson, lerJson } from './util.mjs';
 import { normalizarModelos } from './motores.mjs';
+import { anexarAChecklist } from './rodadas.mjs';
 
 export const ADW = {
   feature: ['build', 'review', 'e2e', 'document', 'aprovar'],
@@ -31,7 +32,9 @@ export const TEAM_PADRAO = {
   // Lições da revisão (licoes.mjs): o que a revisão aprende entra no prompt das próximas demandas. ativo: false desliga.
   licoes: { ativo: true, max: 20 },
   // Revisão (revisao.mjs): motor do reviewer diferente do build e, acima dos limites, várias lentes em paralelo.
-  revisao: { cruzada: true, enxame: 'auto', lentes: ['arquitetura', 'testes', 'seguranca'], limite_linhas: 400, limite_arquivos: 15 },
+  // max_rodadas: teto de rodadas de revisão por demanda (rodadas.mjs); esgotou com gap aberto → bloqueado, para o dono.
+  // janela_serie_h: demanda nova que segue uma concluída há menos disso conta como rodada de ajustes em série (serie.mjs).
+  revisao: { cruzada: true, enxame: 'auto', lentes: ['arquitetura', 'testes', 'seguranca'], limite_linhas: 400, limite_arquivos: 15, max_rodadas: 3, janela_serie_h: 24 },
   // Freios (freios.mjs): área protegida só o dono entrega (soma aos sempre protegidos); limites do dia, 0 = sem limite.
   protegidos: [],
   limites: { demandas_dia: 0, entregas_auto_dia: 0, sessoes_dia: 0, horas_agente_dia: 0 },
@@ -105,7 +108,15 @@ export function transicionar(repo, p, team, r) {
     if (estagio !== 'build') p.ultimos_gaps = null;
     if (estagio === 'build') p.gaps_pendentes = [];
     delete p.motivo;
+  } else if (r.teto) {
+    // Teto de rodadas de revisão: não gira mais; a checklist aberta vai para o dono (caixa). retomar libera uma rodada.
+    p.estado = 'bloqueado';
+    p.motivo = r.motivo;
+    p.revisao_teto = r.teto;
+    p.gaps_pendentes = (r.gaps || []).map((g) => ({ ...g, origem: estagio }));
   } else {
+    // Gaps do e2e e da aprovação entram na checklist da revisão: a próxima rodada confere se foram feitos.
+    if ((estagio === 'e2e' || estagio === 'aprovar') && r.gaps?.length) { try { anexarAChecklist(repo, p.slug, r.gaps, estagio); } catch { /* checklist ilegível: o gap segue para o build */ } }
     const sig = r.gaps?.length ? assinatura(r.gaps) : null;
     // Mesmas falhas duas vezes: antes de bloquear, uma chance de recomeçar do zero (jogar fora sai barato).
     const podeRecomecar = !!p.commit_inicial && team.refazer_apos > 0 && !p.refeito_em && estagio !== 'build';

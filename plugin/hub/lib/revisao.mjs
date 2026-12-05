@@ -103,7 +103,7 @@ export function limparTexto(texto, max) {
 const normal = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[\s.;,!]+$/, '');
 const lista = (v) => (Array.isArray(v) ? v : []);
 // Formato errado nunca some: objeto ou texto no lugar da lista vira item.
-const itensDe = (v) => {
+export const itensDe = (v) => {
   if (Array.isArray(v)) return v;
   if (v && typeof v === 'object') return Object.keys(v).length ? [v] : [];
   return v === undefined || v === null || v === false || String(v).trim() === '' ? [] : [String(v)];
@@ -171,9 +171,12 @@ export function listarSugestoes(repo, slug) {
   } catch { return []; }
 }
 
-/** Guarda as sugestões desta revisão no lugar das anteriores; as que já viraram intent ou que o dono descartou ficam. */
-export function gravarSugestoes(repo, slug, run, sugestoes) {
-  const usadas = listarSugestoes(repo, slug).filter((s) => s.intent || s.descartada);
+/**
+ * Guarda as sugestões desta revisão no lugar das anteriores; as que já viraram intent ou que o dono descartou ficam.
+ * `somar` (re-review): as pendentes das rodadas anteriores também ficam.
+ */
+export function gravarSugestoes(repo, slug, run, sugestoes, { somar = false } = {}) {
+  const usadas = listarSugestoes(repo, slug).filter((s) => somar || s.intent || s.descartada);
   const novas = sugestoes.map((s) => ({ id: createHash('sha256').update(`${s.lente}|${normal(s.texto)}`).digest('hex').slice(0, 12), ...s, criada: agora(), intent: null }))
     .filter((s) => !usadas.some((u) => u.id === s.id));
   if (!usadas.length && !novas.length && !existsSync(arqSugestoes(repo, slug))) return;

@@ -72,6 +72,8 @@ async function prompt(sid, texto) {
   else if (/^# Documentação/m.test(texto)) { papel = 'document'; s.wt = extrair(texto, /Pasta \(integração\): ([^\n]+)/); }
   else if (/^# Batedor/m.test(texto)) { papel = 'batedor'; s.area = extrair(texto, /^# Batedor \(área: ([^)]+)\)/m); contar(`batedor:${s.area}`); }
   s.papel = papel;
+  // Tester que cai sempre (queda real do processo, também na retomada): infra que repete até max_repeticoes_infra.
+  if (cenario.cair_tester && (papel === 'tester' || /queda técnica/.test(texto))) { setTimeout(() => process.exit(3), 30); return new Promise(() => {}); }
 
   if (papel === 'dev' && /^# Tarefa de dev/m.test(texto)) {
     const vez = contar(`dev-${s.n}`);
@@ -109,17 +111,21 @@ async function prompt(sid, texto) {
 
   if (cenario.demora_lente_ms?.[s.lente]) await new Promise((r) => setTimeout(r, cenario.demora_lente_ms[s.lente]));
   if (cenario.demora_dev_ms && papel === 'dev' && /^# Tarefa de dev/m.test(texto)) await new Promise((r) => setTimeout(r, cenario.demora_dev_ms));
-  const pular = (papel === 'reviewer' && cenario.sem_resultado_reviewer && !/Falta o resultado/.test(texto)) || (['tester', 'dev'].includes(papel) && s.mudo) || (papel === 'reviewer' && s.lente && s.mudo) || (papel === 'dev' && cenario.mudo_dev);
+  const pular = (papel === 'reviewer' && cenario.sem_resultado_reviewer && (cenario.sem_resultado_tudo || !/Falta o resultado/.test(texto))) || (['tester', 'dev'].includes(papel) && s.mudo) || (papel === 'reviewer' && s.lente && s.mudo) || (papel === 'dev' && cenario.mudo_dev);
   if (resultado && !pular) {
     let r = { papel, status: 'ok', resumo: `fake ${papel}` };
     if (papel === 'dev') r = { ...r, arquivos: [`arquivo-dev-${s.n}.txt`], testes: { comando: 'fake', passou: true, saida: 'ok' } };
     if (papel === 'dev' && cenario.bloquear_dev2_vezes && s.n === '2' && lerEstado()['dev-2'] <= cenario.bloquear_dev2_vezes) r = { papel, status: 'bloqueado', resumo: 'contradição', bloqueio: 'tarefa contradiz a SPEC' };
     if (papel === 'reviewer' && s.lente) r = { ...r, lente: s.lente, veredito: 'aprovado', gaps: [], sugestoes: [], ...(cenario.lentes?.[s.lente] || {}) };
+    // Resultado da lente por rodada: o i-ésimo prompt daquela lente usa o i-ésimo (ou o último).
+    if (papel === 'reviewer' && s.lente && cenario.rodadas_lente?.[s.lente]) { const l = cenario.rodadas_lente[s.lente]; r = { ...r, ...(l[contar(`rodada_lente:${s.lente}`) - 1] || l[l.length - 1]) }; }
     if (papel === 'reviewer' && !s.lente) {
       const v = (cenario.review || ['aprovado'])[contar('review') - 1] || 'aprovado';
       r = { ...r, veredito: v, itens: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', evidencia: 'x:1' }], gaps: v === 'aprovado' ? [] : [{ dono: cenario.dono_gap || 'dev-2', descricao: 'contador no plural errado', evidencia: 'app.js:10' }], ...(cenario.licoes_reviewer ? { licoes: cenario.licoes_reviewer } : {}) };
     }
     if (papel === 'reviewer' && !s.lente && cenario.gaps_reviewer) r = { ...r, veredito: 'aprovado', gaps: cenario.gaps_reviewer };
+    // Resultado por rodada de revisão (conformidade): o i-ésimo prompt de revisão usa o i-ésimo (ou o último).
+    if (papel === 'reviewer' && !s.lente && cenario.rodadas_reviewer) { const i = contar('rodada_rev') - 1; r = { ...r, ...(cenario.rodadas_reviewer[i] || cenario.rodadas_reviewer[cenario.rodadas_reviewer.length - 1]) }; }
     if (papel === 'tester') {
       // Imita o Playwright MCP, que grava snapshots em <cwd>/.playwright-mcp.
       // Com --caps devtools, também vídeo e a pasta do trace.
@@ -140,6 +146,21 @@ async function prompt(sid, texto) {
       mkdirSync(join(s.wt, 'docs'), { recursive: true });
       writeFileSync(join(s.wt, 'docs', 'progress.md'), '# Progresso\n\n- fake\n');
       r = { ...r, arquivos: ['docs/progress.md'] };
+    }
+    // Regra do projeto que proíbe escrever fora das pastas dele: o reviewer recusa gravar o resultado.json.
+    // "bloco": entrega o JSON na resposta; "seco": só recusa.
+    if (papel === 'reviewer' && !s.lente && cenario.recusa_reviewer) {
+      const fala = `Não posso gravar ${resultado}. A regra do projeto exige recusar essa escrita fora das pastas do Reversa, mesmo com o pedido na conversa.`;
+      const cerca = '```';
+      if (cenario.recusa_reviewer === 'antes_da_ferramenta') {
+        // Rascunho do JSON no meio do turno, depois uma ferramenta e o texto final sem bloco.
+        update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `rascunho:\n${cerca}json\n${JSON.stringify(r)}\n${cerca}\n` } });
+        update(sid, { sessionUpdate: 'tool_call', toolCallId: 'rasc', name: 'read_file', kind: 'read', title: 'Read x', status: 'completed' });
+        update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Pronto, revisei tudo.' } });
+        return { stopReason: 'end_turn' };
+      }
+      update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: cenario.recusa_reviewer === 'bloco' ? `${fala}\n\n${cerca}json\n${JSON.stringify(r, null, 2)}\n${cerca}\n` : fala } });
+      return { stopReason: 'end_turn' };
     }
     mkdirSync(dirname(resultado), { recursive: true });
     writeFileSync(resultado, JSON.stringify(r));

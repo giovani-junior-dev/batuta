@@ -2,11 +2,14 @@
 // Com remote no GitHub (origin + gh): push, PR e merge da PR. Sem remote: merge local --no-ff.
 // Quem pode disparar: o dono (--confirmado, depois de dizer sim no chat) ou o modo ausente com merge liberado.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { foraDeDocs, git, head } from './git.mjs';
 import { PROTEGIDAS } from './ausente.mjs';
 import { raizWorktrees } from './worktrees.mjs';
+import { mascarar } from './mascarar.mjs';
+import { arqRubrica } from './rodadas.mjs';
 
 export const SEM_REVISAO = 'há commit novo depois da revisão';
 /** A falha é de código que ninguém revisou? (a demanda volta ao review em vez de ficar presa) */
@@ -63,6 +66,28 @@ const gh = (args, cwd) => { const [cmd, ...pre] = (process.env.AGY_SDLC_GH_BIN |
 function temGh() { try { gh(['--version']); return true; } catch { return false; } }
 const dormir = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+/** Corpo da PR da entrega: a demanda, os estágios e, se existir, a rubrica da revisão (critérios, checklist, sugestões). */
+export function corpoDaPr(repo, p) {
+  const base = `Demanda ${p.slug} entregue pelo agy-sdlc.\n\nEstágios aprovados: ${p.estagios.join(' → ')}.\nAprovação do orquestrador: specs/${p.slug}/aprovacao.md.`;
+  let rubrica = '';
+  try { if (existsSync(arqRubrica(repo, p.slug))) rubrica = mascarar(readFileSync(arqRubrica(repo, p.slug), 'utf8')).slice(0, 50000).trim(); } catch { /* sem rubrica legível */ }
+  return rubrica ? `${base}\n\n${rubrica}\n` : base;
+}
+
+/**
+ * Abre a PR da entrega. O corpo (com a rubrica, texto de agente) vai por --body-file num arquivo temporário, apagado
+ * depois: nada dele passa pela linha de comando. Devolve { url, number }.
+ */
+export function abrirPr(repo, p, base) {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-pr-'));
+  try {
+    const arq = join(dir, 'corpo.md');
+    writeFileSync(arq, corpoDaPr(repo, p), 'utf8');
+    const url = gh(['pr', 'create', '--base', base, '--head', p.branch, '--title', `feat(${p.slug}): entrega do agy-sdlc`, '--body-file', arq], repo);
+    return { url, number: Number(url.split('/').pop()) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
 /** Faz o merge do commit `sha` (o conferido pelos gates). Devolve { via, pr?, commit }. Lança erro com motivo claro se não der. */
 export function mergear(repo, p, base, sha) {
   const remoto = git(repo, ['remote', 'get-url', 'origin'], { permitirFalha: true });
@@ -72,11 +97,7 @@ export function mergear(repo, p, base, sha) {
     let pr = null;
     try { pr = JSON.parse(gh(['pr', 'view', p.branch, '--json', 'number,url,state,baseRefName'], repo)); } catch { pr = null; }
     if (pr?.state === 'OPEN' && pr.baseRefName !== base) throw new Error(`a PR aberta ${pr.url} vai para ${pr.baseRefName}, e a entrega é em ${base}: feche-a ou troque a base dela`);
-    if (!pr || pr.state !== 'OPEN') {
-      const corpo = `Demanda ${p.slug} entregue pelo agy-sdlc.\n\nEstágios aprovados: ${p.estagios.join(' → ')}.\nAprovação do orquestrador: specs/${p.slug}/aprovacao.md.`;
-      const url = gh(['pr', 'create', '--base', base, '--head', p.branch, '--title', `feat(${p.slug}): entrega do agy-sdlc`, '--body', corpo], repo);
-      pr = { url, number: Number(url.split('/').pop()) };
-    }
+    if (!pr || pr.state !== 'OPEN') pr = abrirPr(repo, p, base);
     // O GitHub leva alguns segundos para mostrar o push: espera a cabeça certa, e nunca junta outra.
     let estado;
     for (let i = 0; i < 4; i++) {

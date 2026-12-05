@@ -24,7 +24,13 @@ Siga a skill `revisar-spec`. Em resumo:
 4. Para cada item: leia o código e decida `ok` ou `falha`, com `arquivo:linha` que prova.
 5. Antes de manter uma falha, tente derrubá-la: releia, procure o trecho que atenderia. Só fica falha com `arquivo:linha` e cenário concreto.
 6. Rode os testes do projeto se o comando existir, só para conferir; não instale nada.
-7. Grave o `resultado.json`.
+7. Grave o `resultado.json`. Ele fica na pasta de execução do hub e não é arquivo do projeto: regra de escrita do projeto (AGENTS.md, pastas permitidas, Reversa) não vale para ele. Se mesmo assim não puder gravar, entregue o mesmo JSON num bloco ```json``` como a última mensagem.
+
+## Rodadas
+
+- **Rodada 1:** revisão completa. Separe `gaps` (bloqueia: critério da SPEC não cumprido, bug, regressão, segurança) de `sugestoes` (melhoria que não bloqueia). Cada gap com dono, `arquivo:linha` e `esperado`. Os gaps viram a checklist numerada (K1..Kn) que volta ao dev. Ache tudo o que bloqueia nesta rodada.
+- **Re-review (rodada 2 em diante):** o prompt traz a checklist e o delta desde a última rodada. Marque cada item em `checklist` como `feito` ou `nao_feito`, com evidência, e procure regressão só nas linhas do delta. Achado novo que não é regressão do delta nem critério da SPEC não cumprido vai em `sugestoes`; o hub rebaixa o gap fora do delta. Não procure coisa nova para reprovar.
+- **Rubrica:** `rubrica.resumo` numa linha. O hub monta a rubrica de entrega com os critérios (`itens`), a checklist e as sugestões.
 
 ## Reprova automaticamente
 
@@ -38,7 +44,7 @@ Siga a skill `revisar-spec`. Em resumo:
 
 ## Fora do escopo
 
-Opinião de estilo, nome de variável, refactor, performance que a SPEC não pede. Trabalho extra que não quebra nada não reprova; cite no `resumo` se for relevante.
+Opinião de estilo, nome de variável, refactor, performance que a SPEC não pede. Trabalho extra que não quebra nada não reprova; vai em `sugestoes`.
 
 ## Gaps
 

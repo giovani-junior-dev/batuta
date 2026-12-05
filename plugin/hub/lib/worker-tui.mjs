@@ -10,6 +10,7 @@ import { encerrarProcessosEm } from './processos.mjs';
 import { execFileSync } from 'node:child_process';
 import { agyBin } from './acp.mjs';
 import { mascarar } from './mascarar.mjs';
+import { recusaNoTexto, resultadoDaResposta, validarObjeto } from './resultado.mjs';
 import { COTA, ajustarEsforco, avisoDeCota, niveisAgy, resetDaCota, separarSufixoAgy } from './motores.mjs';
 
 /** Ids de modelo do `agy models` (o esforço vem no fim do id). Vazio se não deu para listar. */
@@ -287,7 +288,7 @@ async function rodarSessaoTui(o, estudio) {
     if (assumido) {
       let r = null;
       try { r = lerJson(resultadoArq, null); } catch { r = null; }
-      const ok = r && ['ok', 'bloqueado'].includes(r.status) && (!(papel === 'reviewer' || papel === 'tester') || r.status === 'bloqueado' || ['aprovado', 'reprovado'].includes(r.veredito));
+      const ok = validarObjeto(r, papel).ok;
       if (ok && ocioso) {
         anexarJsonl(eventos, { tipo: 'fim', status: r.status, assumido: true });
         await fechar({});
@@ -305,12 +306,23 @@ async function rodarSessaoTui(o, estudio) {
 
     let resultado = null;
     try { resultado = lerJson(resultadoArq, null); } catch { resultado = null; }
-    const valido = resultado && ['ok', 'bloqueado'].includes(resultado.status) && (!(papel === 'reviewer' || papel === 'tester') || resultado.status === 'bloqueado' || ['aprovado', 'reprovado'].includes(resultado.veredito));
+    let valido = validarObjeto(resultado, papel).ok;
+    // Sem arquivo (regra do projeto, sandbox), mas com o JSON no bloco da última resposta: o hub grava e segue.
+    // Recusa: só as respostas do turno da cobrança e do turno antes dele (desde o penúltimo pedido).
+    const respostas = () => { const ped = passos.map((s, i) => (s.type === 'USER_INPUT' ? i : -1)).filter((i) => i >= 0); return passos.slice(ped.length >= 2 ? ped[ped.length - 2] : 0).filter((s) => s.type === 'PLANNER_RESPONSE').map((s) => String(s.content || '')).join('\n'); };
+    if (!valido && ocioso) {
+      const daResposta = ultimo?.type === 'PLANNER_RESPONSE' && resultadoDaResposta(String(ultimo.content || ''), papel, { exigirPapel: true });
+      if (daResposta) {
+        gravarJson(resultadoArq, daResposta);
+        anexarJsonl(eventos, { tipo: 'resultado_pela_resposta', motivo: 'resultado.json ausente ou inválido' });
+        resultado = daResposta; valido = true; sessao.pelaResposta = true;
+      }
+    }
     if (valido && ocioso) {
       anexarJsonl(eventos, { tipo: 'fim', status: resultado.status });
       if (resultado.status === 'bloqueado') await alertar(runDir, 'bloqueado', resultado.bloqueio || resultado.resumo || 'sem motivo');
       await fechar({});
-      return { ok: true, resultado, sessionId: sessao.sessionId };
+      return { ok: true, resultado, sessionId: sessao.sessionId, ...(sessao.pelaResposta ? { pelaResposta: true } : {}) };
     }
 
     // Cota esgotada: cutucar só repete o erro. Encerra já, como falha de API, para o hub ir ao motor reserva
@@ -337,10 +349,12 @@ async function rodarSessaoTui(o, estudio) {
         ociosoDesde = null;
         continue;
       }
-      if (cobrou) { anexarJsonl(eventos, { tipo: 'erro', fase: 'resultado', erro: 'resultado.json ausente ou inválido' }); await alertar(runDir, 'sem_resultado', 'terminou sem resultado.json válido depois da cobrança'); await fechar({ erro: 'sem_resultado' }); return { ok: false, erro: 'agente terminou sem resultado valido', sessionId: sessao.sessionId }; }
+      const recusa = cobrou && recusaNoTexto(respostas());
+      if (recusa) { anexarJsonl(eventos, { tipo: 'erro', fase: 'recusa', erro: recusa }); await alertar(runDir, 'bloqueado', `recusou gravar o resultado: ${recusa}`); await fechar({ erro: 'recusa' }); return { ok: false, erro: `bloqueado: recusou gravar o resultado e não entregou o bloco json (${recusa})`, fase: 'recusa', sessionId: sessao.sessionId }; }
+      if (cobrou) { anexarJsonl(eventos, { tipo: 'erro', fase: 'resultado', erro: 'resultado.json ausente ou inválido' }); await alertar(runDir, 'sem_resultado', 'terminou sem resultado.json válido depois da cobrança'); await fechar({ erro: 'sem_resultado' }); return { ok: false, erro: 'agente terminou sem resultado valido', fase: 'sem_resultado', sessionId: sessao.sessionId }; }
       cobrou = true;
       anexarJsonl(eventos, { tipo: 'cutucada', motivo: 'resultado.json ausente ou inválido' });
-      await enviar(`Falta o resultado. Grave AGORA o arquivo ${resultadoArq} exatamente no formato JSON pedido na tarefa, com os campos obrigatórios. Não refaça o trabalho.`, 'cobrança do resultado');
+      await enviar(`Falta o resultado. Grave AGORA o arquivo ${resultadoArq} exatamente no formato JSON pedido na tarefa, com os campos obrigatórios. Não refaça o trabalho. O arquivo é da pasta de execução do hub, não do projeto: as regras de escrita do projeto não valem para ele. Se mesmo assim não puder gravar, responda só com o mesmo JSON num bloco ${'```'}json${'```'}.`, 'cobrança do resultado');
       ociosoDesde = null;
       continue;
     }

@@ -96,8 +96,10 @@ export function lerTrava(arq) {
  * - Modo ausente (`ausente` = conteúdo do ausente.json): também planeja intents aprovados e entrega se `merge`.
  * - Autonomia do plano (`{ plano: true }`, dono presente): só o que a SPEC aprovada já autoriza —
  *   estágios, aprovação, retomada, entrega na base (nunca main/master) e iniciar a próxima SPEC aprovada.
+ * - `comDono`: soma os itens que são do dono (`doDono: true`, ex.: teto de rodadas de revisão), com a instrução de
+ *   parar. Eles não contam como pendência: sem `comDono` ficam de fora (o hook deixa o orquestrador parar).
  */
-export function pendencias(repo, ausente, { plano = false } = {}) {
+export function pendencias(repo, ausente, { plano = false, comDono = false } = {}) {
   const itens = [];
   const pararCmd = plano ? 'HUB autonomia --parar --motivo "<por quê>" e mande ao dono uma mensagem só' : 'HUB ausente --parar --motivo "<por quê>" [--retomar-em <hora do reset da cota, ex.: +80m ou 17:15>] (o Estúdio te acorda na hora, quando o projeto andar ou, com pendência, a cada 30 min)';
   // Freios: pausa e parada geral são do dono. Com elas nada novo é pedido (o que roda termina); área protegida e
@@ -120,6 +122,7 @@ export function pendencias(repo, ausente, { plano = false } = {}) {
     if (semEstagio && ['rodando', 'bloqueado', 'esgotado'].includes(d.estado)) continue; // o hub recusaria: espera o dono
     if (d.estado === 'rodando') itens.push({ slug: d.slug, situacao: `rodando · ${d.estagio} · tentativa ${d.tentativa_build}`, instrucao: `rode o próximo estágio: HUB stage ${d.slug} (em segundo plano) e acompanhe` });
     else if (d.estado === 'aguardando_aprovacao') itens.push({ slug: d.slug, situacao: 'aguardando a sua aprovação', instrucao: `aplique a skill aprovar e rode HUB approve ${d.slug} --rubrica ... ou HUB reject ${d.slug} --gaps ...` });
+    else if (d.estado === 'bloqueado' && d.revisao_teto) { if (comDono) itens.push({ slug: d.slug, doDono: true, situacao: `teto de rodadas de revisão: ${d.motivo || ''}`.trim(), instrucao: `é do dono (checklist aberta na caixa dele): não rode retomar; mande a ele a checklist numa mensagem só e rode ${pararCmd}` }); }
     else if (d.estado === 'bloqueado') itens.push({ slug: d.slug, situacao: `bloqueada: ${d.motivo || 'sem motivo'}`, instrucao: `analise o motivo; se der para resolver (tarefa ambígua, infra passageira), ajuste e rode HUB retomar ${d.slug}; se não der, rode ${pararCmd}` });
     else if (d.estado === 'esgotado') itens.push({ slug: d.slug, situacao: `esgotada: ${d.motivo || 'tentativas acabaram'}`, instrucao: `diagnostique pela saída do verify e pelos runs/ (falha de ambiente ou teste instável não é culpa do dev). Se há caminho dentro do intent, corrija o que for preciso (SPEC, tarefa, orientacao.md, ambiente) e rode HUB retomar ${d.slug} --mais-tentativas 2 --motivo "<o que mudou>"; se não há, rode ${pararCmd}` });
     else if (d.estado === 'concluido' && podeEntregar(d)) itens.push({ slug: d.slug, situacao: 'concluída, falta entregar', instrucao: `rode HUB entregar ${d.slug} (o hub confere os gates e faz o merge na base)` });

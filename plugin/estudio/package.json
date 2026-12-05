@@ -1,6 +1,6 @@
 {
   "name": "agy-sdlc-estudio",
-  "version": "0.45.0",
+  "version": "0.45.1",
   "private": true,
   "description": "Estúdio do time agy-sdlc: fluxo ao vivo das sessões (orquestrador Claude + agentes agy) com terminais.",
   "type": "module",

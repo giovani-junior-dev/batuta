@@ -30,7 +30,7 @@ if (dentroDe(abs, wtRaiz)) negar('código dos agy não se edita à mão: devolva
 if (rel.startsWith('..') || isAbsolute(rel)) process.exit(0);
 
 if (rel.startsWith('.agy-sdlc/wt/')) negar('código dos agy não se edita à mão: devolva ao dev com `reject --gaps` ou escreva specs/<slug>/orientacao.md.');
-if (/^specs\/[^/]+\/pipeline\.json$/.test(rel)) negar('pipeline.json só muda pelo hub (agy-hub.mjs).');
+if (/^specs\/[^/]+\/(pipeline|revisao)\.json$|^specs\/[^/]+\/rubrica-revisao\.md$/.test(rel)) negar('pipeline.json, revisao.json e rubrica-revisao.md só mudam pelo hub (agy-hub.mjs): a checklist e o teto de rodadas de revisão não se editam à mão.');
 // Freios: pausa e parada só mudam pelo hub e pelo dono; no team.json, as chaves do dono (dono.mjs) também.
 if (rel === '.agy-sdlc/ausente.json') negar('ausente.json só muda pelo hub (`HUB ausente`, `HUB ausente --parar`) e pelo dono (/agy-sdlc:presente).');
 // F8: a visão é do dono (Estúdio → Visão) e os arquivos do batedor são do hub (recusado não volta pela mão de ninguém).

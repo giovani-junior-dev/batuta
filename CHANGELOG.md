@@ -2,6 +2,14 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.45.1] - 2026-12-04
+
+### Corrigido
+- **Revisão objetiva, sem laço.** A primeira rodada vira uma checklist numerada (K1, K2…) com dono, arquivo:linha e o esperado; nas seguintes o reviewer só confere a checklist e o que mudou, e achado novo fora disso vira sugestão. No máximo 3 rodadas (`revisao.max_rodadas`): esgotou, a demanda vai para a sua caixa e só você libera mais. A rubrica fica em `specs/<slug>/rubrica-revisao.md` e entra no corpo da PR.
+- **Resultado do agente sem depender de gravar o arquivo.** Se uma regra do projeto (por exemplo o Reversa) impede o agente de gravar o `resultado.json`, o hub aceita o mesmo JSON no fim da resposta. Recusa sem resultado para na hora, em vez de repetir como infraestrutura.
+- **Orquestrador sem rodadas extras.** O gate final confere a rubrica; o que não bloqueia vai para o backlog e não abre demanda. Ajustes em série sobre uma demanda recém-concluída (`Corrige: <slug>`) avisam você na caixa.
+- O orquestrador não altera nem apaga o estado da revisão e do pipeline, nem pelo editor nem pelo shell.
+
 ## [0.45.0] - 2026-12-04
 
 ### Adicionado

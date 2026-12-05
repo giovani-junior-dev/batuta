@@ -251,9 +251,9 @@ function checarEvidencias(repo) {
   });
 }
 
-test('infra: repetições esgotadas param o estágio como bloqueio de infra, sem gastar tentativa', { timeout: 180000 }, () => {
+test('infra: queda que se repete usa max_repeticoes_infra e para o estágio como bloqueio de infra, sem gastar tentativa', { timeout: 180000 }, () => {
   const repo = repoTemp();
-  const env = adotar(repo, { sem_resultado_tester: 99 });
+  const env = adotar(repo, { cair_tester: true });
   hub(repo, env, 'init', 'todo');
   hub(repo, env, 'stage', 'todo');
   hub(repo, env, 'stage', 'todo');
@@ -265,4 +265,20 @@ test('infra: repetições esgotadas param o estágio como bloqueio de infra, sem
   for (const run of ['e2e-1', 'e2e-1b', 'e2e-1c']) assert.ok(existsSync(join(repo, 'specs', 'todo', 'runs', run, 'tester')), run);
   const al = lerJsonl(join(repo, '.agy-sdlc', 'alertas.jsonl'));
   assert.ok(al.some((a) => a.codigo === 'infra_esgotado' || a.tipo === 'infra_esgotado'), JSON.stringify(al.slice(-3)));
+});
+
+test('infra: agente que termina o turno sem resultado repete só 1x, mesmo com max_repeticoes_infra maior', { timeout: 180000 }, () => {
+  const repo = repoTemp();
+  const env = adotar(repo, { sem_resultado_tester: 99 });
+  hub(repo, env, 'init', 'todo');
+  hub(repo, env, 'stage', 'todo');
+  hub(repo, env, 'stage', 'todo');
+  const r = hub(repo, env, 'stage', 'todo');
+  assert.equal(r.estado, 'bloqueado', JSON.stringify(r));
+  assert.equal(r.tentativa_build, 1);
+  assert.match(r.motivo_estado, /infraestrutura em e2e: .*infra: tester sem resultado depois de 2 execu/);
+  assert.ok(existsSync(join(repo, 'specs', 'todo', 'runs', 'e2e-1b', 'tester')));
+  assert.equal(existsSync(join(repo, 'specs', 'todo', 'runs', 'e2e-1c')), false);
+  const infra = lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl')).filter((e) => e.tipo === 'infra');
+  assert.ok(infra.length === 2 && infra.every((e) => e.fase === 'sem_resultado'), JSON.stringify(infra));
 });

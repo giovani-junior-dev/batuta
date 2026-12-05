@@ -79,7 +79,7 @@ export function resumoEstado(repo, agora = new Date()) {
   });
   linha(() => {
     const aus = lerAusente(repo);
-    const l = pendencias(repo, aus, { plano: !aus });
+    const l = pendencias(repo, aus, { plano: !aus, comDono: true });
     return l.length ? `Pendências: ${l.slice(0, 6).map((i) => `${curto(i.slug, 40)}: ${curto(i.situacao)}`).join('; ')}` : null;
   });
   linha(() => { const p = lerJson(join(repo, '.agy-sdlc', 'navegador-pedido.json'), null); return p ? `Pedido aberto ao dono: ${curto(p.motivo)}` : null; });

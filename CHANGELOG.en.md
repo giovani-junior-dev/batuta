@@ -2,6 +2,14 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.45.1] - 2026-12-04
+
+### Fixed
+- **Objective review, no loop.** The first round becomes a numbered checklist (K1, K2…) with owner, file:line and the expected result; later rounds only check the checklist and what changed, and a new finding outside that becomes a suggestion. At most 3 rounds (`revisao.max_rodadas`): once exhausted, the demand goes to your inbox and only you can grant more. The rubric lives in `specs/<slug>/rubrica-revisao.md` and goes into the PR body.
+- **Agent result without having to write the file.** If a project rule (for example Reversa) stops the agent from writing `resultado.json`, the hub accepts the same JSON at the end of its reply. A refusal with no result stops right away instead of being retried as infrastructure.
+- **No extra review rounds by the orchestrator.** The final gate checks the rubric; whatever does not block goes to the backlog and opens no demand. Back-to-back fixes on a just-finished demand (`Corrige: <slug>`) warn you in the inbox.
+- The orchestrator cannot edit or delete the review and pipeline state, neither through the editor nor the shell.
+
 ## [0.45.0] - 2026-12-04
 
 ### Added
