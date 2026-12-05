@@ -16,7 +16,7 @@ function caber(ctx, texto, max) {
 }
 function redondo(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 
-const COR_STATUS = { trabalhando: '#3fb950', pensando: '#7fb0ff', esperando_voce: '#e0b252', bloqueado: '#f85149', falhou: '#f85149', entregou: '#3fb950', ocioso: '#8b96a5' };
+const COR_STATUS = { trabalhando: '#3fb950', pensando: '#7fb0ff', esperando_voce: '#e0b252', bloqueado: '#f85149', falhou: '#f85149', entregou: '#3fb950', aguardando_revisao: '#5fb4b0', ocioso: '#8b96a5' };
 // Marca e cor de cada linha do log.
 const LINHA = {
   editar: ['✎', '#cfd7e3'], rodar: ['$', '#a5d6ff'], ler: ['▸', '#cfd7e3'], buscar: ['⌕', '#cfd7e3'], web: ['⇱', '#cfd7e3'], ferramenta: ['•', '#cfd7e3'],

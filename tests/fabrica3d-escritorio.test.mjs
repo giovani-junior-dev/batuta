@@ -511,3 +511,52 @@ test('mesas com muitos devs: o tampo fica na altura de sempre, as mãos de quem 
     equipe.destruir(); mundo.destruir();
   }
 });
+
+// ---------- sala de jogos (f13) ----------
+test('sala de jogos: cada jogo tem a sua pose, animada; sinuca alterna a vez; com o relógio parado a pose é fixa', () => {
+  const j = (jogo, lado = 0, t = 1.3, extra = {}) => pose({ status: 'entregou', papel: 'dev', fase: 0, jogo, lado, ...extra }, t);
+  const assinatura = (r) => JSON.stringify(Object.entries(r).filter(([k]) => k !== 'resp' && k !== 'olhos').map(([, x]) => x.toFixed(2)));
+  const jogos = ['sinuca', 'pingpong', 'toto', 'torcida'].map((g) => assinatura(j(g)));
+  assert.equal(new Set([...jogos, assinatura(j(null))]).size, 5, 'cada jogo tem a sua pose, e nenhuma é a de quem só entregou');
+  for (const g of ['sinuca', 'pingpong', 'toto', 'torcida']) {
+    assert.ok(new Set(Array.from({ length: 30 }, (_, i) => assinatura(j(g, 0, i * 0.13)))).size > 3, `${g} mexe com o tempo`);
+    for (let t = 0; t < 9; t += 0.37) for (const lado of [0, 1]) { const r = j(g, lado, t); assert.ok(Object.values(r).every(Number.isFinite), g); assert.ok(r.cd >= 0 && r.ce >= 0 && r.jd >= 0 && r.je >= 0 && r.cd < 2.6 && r.ce < 2.6, `${g}: junta ao contrário`); }
+    assert.equal(assinatura(j(g, 0, 0.35)), assinatura(j(g, 0, 0.35)), 'mesmo instante, mesma pose');
+  }
+  // Sinuca: um tacada (inclinado sobre a mesa), o outro espera em pé; a vez troca com o tempo.
+  const quem = (t) => [j('sinuca', 0, t).inc > 0.4, j('sinuca', 1, t).inc > 0.4];
+  const vezes = Array.from({ length: 40 }, (_, i) => quem(i * 0.5));
+  assert.ok(vezes.every(([a, b]) => a !== b), 'sempre um de cada vez'); assert.ok(vezes.some(([a]) => a) && vezes.some(([, b]) => b), 'a vez troca');
+  // Andando, a pose de jogo não vale.
+  assert.equal(assinatura(j('toto', 0, 1.3, { andando: true })), assinatura(j(null, 0, 1.3, { andando: true })));
+});
+
+test('sala de jogos no cenário: sinuca, ping-pong e totó; a bolinha e as barras só mexem com dupla jogando e nunca parado', async () => {
+  const { mundo, mov } = await montar();
+  const nomes = new Set(); mundo.grupo.traverse((o) => { if (o.name) nomes.add(o.name); });
+  for (const n of ['bolinha', 'barra-toto']) assert.ok(nomes.has(n), n);
+  const bolinha = mundo.grupo.getObjectByName('bolinha'); const barra = mundo.grupo.getObjectByName('barra-toto');
+  mundo.atualizar({ parada: false, agentes: [], estacoes: [], fila: {}, conserto: [], placar: {} }, mov.contagens);
+  const antes = [bolinha.position.x, barra.rotation.z];
+  mundo.animar(300, false, new Set()); assert.deepEqual([bolinha.position.x, barra.rotation.z], antes, 'sem dupla, nada mexe'); assert.equal(mundo.emLaco, false);
+  mundo.animar(300, false, new Set(['pingpong', 'toto'])); assert.notEqual(bolinha.position.x, antes[0]); assert.notEqual(barra.rotation.z, antes[1]); assert.equal(mundo.emLaco, true);
+  mundo.atualizar({ parada: true, agentes: [], estacoes: [], fila: {}, conserto: [], placar: {} }, mov.contagens); assert.equal(mundo.emLaco, false, 'parado não pede quadro');
+  const parado = [bolinha.position.x, barra.rotation.z]; mundo.animar(300, false, new Set(['pingpong', 'toto']));
+  assert.deepEqual([bolinha.position.x, barra.rotation.z], parado, 'com a fábrica parada, a bolinha e as barras não mexem'); assert.equal(mundo.emLaco, false);
+});
+
+test('sala de jogos: nome no piso nos três idiomas', async () => {
+  const { NOMES_PISO } = await import('../plugin/estudio/public/fabrica/mundo.js');
+  const { ZONAS } = await import('../plugin/estudio/public/fabrica/movimento.js');
+  for (const l of ['pt', 'en', 'es']) assert.deepEqual(Object.keys(NOMES_PISO[l]).sort(), Object.keys(ZONAS).sort(), l);
+  assert.equal(NOMES_PISO.pt.jogos, 'Sala de jogos');
+});
+
+test('aguardando revisão: pose própria sentado na mesa (mãos atrás da cabeça), parada no relógio, sem caneca', () => {
+  const f = (status) => JSON.stringify(Object.entries(pose({ status, papel: 'dev', fase: 0, sentado: true }, 1.3)).filter(([k]) => k !== 'resp').map(([, x]) => x.toFixed(2)));
+  assert.notEqual(f('aguardando_revisao'), f('ocioso')); assert.notEqual(f('aguardando_revisao'), f('entregou'));
+  const r = pose({ status: 'aguardando_revisao', papel: 'dev', fase: 0, sentado: true }, 1.3);
+  assert.ok(r.cd < 2.6 && r.ce < 2.6 && Object.values(r).every(Number.isFinite));
+  const semResp = (t) => { const { resp, ...x } = pose({ status: 'aguardando_revisao', papel: 'dev', fase: 2 }, t); return x; };
+  assert.deepEqual(semResp(0.4), semResp(7.3));
+});

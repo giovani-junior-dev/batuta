@@ -9,8 +9,9 @@ import vm from 'node:vm';
 import { acaoDaAtividade, acaoDoEvento, GENERICAS } from '../plugin/hub/lib/acao.mjs';
 import { acaoAtual, bloqueioDe, grafoDemanda, grafoVazio } from '../plugin/estudio/modelo.mjs';
 import { paginaComModulos } from '../plugin/estudio/modulos.mjs';
-import { alvoPerto, criarTrocador, duracao, textoDaAcao } from '../plugin/estudio/public/fabrica/camada.js';
-import { cenaDe, ESTACOES, statusDe } from '../plugin/estudio/public/fabrica/cena.js';
+import { alvoPerto, criarLegendaViva, criarTrocador, duracao, fraseDaLegenda, textoDaAcao } from '../plugin/estudio/public/fabrica/camada.js';
+import { cenaDe, ESTACOES, lugarDoAgente, salaDeJogos, statusDe } from '../plugin/estudio/public/fabrica/cena.js';
+import { VAGAS_SALA } from '../plugin/estudio/public/fabrica/movimento.js';
 import { TEXTOS } from '../plugin/estudio/public/fabrica/textos.js';
 import { aguardandoAprovacao, buildCom3Devs, reprovacaoComGaps } from './estado-fake.mjs';
 
@@ -352,4 +353,138 @@ test('textos: mesmas chaves nos três idiomas, e as estações e ações existem
   for (const i of ['en', 'es']) assert.deepEqual(Object.keys(TEXTOS[i]).sort(), chaves, i);
   for (const e of ESTACOES) assert.ok(TEXTOS.pt[`fab.estacao.${e}`], e);
   for (const g of Object.keys(GENERICAS)) assert.equal(TEXTOS.pt[`fab.acao0.${g}`], GENERICAS[g], g);
+});
+
+// ---------- sala de jogos (f13) ----------
+const vagas = (m) => Object.fromEntries([...m].map(([k, v]) => [k, v]));
+
+test('sala de jogos: quem chega completa a dupla antes de abrir outra mesa; do 7º em diante é torcida', () => {
+  assert.deepEqual(vagas(salaDeJogos(new Map(), ['a', 'b', 'c'])), { a: 0, b: 1, c: 2 });
+  const m = salaDeJogos(new Map(), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
+  assert.deepEqual(vagas(m), { a: 0, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7 });
+});
+
+test('sala de jogos: a vaga é estável; quem chega depois fecha a dupla de quem ficou sozinho', () => {
+  const antes = new Map([['a', 0], ['b', 1], ['c', 2]]);
+  // b voltou a trabalhar: a fica sozinho na sinuca, c sozinho no ping-pong. Dois sozinhos viram dupla.
+  assert.deepEqual(vagas(salaDeJogos(antes, ['a', 'c'])), { a: 0, c: 1 });
+  // Quem chega completa a mesa de quem está sozinho, sem tirar ninguém do lugar.
+  assert.deepEqual(vagas(salaDeJogos(new Map([['a', 0], ['c', 2], ['d', 3]]), ['a', 'c', 'd', 'e'])), { a: 0, c: 2, d: 3, e: 1 });
+  // Abriu vaga na mesa: a torcida entra.
+  assert.deepEqual(vagas(salaDeJogos(new Map([['a', 0], ['c', 2], ['d', 3], ['e', 4], ['f', 5], ['g', 6]]), ['a', 'c', 'd', 'e', 'f', 'g'])), { a: 0, c: 2, d: 3, e: 4, f: 5, g: 1 });
+  // Mesa vazia com gente na torcida: a torcida desce e forma dupla.
+  assert.deepEqual(vagas(salaDeJogos(new Map([['a', 0], ['b', 1], ['g', 6], ['h', 7]]), ['a', 'b', 'g', 'h'])), { a: 0, b: 1, g: 2, h: 3 });
+});
+
+const naSala = (c, k) => de(c, k).sala;
+/** A mesma demanda da reprovação, mas já depois da revisão (no E2E): quem entregou pode ir jogar. */
+const revisada = () => { const e = reprovacaoComGaps(); e.grafo.estagio = 'e2e'; return e; };
+test('sala de jogos: quem entregou com a demanda viva vai jogar; falhou, bloqueado, esperando, orquestrador e hub ficam', () => {
+  const e = revisada(); // dev-1 e dev-3 ok, dev-2 ativo (gaps), reviewer reprovado, hub ok
+  const c = cenaDe(e);
+  assert.deepEqual(naSala(c, 'dev-1'), { n: 0, jogo: 'sinuca', lado: 0 });
+  assert.deepEqual(naSala(c, 'dev-3'), { n: 1, jogo: 'sinuca', lado: 1 });
+  for (const k of ['dev-2', 'reviewer', 'hub', 'orq']) assert.equal(naSala(c, k), undefined, k);
+  assert.equal(lugarDoAgente(de(c, 'dev-1')), 'jogos:0'); assert.equal(lugarDoAgente(de(c, 'dev-2')), 'build:1');
+  assert.equal(de(c, 'dev-1').estacao, 'build', 'a casa continua sendo a bancada'); assert.equal(c.estacoes.find((x) => x.id === 'build').assentos, 3, 'a bancada de quem foi jogar continua');
+  assert.equal(c.estacoes.find((x) => x.id === 'jogos').assentos, 2);
+  for (const st of ['bloqueado', 'erro', 'atencao']) assert.equal(naSala(cenaDe(mudar(revisada(), 'dev-1', { estado: st })), 'dev-1'), undefined, st);
+  // Reviewer, tester e document seguem a mesma regra; o orquestrador e o hub, que também ficam "ok", não.
+  const ap = aguardandoAprovacao(); const ca = cenaDe(ap);
+  assert.deepEqual(['dev-1', 'dev-2', 'dev-3', 'reviewer', 'tester', 'document'].map((k) => naSala(ca, k)?.jogo), ['sinuca', 'sinuca', 'pingpong', 'pingpong', 'toto', 'toto']);
+  assert.equal(naSala(ca, 'hub'), undefined); assert.equal(naSala(ca, 'orq'), undefined);
+});
+
+test('sala de jogos: as vagas seguem estáveis de uma cena para a outra; quem volta a trabalhar volta à bancada', () => {
+  const a = cenaDe(revisada());
+  const e = revisada(); mudar(e, 'dev-2', { estado: 'ok' });
+  const b = cenaDe(e, a);
+  assert.deepEqual(['dev-1', 'dev-3', 'dev-2'].map((k) => naSala(b, k).n), [0, 1, 2]);
+  const volta = revisada(); mudar(mudar(volta, 'dev-2', { estado: 'ok' }), 'dev-1', { estado: 'ativo', run: 'build-3' });
+  const c = cenaDe(volta, b);
+  assert.equal(naSala(c, 'dev-1'), undefined); assert.equal(lugarDoAgente(de(c, 'dev-1')), 'build:0');
+  assert.deepEqual(['dev-3', 'dev-2'].map((k) => naSala(c, k).n), [1, 0], 'dois sozinhos viram dupla: quem está na mesa de trás vai até o outro');
+});
+
+test('sala de jogos: demanda concluída, entregue ou cancelada manda todos os quatro papéis embora, até quem estava na mesa', () => {
+  for (const fim of [{ estado: 'concluido', estagio: 'fim' }, { estado: 'aguardando_aprovacao', entrega: { pr: 1 } }, { estado: 'cancelado' }]) {
+    const e = reprovacaoComGaps(); Object.assign(e.grafo, fim);
+    const c = cenaDe(e);
+    for (const k of ['dev-1', 'dev-2', 'dev-3', 'reviewer']) { assert.equal(de(c, k).foi, true, `${fim.estado}: ${k}`); assert.equal(de(c, k).sala, undefined); assert.equal(lugarDoAgente(de(c, k)), null); }
+    for (const k of ['orq', 'hub']) assert.equal('foi' in de(c, k), false, `${fim.estado}: ${k} fica`);
+  }
+  for (const viva of ['rodando', 'bloqueado', 'esgotado', 'aguardando_aprovacao']) {
+    const e = reprovacaoComGaps(); e.grafo.estado = viva;
+    assert.equal(de(cenaDe(e), 'dev-2').foi, undefined, viva);
+  }
+});
+
+test('F4: a torcida não tem buracos; sala cheia transborda para o banco da espera, e o resto fica na mesa com o ✓', () => {
+  // Buraco na torcida (7 saiu): quem está atrás chega para a frente, na ordem.
+  assert.deepEqual(vagas(salaDeJogos(new Map([['a', 0], ['b', 1], ['c', 2], ['d', 3], ['e', 4], ['f', 5], ['g', 6], ['h', 7], ['i', 8]]), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'i'])), { a: 0, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, i: 7 });
+  assert.equal(VAGAS_SALA, 14);
+  for (const total of [19, 25]) {
+    const e = buildCom3Devs(); e.grafo.estagio = 'e2e'; e.grafo.nos = [...e.grafo.nos.filter((n) => n.papel !== 'dev'), ...Array.from({ length: total }, (_, i) => ({ ...e.grafo.nos[1], id: `dev-${i + 1}`, estado: 'ok', acao: null }))];
+    const c = cenaDe(e); const lugares = c.agentes.filter((a) => a.papel === 'dev').map(lugarDoAgente);
+    const naSala = lugares.filter((l) => l.startsWith('jogos:')); const noBanco = lugares.filter((l) => l.startsWith('espera:')); const naMesa = lugares.filter((l) => l.startsWith('build:'));
+    assert.equal(naSala.length, 14, `${total}: sala cheia`); assert.equal(noBanco.length, Math.min(8, total - 14), `${total}: banco`); assert.equal(naMesa.length, Math.max(0, total - 22), `${total}: resto na mesa`);
+    assert.equal(new Set(lugares).size, total, 'ninguém no mesmo lugar');
+    assert.equal(c.estacoes.find((x) => x.id === 'jogos').assentos, 14, 'a sala nunca pede mais lugares do que tem');
+    for (const a of c.agentes.filter((x) => x.papel === 'dev' && lugarDoAgente(x).startsWith('build:'))) assert.equal(a.status, 'entregou');
+  }
+});
+
+test('legenda: com a fábrica parando, enquanto alguém ainda vai embora ela diz quantos saem; só depois diz "fábrica parada"', () => {
+  const pt = (k, v = {}) => (TEXTOS.pt[k] ?? k).replace(/\{(\w+)\}/g, (_, x) => v[x] ?? '');
+  const parada = { parada: true, legenda: 'fábrica parada' };
+  assert.equal(fraseDaLegenda(parada, 3, pt), '3 indo embora');
+  assert.equal(fraseDaLegenda(parada, 0, pt), 'fábrica parada');
+  assert.equal(fraseDaLegenda({ parada: false, legenda: '1 documentando' }, 2, pt), '1 documentando', 'fábrica viva: a legenda de sempre');
+  for (const i of ['pt', 'en', 'es']) assert.ok(TEXTOS[i]['fab.leg.saindo'].includes('{n}'), i);
+});
+
+test('dev espera o veredito: entregou no build ou com a demanda em review fica na mesa, "aguardando revisão"; só depois da revisão vai jogar', () => {
+  for (const estagio of ['build', 'review']) {
+    const e = reprovacaoComGaps(); e.grafo.estagio = estagio; mudar(e, 'reviewer', { estado: 'ativo' });
+    const c = cenaDe(e);
+    for (const k of ['dev-1', 'dev-3']) { assert.equal(de(c, k).status, 'aguardando_revisao', `${estagio}: ${k}`); assert.equal(naSala(c, k), undefined); assert.equal(lugarDoAgente(de(c, k)), `build:${k === 'dev-1' ? 0 : 2}`); }
+    assert.match(c.legenda, /2 aguardando revisão/, estagio);
+  }
+  // Revisão aprovada (o estágio passou de review) ou demanda concluída: entregou, e vai à sala.
+  for (const estagio of ['e2e', 'document', 'aprovar']) { const e = reprovacaoComGaps(); e.grafo.estagio = estagio; assert.equal(de(cenaDe(e), 'dev-1').status, 'entregou', estagio); assert.ok(naSala(cenaDe(e), 'dev-1'), estagio); }
+  // Sem revisão no pipeline, basta o build passar.
+  const sem = reprovacaoComGaps(); Object.assign(sem.grafo, { estagios: ['build', 'aprovar'], estagio: 'aprovar' }); assert.equal(de(cenaDe(sem), 'dev-1').status, 'entregou');
+  const semNoBuild = reprovacaoComGaps(); Object.assign(semNoBuild.grafo, { estagios: ['build', 'aprovar'], estagio: 'build' }); assert.equal(de(cenaDe(semNoBuild), 'dev-1').status, 'aguardando_revisao', 'sem revisão, ainda no build: espera');
+  // Reviewer, tester e document não esperam ninguém: o estágio deles passou, vão jogar.
+  const ap = aguardandoAprovacao(); assert.ok(['reviewer', 'tester', 'document'].every((k) => de(cenaDe(ap), k).status === 'entregou' && naSala(cenaDe(ap), k)));
+  // Textos nos três idiomas.
+  for (const i of ['pt', 'en', 'es']) for (const k of ['fab.status.aguardando_revisao', 'fab.leg.aguardandoRevisao']) assert.ok(TEXTOS[i][k], `${i}: ${k}`);
+  assert.equal(TEXTOS.pt['fab.status.aguardando_revisao'], 'aguardando revisão');
+});
+
+test('F5: cada função exportada da camada leva o próprio comentário logo acima (duracao e fraseDaLegenda)', () => {
+  const src = ler('fabrica/camada.js').replace(/\r\n/g, '\n');
+  assert.match(src, /\/\*\* "45 s", "12 min", "2 h 05 min"\. \*\/\nexport function duracao/);
+  assert.match(src, /só aparece depois que o último passa pela porta\.\n \*\/\nexport function fraseDaLegenda/);
+  assert.doesNotMatch(src, /\*\/\n\/\*\*/, 'nenhum comentário órfão colado em outro');
+});
+
+test('F6: o leitor de tela ouve a primeira contagem de quem sai e o "fábrica parada", não cada número', () => {
+  const pt = (k, v = {}) => (TEXTOS.pt[k] ?? k).replace(/\{(\w+)\}/g, (_, x) => v[x] ?? '');
+  const viva = criarLegendaViva(pt); const parada = { parada: true, legenda: 'fábrica parada' };
+  assert.deepEqual(viva({ parada: false, legenda: '1 documentando' }, 0), { texto: '1 documentando', anunciar: true, adiar: false });
+  assert.deepEqual(viva(parada, 3), { texto: '3 indo embora', anunciar: true, adiar: false });
+  assert.deepEqual(viva(parada, 2), { texto: '2 indo embora', anunciar: false, adiar: false });
+  assert.deepEqual(viva(parada, 1), { texto: '1 indo embora', anunciar: false, adiar: false });
+  // F9: saindo do silêncio, a região volta a polite primeiro e a frase só é escrita no quadro seguinte (senão o leitor perde).
+  assert.deepEqual(viva(parada, 0), { texto: 'fábrica parada', anunciar: true, adiar: true });
+  assert.deepEqual(viva(parada, 0), { texto: 'fábrica parada', anunciar: true, adiar: false });
+  const src = ler('fabrica/camada.js'); assert.match(src, /setAttribute\('aria-live', [^)]*anunciar/); assert.match(src, /if \(adiar\) \{ globalThis\.requestAnimationFrame\?\.\(pintarLegenda\); return; \}/, 'o próximo quadro vem mesmo com a fábrica parada');
+});
+
+test('F8: com a demanda concluída (ou entregue), o dev que entregou fica "entregou", mesmo saindo do review', () => {
+  for (const fim of [{ estado: 'concluido', estagio: 'fim' }, { estado: 'aguardando_aprovacao', estagio: 'review', entrega: { pr: 1 } }, { estado: 'cancelado', estagio: 'review' }]) {
+    const e = reprovacaoComGaps(); Object.assign(e.grafo, fim);
+    assert.equal(de(cenaDe(e), 'dev-1').status, 'entregou', fim.estado);
+  }
 });

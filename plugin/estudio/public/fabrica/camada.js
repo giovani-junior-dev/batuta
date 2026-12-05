@@ -11,6 +11,29 @@ export function textoDaAcao(acao, t) {
   return verbo && acao.texto.startsWith(verbo) ? t(`fab.acao.${acao.tipo}`, { alvo: acao.texto.slice(verbo.length) }) : acao.texto;
 }
 
+/**
+ * Frase da legenda: com a fábrica parando e gente ainda indo embora (`saindo`), diz quantos saem; a "fábrica parada"
+ * só aparece depois que o último passa pela porta.
+ */
+export function fraseDaLegenda(cena, saindo, t) {
+  return cena.parada && saindo > 0 ? t('fab.leg.saindo', { n: saindo }) : cena.legenda;
+}
+
+/**
+ * Legenda para o leitor de tela: devolve a frase e se ela deve ser anunciada. A contagem de quem sai só é anunciada na
+ * primeira vez ("7 indo embora"); os números seguintes mudam calados, e a "fábrica parada" volta a ser anunciada.
+ * Saindo do silêncio, `adiar`: a região volta a anunciar neste quadro e a frase nova só é escrita no seguinte (escrita
+ * junto com a troca do aria-live, o leitor de tela a perde).
+ */
+export function criarLegendaViva(t) {
+  let contando = false; let calada = false;
+  return (cena, saindo) => {
+    const agora = !!cena.parada && saindo > 0; const anunciar = !(contando && agora); contando = agora;
+    const adiar = anunciar && calada; calada = !anunciar;
+    return { texto: fraseDaLegenda(cena, saindo, t), anunciar, adiar };
+  };
+}
+
 /** "45 s", "12 min", "2 h 05 min". */
 export function duracao(ms) {
   if (!(ms >= 0)) return '';
@@ -261,7 +284,18 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
   const LADOS = [0, 0.18, -0.18, 0.34, -0.34];
   const SUBIDAS = [0, 10];
   const SUBIDAS_URGENTE = [0, 10, 26, 44, 64];
+  /** A legenda acompanha quem ainda está saindo (o palco avisa a cada quadro, por reposicionar). */
+  const legendaViva = criarLegendaViva(t);
+  function pintarLegenda() {
+    if (!cena) return;
+    const { texto, anunciar, adiar } = legendaViva(cena, palco.saindo || 0);
+    if (frase.textContent === texto) return;
+    legenda.setAttribute('aria-live', anunciar ? 'polite' : 'off');
+    if (adiar) { globalThis.requestAnimationFrame?.(pintarLegenda); return; } // a frase entra no próximo quadro, com a região já anunciando
+    frase.textContent = texto;
+  }
   function reposicionar() {
+    pintarLegenda();
     if (!cena) return;
     const w = raiz.clientWidth; const h = raiz.clientHeight;
     const vistos = [];
@@ -544,7 +578,7 @@ export function criarCamada({ raiz, chao, palco, el, t, lembrar, lembrado, aoEsc
     }
     marcarEscolhida();
     pintarTrilha();
-    if (frase.textContent !== cena.legenda) frase.textContent = cena.legenda;
+    pintarLegenda();
     legenda.dataset.status = ['esperando_voce', 'falhou', 'bloqueado'].find((x) => cena.agentes.some((a) => a.status === x)) || (cena.freios?.grave ? 'bloqueado' : cena.freios ? 'freio' : cena.placar.trabalhando ? 'trabalhando' : 'ocioso');
     medirFixos();
     if (emCartao) preencher();

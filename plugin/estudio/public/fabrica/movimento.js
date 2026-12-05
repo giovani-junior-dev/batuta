@@ -5,14 +5,16 @@
 
 export const CELULA = 0.8;
 export const PASSO_MS = 300;
+const SAIDA_MAX = 20000; // ninguém fica parado mais que isto esperando passagem para ir embora
 export const MUNDO = { x0: -18, x1: 18, z0: -8.5, z1: 7.5 };
-export const ESTACOES = ['entrada', 'build', 'integracao', 'revisao', 'e2e', 'docs', 'aprovacao', 'entrega', 'conserto'];
+export const ESTACOES = ['entrada', 'build', 'integracao', 'revisao', 'e2e', 'docs', 'aprovacao', 'entrega', 'conserto', 'jogos'];
 export const ZONAS = {
   entrada: { x0: -17.4, x1: -13.9, z0: -7.9, z1: -0.6 }, build: { x0: -13.1, x1: -3.5, z0: -7.9, z1: -0.6 },
   integracao: { x0: -2.9, x1: 2.7, z0: -7.9, z1: -0.6 }, revisao: { x0: 3.3, x1: 7.3, z0: -7.9, z1: -0.6 },
   e2e: { x0: 7.9, x1: 11.6, z0: -7.9, z1: -0.6 }, aprovacao: { x0: 12.3, x1: 17.6, z0: -8.1, z1: -1.4 },
   conserto: { x0: -17.4, x1: -9.6, z0: 1.7, z1: 7.1 }, docs: { x0: 3.3, x1: 8.7, z0: 1.7, z1: 7.1 },
   entrega: { x0: 12.3, x1: 17.6, z0: 1.7, z1: 7.1 },
+  jogos: { x0: -9.2, x1: 2.9, z0: 1.9, z1: 7.3 }, // sala de jogos: quem terminou o papel espera o fim da demanda aqui
 };
 // Sala do orquestrador: mezanino com escada; o lugar dele é um tapete redondo um pouco mais alto.
 export const CABINE = { altura: 0.5, escada: { x0: 13.4, x1: 15.2, z0: -1.4, z1: -0.4 }, tapete: { x: 14.9, z: -5, altura: 0.06, raio: 0.95 } };
@@ -21,6 +23,19 @@ export const DOCA = { x0: 14.6, x1: 18.2, z: 4.3, y: 0.62, fim: 20.2 };
 export const MESA_REVISAO = { x: 5.2, z: -4.8, y: 0.96 };
 export const PALETE = { x: -16.2, z: -6.5 };
 export const PLACA_FREIO = { x: -16.7, z: -1.1 }; // placa dos freios, em pé na recepção
+/**
+ * Mesas da sala de jogos, numa fileira: centro, tamanho (eixo longo em x) e as duas vagas de quem joga. Na sinuca e no
+ * ping-pong cada um fica numa ponta; no totó, um de cada lado comprido.
+ */
+export const JOGOS = {
+  sinuca: { x: -6.6, z: 4.3, larg: 2, prof: 1.1, vagas: [[-8.15, 4.3, Math.PI / 2], [-5.05, 4.3, -Math.PI / 2]] },
+  pingpong: { x: -2.3, z: 4.3, larg: 1.8, prof: 1, vagas: [[-3.75, 4.3, Math.PI / 2], [-0.85, 4.3, -Math.PI / 2]] },
+  toto: { x: 0.6, z: 4.3, larg: 1.2, prof: 0.7, vagas: [[0.6, 3.45, 0], [0.6, 5.15, Math.PI]] },
+};
+/** Lugares de pé na sala de jogos (as 6 vagas das mesas e a torcida), todos com acesso ao corredor. Quem passar disso vai ao banco. */
+export const VAGAS_SALA = 14;
+/** Banco da espera, encostado no fundo da sala de jogos: quem troca de lugar em ciclo abre espaço aqui. */
+const ESPERA = Array.from({ length: 8 }, (_, i) => ({ x: -8 + i * 1.2, z: 7.2, rumo: Math.PI }));
 
 const PASSO_X = 2.4; const PASSO_Z = 3.6;
 /** Bancadas do build: uma por dev, até 4 por fila; acima de 8 elas encolhem para caber todas. */
@@ -54,7 +69,8 @@ const OBSTACULOS = [
   { x0: -17.5, x1: -11.9, z0: 1.55, z1: 1.8 }, { x0: -10.1, x1: -9.5, z0: 1.55, z1: 1.8 }, { x0: -9.7, x1: -9.45, z0: 1.6, z1: 7.2 }, // divisória do suporte
   { x0: -17.2, x1: -13.9, z0: 3.6, z1: 5.4 }, // caixas paradas no conserto
   { x0: 16.2, x1: 17.8, z0: -7.6, z1: -6.8 }, // mesa do orquestrador
-  { x0: 2, x1: 3, z0: 6.2, z1: 7.3 }, { x0: -9.2, x1: -8.2, z0: 6.3, z1: 7.3 }, { x0: 9.1, x1: 10.1, z0: 6.3, z1: 7.3 }, // vasos
+  { x0: 2.2, x1: 3.2, z0: 6.5, z1: 7.5 }, { x0: 9.1, x1: 10.1, z0: 6.3, z1: 7.3 }, // vasos
+  ...Object.values(JOGOS).map((j) => ({ x0: j.x - j.larg / 2, x1: j.x + j.larg / 2, z0: j.z - j.prof / 2, z1: j.z + j.prof / 2 })), // mesas da sala de jogos
   { x0: DOCA.x0, x1: 18, z0: 3.7, z1: 4.9 }, { x0: 16.4, x1: 17.7, z0: 5.8, z1: 6.9 }, // roletes da doca e carrinho de carga
 ];
 const ASSENTOS = {
@@ -66,6 +82,8 @@ const ASSENTOS = {
   docs: [[5.7, 3.2, 0.15], [7.9, 3.4, -0.4], [7.9, 5.4, -0.9]],
   entrega: [[13.3, 3.1, 1], [15.6, 2.7, 0.6], [15.6, 5.9, 2.4]],
   conserto: [[-12, 4, 0.6], [-13.2, 2.8, 0.6], [-11.1, 5.6, 0.4], [-13, 5.6, 0.6]],
+  // As duas vagas de cada jogo (sinuca, ping-pong, totó) e, depois, a torcida de pé entre as mesas e o corredor (VAGAS_SALA no total).
+  jogos: [...Object.values(JOGOS).flatMap((j) => j.vagas), [-6.6, 2.75, 0], [-4.4, 2.75, 0], [-2.3, 2.75, 0], [-0.3, 2.75, 0], [-8.6, 2.75, 0.3], [-7.6, 1.95, 0.3], [-5.4, 1.95, 0], [-3.3, 1.95, 0]],
 };
 const dentro = (r, x, z, f = 0) => x > r.x0 - f && x < r.x1 + f && z > r.z0 - f && z < r.z1 + f;
 
@@ -77,7 +95,7 @@ export function assentosDe(id, n) {
   for (let passo = 1.2; base.length < n && zona && passo > 0.5; passo -= 0.3) {
     for (let z = zona.z0 + 0.8; z < zona.z1 - 0.5 && base.length < n; z += passo) {
       for (let x = zona.x0 + 0.8; x < zona.x1 - 0.5 && base.length < n; x += passo) {
-        if (OBSTACULOS.some((r) => dentro(r, x, z, 0.45)) || base.some((a) => Math.hypot(a.x - x, a.z - z) < passo * 0.95)) continue;
+        if (OBSTACULOS.some((r) => dentro(r, x, z, 0.45)) || [...base, ...ESPERA].some((a) => Math.hypot(a.x - x, a.z - z) < Math.max(0.95, passo * 0.95))) continue;
         base.push({ x, z, rumo: 0.7 });
       }
     }
@@ -116,7 +134,7 @@ export function criarPlanta(contagens = {}) {
   const lugares = new Map();
   for (const e of ESTACOES) assentosDe(e, contagens[e] || 0).forEach((a, i) => lugares.set(`${e}:${i}`, a));
   [-2.1, -1, 0.1].forEach((x, i) => lugares.set(`carga:${i}`, { x, z: -4.1, rumo: Math.PI }));
-  for (let i = 0; i < 8; i++) lugares.set(`espera:${i}`, { x: -6.4 + (i % 4) * 2, z: i < 4 ? 3.3 : 5.5, rumo: 0.7 });
+  ESPERA.forEach((e, i) => lugares.set(`espera:${i}`, { ...e }));
   lugares.set('porta', { x: -17.4, z: -3.8, rumo: Math.PI / 2 });
   lugares.set('doca', { x: DOCA.x0 - 0.7, z: DOCA.z, rumo: Math.PI / 2 });
   const obstaculos = [...OBSTACULOS, ...bancadas(contagens.build || 0).map((b) => ({ x0: b.x - b.escala, x1: b.x + b.escala, z0: b.z - 0.5 * b.escala, z1: b.z + 0.45 * b.escala }))];
@@ -148,6 +166,9 @@ export function criarPlanta(contagens = {}) {
   }
   return { lugares, ligada, obstaculos };
 }
+
+/** Lugar do agente da cena na planta: a vaga na sala de jogos, nenhum (foi embora) ou o assento na estação dele. */
+export const lugarDoAgente = (a) => (a.foi ? null : a.sala ? (a.sala.banco !== undefined ? `espera:${a.sala.banco}` : `jogos:${a.sala.n}`) : `${a.estacao}:${a.assento}`);
 
 /** Distância em passos de toda célula até o destino (guia da busca). */
 function distancias(planta, destino) {
@@ -214,6 +235,7 @@ export function criarMovimento({ reduzido = false } = {}) {
   function tracar(corpo, idLugar, agora) {
     const alvo = planta.lugares.get(idLugar);
     if (!alvo || alvo.acesso < 0 || !livreLugar(idLugar, corpo.chave)) return false;
+    // Quem vai embora não toma a porta para si: some ao chegar, e o próximo já pode estar a caminho.
     if (corpo.lugar === idLugar) { corpo.destino = null; return true; }
     const livre = livrePara(corpo.chave);
     const faixaLivre = (faixa, t) => faixa.every((c) => livre(c, t) && livre(c, t + 1));
@@ -241,7 +263,7 @@ export function criarMovimento({ reduzido = false } = {}) {
     pontos.push({ t: (fim + 1) * PASSO_MS, x: alvo.x, z: alvo.z });
     if (origem && corpo.lugar !== corpo.casa) corpo.solta = { lugar: corpo.lugar, t: inicio.t * PASSO_MS };
     largarLugares(corpo.chave, [corpo.lugar, corpo.casa]);
-    dono.set(idLugar, corpo.chave);
+    if (!corpo.embora) dono.set(idLugar, corpo.chave);
     Object.assign(corpo, { rota: pontos, lugar: null, vai: idLugar, destino: null, espera: 0 });
     return true;
   }
@@ -261,6 +283,7 @@ export function criarMovimento({ reduzido = false } = {}) {
       if (c.solta && agora >= c.solta.t) { if (dono.get(c.solta.lugar) === c.chave) dono.delete(c.solta.lugar); c.solta = null; }
       if (agora >= c.rota[c.rota.length - 1].t + 70) {
         if (c.carrinho) { api.remover(c.chave); ev.push({ tipo: 'sumiu', chave: c.chave, lugar: c.lugarFim }); return; }
+        if (c.embora && c.vai === c.embora) { sumir(c, agora, ev); return; }
         const chegou = c.vai; const depois = c.destino;
         assentar(c, chegou); c.destino = depois;
         ev.push({ tipo: 'chegou', chave: c.chave, lugar: chegou });
@@ -268,6 +291,12 @@ export function criarMovimento({ reduzido = false } = {}) {
         if (!c.missao && !depois) c.casa = chegou;
       }
     }
+  }
+
+  /** Quem foi embora passou pela porta: sai da planta e avisa onde (o palco encolhe a figura ali). */
+  function sumir(c, agora, ev) {
+    const l = planta.lugares.get(c.embora);
+    const pulou = !!c.some; api.remover(c.chave); ev.push({ tipo: 'saiu', chave: c.chave, lugar: c.embora, x: l.x, z: l.z, t: agora, ...(pulou ? { pulou } : {}) });
   }
 
   function decidir(c, t, agora) {
@@ -279,6 +308,11 @@ export function criarMovimento({ reduzido = false } = {}) {
       }
       // Sem passagem por muito tempo: entrega direto, em vez de deixar a caixa presa.
       if (!c.rota && ++c.espera > 60) c.some = true;
+      return;
+    }
+    if (c.embora) {
+      // Sem passagem por 20 s (porta tomada, gente no caminho): vai direto à porta, em vez de ficar plantado na sala.
+      if (!c.rota && !tracar(c, c.embora, agora) && ++c.espera > SAIDA_MAX / PASSO_MS) c.some = true;
       return;
     }
     const m = c.missao;
@@ -309,6 +343,8 @@ export function criarMovimento({ reduzido = false } = {}) {
         c.res.clear();
         if (c.carrinho) c.some = true;
         else if (c.lugar) { const l = planta.lugares.get(c.lugar); Object.assign(c, { x: l.x, z: l.z, rumo: l.rumo }); }
+        // Quem vai embora segue a mesma rota até a porta (as células não mudam de lugar): só refaz as reservas dela.
+        else if (c.embora && c.vai === c.embora) { for (const q of c.rota) if (q.c !== undefined) reservar(c, q.c, q.t / PASSO_MS); }
         else { const depois = c.destino; const fim = c.missao ? c.casa : c.vai; c.missao = null; assentar(c, fim); c.destino = depois; if (!depois) c.casa = fim; }
       }
       return true;
@@ -325,7 +361,7 @@ export function criarMovimento({ reduzido = false } = {}) {
       if (!id) return false;
       const c = corpos.get(chave) || { chave, res: new Set(), rumo: 0 };
       corpos.set(chave, c);
-      largarLugares(chave, []); c.casa = null; c.missao = null;
+      largarLugares(chave, []); c.casa = null; c.missao = null; c.embora = null; c.some = false;
       assentar(c, id); c.casa = id;
       if (id !== idLugar) c.destino = idLugar;
       else if (reduzido) for (const o of corpos.values()) if (o.destino && livreLugar(o.destino, o.chave)) api.colocar(o.chave, o.destino);
@@ -336,7 +372,7 @@ export function criarMovimento({ reduzido = false } = {}) {
       const c = corpos.get(chave);
       if (!c) return false;
       if (reduzido) return c.lugar === idLugar || api.colocar(chave, idLugar);
-      c.missao = null;
+      c.missao = null; c.embora = null; c.some = false; // desistiu de ir embora (a demanda voltou)
       if (c.lugar === idLugar || c.vai === idLugar) { c.destino = null; c.casa = c.lugar; return true; }
       Object.assign(c, { casa: null, destino: idLugar, espera: 0 });
       tracar(c, idLugar, agora);
@@ -347,6 +383,18 @@ export function criarMovimento({ reduzido = false } = {}) {
       const c = corpos.get(chave);
       if (!c?.lugar || reduzido || c.destino || c.missao) return false; // uma viagem por vez: a segunda o prenderia na esteira
       c.casa = c.lugar; c.missao = { pontos, ms, fase: 'indo' };
+      return true;
+    },
+    /**
+     * Vai embora pela porta (`idLugar`): anda até ela sem tomá-la para si e some ao chegar (evento 'saiu'). Com menos
+     * movimento, some na hora.
+     */
+    sair(chave, idLugar, agora) {
+      const c = corpos.get(chave);
+      if (!c || !planta.lugares.has(idLugar)) return false;
+      if (reduzido) { api.remover(chave); return true; }
+      Object.assign(c, { embora: idLugar, missao: null, casa: null, destino: null, espera: 0 });
+      if (c.lugar === idLugar) c.some = true; else tracar(c, idLugar, agora);
       return true;
     },
     /** Agente novo: entra por um lugar livre e anda até o dele. */
@@ -370,10 +418,11 @@ export function criarMovimento({ reduzido = false } = {}) {
       return c && { x: c.x, z: c.z, y: alturaEm(c.x, c.z), rumo: c.rumo, andando: !!c.rota, lugar: c.lugar, visivel: !c.carrinho || !!c.rota };
     },
     /** Há alguém andando ou querendo andar? Sem isso o palco não precisa de quadro. */
-    ativo: () => !reduzido && [...corpos.values()].some((c) => c.rota || c.destino || c.missao || c.carrinho),
+    ativo: () => !reduzido && [...corpos.values()].some((c) => c.rota || c.destino || c.missao || c.carrinho || c.embora),
     passo(agora) {
       const ev = []; const t = tique(agora); const novo = t !== ultimoTique; ultimoTique = t;
       for (const c of [...corpos.values()]) {
+        if (c.some && c.embora) { sumir(c, agora, ev); continue; }
         if (c.some) { api.remover(c.chave); ev.push({ tipo: 'sumiu', chave: c.chave, lugar: c.lugarFim }); continue; }
         if (novo) soltar(c, 0, t - 1);
         andar(c, agora, ev);

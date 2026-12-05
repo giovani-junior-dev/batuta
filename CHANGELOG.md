@@ -2,6 +2,13 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.45.0] - 2026-12-04
+
+### Adicionado
+- **Sala de jogos na Fábrica.** Quem termina não fica parado na mesa: depois do confete, levanta e vai jogar sinuca, ping-pong ou totó em dupla (torcida e banco quando a sala enche). Quando a demanda termina, todos saem pela porta; se ela reabrir, quem ia embora volta.
+- **Dev espera o veredito.** O dev que entregou fica na mesa com a ampulheta, "aguardando revisão", e só vai jogar depois que a revisão aprova. Se ela devolver trabalho para ele, volta a trabalhar.
+- **Painel Time explicado.** Cada campo de revisão e de motor reserva ganhou uma explicação curta: o enxame é só da revisão (nunca do build), lentes e limites ficam desabilitados quando não contam.
+
 ## [0.44.0] - 2026-12-04
 
 ### Adicionado

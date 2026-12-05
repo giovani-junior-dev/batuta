@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { criarLaco } from '../plugin/estudio/public/fabrica/laco.js';
-import { CELULA, ESTACOES, PASSO_MS, ZONAS, alturaEm, assentosDe, bancadas, criarMovimento, criarPlanta, interpolar, roteiro } from '../plugin/estudio/public/fabrica/movimento.js';
+import { CELULA, ESTACOES, PASSO_MS, VAGAS_SALA, ZONAS, alturaEm, assentosDe, bancadas, criarMovimento, criarPlanta, interpolar, roteiro } from '../plugin/estudio/public/fabrica/movimento.js';
 
 /** Relógio falso: 60 Hz. */
 function relogioFalso() {
@@ -349,4 +349,164 @@ test('three: gzip, sem gzip e revalidação pela versão', { timeout: 60000 }, a
     assert.equal(de.status, 304); assert.equal(de.corpo.length, 0);
     assert.equal((await pedir({ 'if-none-match': '"outra"' })).status, 200);
   } finally { e.fechar(); }
+});
+
+// ---- Sala de jogos (f13)
+test('sala de jogos: zona própria na fileira de baixo, sem invadir as outras, com 6 vagas de jogo e torcida', () => {
+  const j = ZONAS.jogos; assert.ok(j, 'zona existe'); assert.ok(ESTACOES.includes('jogos'));
+  for (const [id, z] of Object.entries(ZONAS)) if (id !== 'jogos') assert.ok(z.x1 <= j.x0 || z.x0 >= j.x1 || z.z1 <= j.z0 || z.z0 >= j.z1, `não cruza ${id}`);
+  assert.ok(j.z0 >= 1.7, 'o corredor central fica livre');
+  const a = assentosDe('jogos', 10); assert.equal(a.length, 10);
+  for (const s of a) assert.ok(s.x > j.x0 && s.x < j.x1 && s.z > j.z0 && s.z < j.z1, `vaga ${s.x},${s.z} dentro da sala`);
+  // Duplas frente a frente: as duas vagas de cada jogo se olham.
+  for (let m = 0; m < 3; m++) { const [p, q] = [a[2 * m], a[2 * m + 1]]; const f = (s) => ({ x: Math.sin(s.rumo), z: Math.cos(s.rumo) }); assert.ok(f(p).x * (q.x - p.x) + f(p).z * (q.z - p.z) > 0.5, `jogo ${m}: A olha B`); assert.ok(f(q).x * (p.x - q.x) + f(q).z * (p.z - q.z) > 0.5, `jogo ${m}: B olha A`); }
+});
+
+test('sala de jogos: toda vaga de jogo, torcida e espera tem acesso ligado ao corredor, longe das outras', () => {
+  const p = criarPlanta({ build: 4, jogos: 10 });
+  const l = [...p.lugares].filter(([id]) => id.startsWith('jogos:') || id.startsWith('espera:'));
+  assert.equal(l.filter(([id]) => id.startsWith('espera:')).length, 8, 'as 8 vagas de espera continuam');
+  for (const [id, a] of l) { assert.ok(a.acesso >= 0, `acesso de ${id}`); assert.ok(p.ligada[a.acesso], id); }
+  const todos = [...p.lugares];
+  for (const [ia, a] of l) for (const [ib, b] of todos) if (ia !== ib) assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 0.85, `${ia} e ${ib}`);
+});
+
+test('sala de jogos: da mesa à sala e da sala à porta, sem atravessar móvel; quem sai não segura a porta', () => {
+  const mov = criarMovimento(); mov.definirEstacoes({ build: 4, revisao: 1, jogos: 6 });
+  ['a', 'b', 'c', 'd'].forEach((k, i) => { mov.colocar(k, `build:${i}`); mov.ir(k, `jogos:${i}`, 0); });
+  let r = simular(mov, 60000, 0, () => {
+    for (const k of mov.chaves()) { const p = mov.posicao(k); assert.ok(!mov.planta.obstaculos.some((o) => p.x > o.x0 + 0.1 && p.x < o.x1 - 0.1 && p.z > o.z0 + 0.1 && p.z < o.z1 - 0.1) || Math.hypot(p.x - 14.9, p.z + 5) < 1.6, `${k} atravessou em ${p.x.toFixed(2)}, ${p.z.toFixed(2)}`); }
+  });
+  ['a', 'b', 'c', 'd'].forEach((k, i) => assert.equal(mov.posicao(k).lugar, `jogos:${i}`));
+  assert.ok(r.menor > 0.75, `menor distância ${r.menor.toFixed(2)}`);
+  // Os quatro saem juntos: ninguém espera o outro chegar à porta, e cada um some só ao passar por ela.
+  ['a', 'b', 'c', 'd'].forEach((k) => assert.equal(mov.sair(k, 'porta', r.t), true));
+  const porta = mov.planta.lugares.get('porta'); const saidas = []; const t0 = r.t;
+  r = simular(mov, 60000, r.t);
+  for (const e of r.ev.filter((x) => x.tipo === 'saiu')) { saidas.push(e); assert.ok(Math.hypot(e.x - porta.x, e.z - porta.z) < 0.5, `${e.chave} sumiu longe da porta`); }
+  assert.deepEqual(saidas.map((e) => e.chave).sort(), ['a', 'b', 'c', 'd']);
+  assert.equal(mov.chaves().length, 0); assert.ok(r.menor > 0.75, `menor distância na saída ${r.menor.toFixed(2)}`);
+  assert.ok(Math.max(...r.ev.filter((x) => x.tipo === 'saiu').map((e) => e.t)) - t0 < 15000, 'todos saem andando juntos, em menos de 15 s');
+  assert.ok(saidas.every((e) => !e.pulou), 'ninguém precisou do atalho dos 20 s'); assert.ok(r.ev.find((x) => x.tipo === 'saiu' && x.chave === 'a'), 'a');
+});
+
+test('sala de jogos: quem não acha passagem por 20 s não fica plantado: vai direto à porta e sai por ela', () => {
+  const mov = criarMovimento(); mov.definirEstacoes({ build: 1, jogos: 2 });
+  mov.colocar('a', 'jogos:0');
+  // Um corpo parado na porta, que nunca sai, tranca a passagem final.
+  mov.colocar('trava', 'porta');
+  mov.sair('a', 'porta', 0);
+  const r = simular(mov, 26000, 0);
+  const e = r.ev.find((x) => x.tipo === 'saiu' && x.chave === 'a'); assert.ok(e, 'saiu');
+  const porta = mov.planta.lugares.get('porta'); assert.ok(Math.hypot(e.x - porta.x, e.z - porta.z) < 0.5, 'sumiu na porta'); assert.equal(e.pulou, true, 'pelo atalho');
+  assert.ok(e.t >= 19000, `não antes dos 20 s (${e.t})`);
+});
+
+test('sala de jogos com movimento reduzido: aparece direto na sala, e quem sai some sem andar', () => {
+  const mov = criarMovimento({ reduzido: true }); mov.definirEstacoes({ build: 1, jogos: 2 });
+  mov.colocar('a', 'build:0'); mov.ir('a', 'jogos:1', 0);
+  assert.equal(mov.posicao('a').lugar, 'jogos:1'); assert.equal(mov.ativo(), false);
+  assert.equal(mov.sair('a', 'porta', 0), true); assert.equal(mov.tem('a'), false);
+});
+
+const comSala = (a, n, jogo) => ({ ...a, status: 'entregou', sala: { n, jogo, lado: n % 2 } });
+test('sala de jogos na equipe: confete na mesa, um tempo parado, depois levanta e vai jogar; a bancada fica', async () => {
+  const { equipe, mov } = await montar();
+  equipe.atualizar(cenaCom(TIME), 0); let t = rodar(equipe, 300, 0);
+  const jogando = TIME.map((a) => (a.chave === 'reviewer' ? comSala(a, 0, 'sinuca') : a));
+  equipe.atualizar(cenaCom(jogando), t);
+  t = rodar(equipe, 1200, t);
+  assert.equal(mov.posicao('reviewer').lugar, 'revisao:0', 'ainda na mesa durante o confete');
+  t = rodar(equipe, 30000, t);
+  assert.equal(mov.posicao('reviewer').lugar, 'jogos:0'); assert.equal(mov.contagens.revisao, 1, 'a mesa continua');
+  assert.equal(mov.contagens.build, 2);
+  // Dev com caixa: leva a caixa à esteira primeiro e só depois vai à sala.
+  const dev = jogando.map((a) => (a.chave === 'dev-1' ? comSala(a, 1, 'sinuca') : a));
+  equipe.atualizar(cenaCom(dev, [{ id: 'e', de: 'dev-1', para: 'integracao', tipo: 'entrega' }]), t);
+  let naEsteira = false; t = rodar(equipe, 60000, t, () => { naEsteira ||= equipe.caixaNaEsteira; });
+  assert.ok(naEsteira, 'levou a caixa à esteira'); assert.equal(mov.posicao('dev-1').lugar, 'jogos:1'); assert.equal(mov.contagens.build, 2);
+  // Voltou a trabalhar (gaps): anda de volta à bancada.
+  equipe.atualizar(cenaCom(jogando.map((a) => (a.chave === 'reviewer' ? { ...a, status: 'trabalhando', sala: undefined } : a))), t);
+  rodar(equipe, 30000, t); assert.equal(mov.posicao('reviewer').lugar, 'revisao:0');
+});
+
+test('fim da demanda: quem foi embora anda até a porta e some nela; a fábrica só para depois que o último sai', async () => {
+  const { equipe, mov } = await montar();
+  const jogando = TIME.map((a) => (a.chave === 'reviewer' ? comSala(a, 0, 'sinuca') : a.chave === 'dev-2' ? comSala(a, 1, 'sinuca') : a));
+  equipe.atualizar(cenaCom(jogando), 0); let t = rodar(equipe, 300, 0);
+  assert.equal(mov.posicao('reviewer').lugar, 'jogos:0', 'primeira cena: já na sala, sem caminhar');
+  const foi = (a) => (['dev-1', 'dev-2', 'reviewer'].includes(a.chave) ? { ...a, sala: undefined, foi: true } : a);
+  const fim = cenaCom(TIME.map(foi), [], { parada: true });
+  equipe.atualizar(fim, t);
+  assert.equal(equipe.parada, false, 'segura a parada enquanto alguém sai'); assert.equal(equipe.ativo, true); assert.equal(equipe.saindo, 3, 'três indo embora');
+  const porta = mov.planta.lugares.get('porta'); const ultimo = {};
+  t = rodar(equipe, 1000, t); equipe.atualizar(fim, t); // cena repetida não corta a saída
+  t = rodar(equipe, 60000, t, () => { for (const k of ['dev-1', 'dev-2', 'reviewer']) { const p = equipe.pontos(k); if (p) ultimo[k] = p.pe.clone(); } });
+  for (const k of ['dev-1', 'dev-2', 'reviewer']) { assert.ok(ultimo[k], k); assert.ok(Math.hypot(ultimo[k].x - porta.x, ultimo[k].z - porta.z) < 0.6, `${k} sumiu longe da porta`); }
+  assert.deepEqual(equipe.chaves().sort(), ['hub', 'orq']); assert.equal(equipe.parada, true); assert.equal(equipe.ativo, false); assert.equal(equipe.saindo, 0);
+  equipe.atualizar(fim, t); assert.deepEqual(equipe.chaves().sort(), ['hub', 'orq'], 'quem foi não volta');
+});
+
+test('fim da demanda ao abrir e com movimento reduzido: ninguém anda; quem foi não aparece, quem joga aparece na sala', async () => {
+  const foi = TIME.map((a) => (a.chave === 'dev-1' ? { ...a, foi: true } : a));
+  const { equipe } = await montar(); equipe.atualizar(cenaCom(foi, [], { parada: true }), 0); rodar(equipe, 100, 0);
+  assert.equal(equipe.chaves().includes('dev-1'), false);
+  const r = await montar({ reduzido: true });
+  r.equipe.atualizar(cenaCom(TIME), 0); rodar(r.equipe, 100, 0);
+  r.equipe.atualizar(cenaCom(TIME.map((a) => (a.chave === 'dev-1' ? comSala(a, 0, 'sinuca') : a))), 200);
+  assert.equal(r.mov.posicao('dev-1').lugar, 'jogos:0'); assert.equal(r.mov.ativo(), false);
+  r.equipe.atualizar(cenaCom(foi), 300); rodar(r.equipe, 100, 300);
+  assert.equal(r.equipe.chaves().includes('dev-1'), false); assert.equal(r.equipe.ativo, false);
+});
+
+test('sala de jogos: na sinuca o taco aparece e a prancheta do reviewer fica guardada; na torcida não há taco nem raquete', async () => {
+  const { equipe } = await montar();
+  const vistos = (chave) => { const p = equipe.pontos(chave).pe; const raiz = equipe.grupo.children.find((o) => o.isGroup && Math.hypot(o.position.x - p.x, o.position.z - p.z) < 1e-6 && o.children.length); const n = new Set(); raiz.traverse((o) => { if (o.isMesh && o.visible && o.name) n.add(o.name); }); return n; };
+  const cena = TIME.map((a) => (a.chave === 'reviewer' ? comSala(a, 0, 'sinuca') : a.chave === 'dev-1' ? comSala(a, 6, 'torcida') : a));
+  equipe.atualizar(cenaCom(cena), 0); rodar(equipe, 300, 0);
+  const r = vistos('reviewer'); assert.ok(r.has('taco')); assert.ok(!r.has('raquete')); assert.ok(!r.has('objeto'), 'prancheta guardada');
+  const d = vistos('dev-1'); assert.ok(!d.has('taco') && !d.has('raquete'));
+});
+
+test('F1: a demanda volta a viver no meio da saída: quem ia embora desiste e volta à sala ou à bancada', async () => {
+  const foi = (a) => (['dev-1', 'dev-2', 'reviewer'].includes(a.chave) ? { ...a, sala: undefined, foi: true } : a);
+  const jog = TIME.map((a) => (a.chave === 'reviewer' ? comSala(a, 0, 'sinuca') : a));
+  for (const [nome, volta, lugar] of [['S1', jog, 'jogos:0'], ['S2', TIME.map((a) => (a.chave === 'reviewer' ? { ...a, status: 'trabalhando' } : a)), 'revisao:0']]) {
+    const { equipe, mov } = await montar();
+    equipe.atualizar(cenaCom(jog), 0); let t = rodar(equipe, 300, 0);
+    equipe.atualizar(cenaCom(TIME.map(foi)), t); t = rodar(equipe, 1500, t);
+    equipe.atualizar(cenaCom(volta), t); t = rodar(equipe, 60000, t);
+    assert.ok(equipe.chaves().includes('reviewer'), `${nome}: figura presente`); assert.equal(mov.posicao('reviewer')?.lugar, lugar, nome);
+    equipe.atualizar(cenaCom(volta, [], { parada: true }), t); rodar(equipe, 300, t);
+    assert.equal(equipe.parada, true, `${nome}: a parada não fica presa`);
+  }
+});
+
+test('F4: 19 na sala (14 nas vagas da sala e 5 no banco da espera): todos chegam, cada lugar tem acesso e ninguém se encosta', () => {
+  // 16 devs, reviewer, tester e document: 19 que terminaram.
+  const p = criarPlanta({ build: 16, revisao: 1, e2e: 1, docs: 1, jogos: VAGAS_SALA });
+  for (let i = 0; i < VAGAS_SALA; i++) { const l = p.lugares.get(`jogos:${i}`); assert.ok(l && l.acesso >= 0 && p.ligada[l.acesso], `jogos:${i}`); }
+  const mov = criarMovimento(); mov.definirEstacoes({ build: 16, revisao: 1, e2e: 1, docs: 1, jogos: VAGAS_SALA });
+  const origens = [...Array.from({ length: 16 }, (_, i) => `build:${i}`), 'revisao:0', 'e2e:0', 'docs:0'];
+  const destinos = [...Array.from({ length: VAGAS_SALA }, (_, i) => `jogos:${i}`), ...Array.from({ length: 5 }, (_, i) => `espera:${i}`)];
+  destinos.forEach((d, i) => { mov.colocar(`d${i}`, origens[i]); mov.ir(`d${i}`, d, 0); });
+  const r = simular(mov, 150000, 0);
+  destinos.forEach((d, i) => assert.equal(mov.posicao(`d${i}`).lugar, d, `d${i}`));
+  assert.ok(r.menor > 0.75, `menor distância ${r.menor.toFixed(2)}`);
+});
+
+test('dev espera o veredito: aguardando revisão fica na mesa sem confete; a revisão aprova e ele vai à sala com confete; reprova e volta a trabalhar', async () => {
+  const { equipe, mov } = await montar();
+  equipe.atualizar(cenaCom(TIME.map((a) => (a.chave === 'dev-1' ? { ...a, status: 'trabalhando' } : a))), 0); let t = rodar(equipe, 300, 0);
+  equipe.atualizar(cenaCom(TIME.map((a) => (a.chave === 'dev-1' ? { ...a, status: 'aguardando_revisao' } : a))), t);
+  assert.equal(equipe.momentos, 0, 'sem confete enquanto espera'); t = rodar(equipe, 20000, t);
+  assert.equal(mov.posicao('dev-1').lugar, 'build:0', 'fica na mesa');
+  const alto = (k) => { const p = equipe.pontos(k); return p.topo.y - p.pe.y; }; assert.ok(alto('dev-1') - alto('dev-2') > 0.5, 'com sinal (ampulheta) acima da cabeça; o dev-2, ocioso na mesa ao lado, não tem');
+  equipe.atualizar(cenaCom(TIME.map((a) => (a.chave === 'dev-1' ? comSala(a, 0, 'sinuca') : a))), t);
+  assert.equal(equipe.momentos, 1, 'confete quando a revisão aprova'); t = rodar(equipe, 30000, t);
+  assert.equal(mov.posicao('dev-1').lugar, 'jogos:0');
+  // Outra rodada: reprovado com gap para ele, volta a trabalhar na bancada.
+  equipe.atualizar(cenaCom(TIME.map((a) => (a.chave === 'dev-1' ? { ...a, status: 'aguardando_revisao' } : a))), t); t = rodar(equipe, 30000, t);
+  equipe.atualizar(cenaCom(TIME.map((a) => (a.chave === 'dev-1' ? { ...a, status: 'trabalhando' } : a))), t); rodar(equipe, 30000, t);
+  assert.equal(mov.posicao('dev-1').lugar, 'build:0');
 });

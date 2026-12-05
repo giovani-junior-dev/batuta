@@ -2,13 +2,15 @@
 // rack de integração; devs, reviewer, tester e document são pessoas de proporção humana, articuladas no cotovelo e no
 // joelho, com rosto, cabelo, pele e roupa variando por agente e por papel. Cada um posa por status (digitando, pensando, andando, parado, bloqueado, esperando, concluído, falhou),
 // com sinal acima da cabeça, anel no chão e, na virada para entregue ou falhou, confete ou fumaça.
-import { DOCA, ESTACOES, ESTEIRA, MESA_REVISAO, bancadas, roteiro } from './movimento.js';
+import { DOCA, ESTACOES, ESTEIRA, MESA_REVISAO, bancadas, lugarDoAgente, roteiro } from './movimento.js';
 import { ASSENTO, TAMPO, criarCaixa, criarMontador } from './mundo.js';
 import { moldarMascote, VOXEL } from './mascote.js';
 
 const TAM = 1.5; // gente maior que a escala do escritório, para ler de longe
 export const ALTURA = 1.72 * TAM;
 const EM_LACO = new Set(['trabalhando', 'pensando', 'esperando_voce']);
+const CONFETE_MS = 1800; // quem entrega fica na mesa enquanto o confete cai, e só então levanta para ir jogar
+const SAIR = 'porta'; // por onde quem terminou vai embora
 const motorDe = (a) => { const m = `${a.motor || ''}`.toLowerCase(); return a.chave === 'hub' || a.papel === 'hub' ? 'hub' : /claude/.test(m) ? 'claude' : /opencode/.test(m) ? 'opencode' : /agy|antigravity/.test(m) ? 'agy' : 'hub'; };
 const papelDe = (a) => (a.chave === 'orq' ? 'orq' : a.chave === 'hub' ? 'hub' : /^dev/.test(a.papel || a.chave) ? 'dev' : a.papel || a.chave);
 
@@ -182,6 +184,10 @@ export function moldarPessoa(THREE, p, papel, look, cracha) {
   if (papel === 'document') { e.caixa(0.24, 0.32, 0.05, p.acento, { x: -0.07, y: -0.02, z: 0.062, r: 0.014 }); e.caixa(0.215, 0.3, 0.054, p.papel, { x: -0.058, y: -0.02, z: 0.062, r: 0.005 }); }
   if (!d.vazio) r.maoD = d.montar();
   if (!e.vazio) r.maoE = e.montar();
+  // Taco (sinuca) e raquete (ping-pong), na mão direita. Com o antebraço na vertical, o z da mão aponta para a frente:
+  // o taco sai para a frente, rumo à mesa; a raquete continua o antebraço.
+  const tc = m(); tc.cil(0.012, 0.022, 1.1, p.madeira, { z: 0.38, rx: Math.PI / 2, lados: 8 }); tc.cil(0.013, 0.013, 0.03, p.creme, { z: 0.945, rx: Math.PI / 2, lados: 8 }); r.taco = tc.montar();
+  const rq = m(); rq.cil(0.016, 0.016, 0.1, p.madeira, { y: -0.03, lados: 8 }); rq.cil(0.085, 0.085, 0.012, C('#c0392b'), { y: -0.15, rx: Math.PI / 2, lados: 18 }); r.raquete = rq.montar();
   // Caneca: de pé no mundo com o antebraço erguido de quem está parado (a pose "ocioso").
   const k = m(); const emPe = new THREE.Matrix4().makeRotationX(1.92).setPosition(0.035, -0.015, 0.045);
   k.cil(0.045, 0.039, 0.1, p.creme, { lados: 14, pai: emPe }); k.cil(0.037, 0.037, 0.004, C('#3b2416'), { y: 0.049, lados: 12, pai: emPe }); k.anel(0.027, 0.009, p.creme, { x: 0.05, lados: 10, pai: emPe }); r.caneca = k.montar();
@@ -201,7 +207,8 @@ function moldarRack(THREE, p) {
 function sinal(THREE, status, por) {
   const m = criarMontador(THREE); const c = new THREE.Color('#ffffff');
   const parou = status === 'bloqueado' || status === 'falhou';
-  if (parou && por === 'cota') { m.por(new THREE.ConeGeometry(0.13, 0.17, 12), c, { y: 0.09, rx: Math.PI }); m.por(new THREE.ConeGeometry(0.13, 0.17, 12), c, { y: -0.09 }); m.caixa(0.32, 0.04, 0.06, c, { y: 0.19, r: 0.015 }); m.caixa(0.32, 0.04, 0.06, c, { y: -0.19, r: 0.015 }); }
+  if (status === 'aguardando_revisao') { m.por(new THREE.ConeGeometry(0.13, 0.17, 12), c, { y: 0.09, rx: Math.PI }); m.por(new THREE.ConeGeometry(0.13, 0.17, 12), c, { y: -0.09 }); m.caixa(0.32, 0.04, 0.06, c, { y: 0.19, r: 0.015 }); m.caixa(0.32, 0.04, 0.06, c, { y: -0.19, r: 0.015 }); } // ampulheta: espera o veredito
+  else if (parou && por === 'cota') { m.por(new THREE.ConeGeometry(0.13, 0.17, 12), c, { y: 0.09, rx: Math.PI }); m.por(new THREE.ConeGeometry(0.13, 0.17, 12), c, { y: -0.09 }); m.caixa(0.32, 0.04, 0.06, c, { y: 0.19, r: 0.015 }); m.caixa(0.32, 0.04, 0.06, c, { y: -0.19, r: 0.015 }); }
   else if (parou && por === 'permissao') { m.caixa(0.3, 0.24, 0.1, c, { y: -0.06, r: 0.03 }); m.anel(0.09, 0.03, c, { y: 0.08, arco: Math.PI, lados: 16 }); }
   else if (parou && por === 'pergunta') { m.anel(0.1, 0.035, c, { y: 0.12, arco: Math.PI * 1.35, rz: -0.6, lados: 18 }); m.caixa(0.06, 0.1, 0.06, c, { y: -0.04, r: 0.02 }); m.bola(0.045, c, { y: -0.17, lados: 10 }); }
   else if (parou && por === 'infra') { m.caixa(0.26, 0.07, 0.07, c, { rz: 0.78, r: 0.025 }); m.anel(0.07, 0.03, c, { x: 0.12, y: 0.12, arco: Math.PI * 1.5, lados: 14 }); m.anel(0.07, 0.03, c, { x: -0.12, y: -0.12, arco: Math.PI * 1.5, rz: Math.PI, lados: 14 }); }
@@ -237,8 +244,10 @@ export function pose(f, t) {
   else if (status === 'esperando_voce') { const a = Math.sin(t * 5.5); r = { ...r, dx: -2.7, dz: 0.32 + a * 0.16, cd: 0.55 + a * 0.4, ex: 0.08, ez: -0.16, cx: -0.14, y: Math.max(0, a) * 0.022, gz: a * 0.02 }; } // acena
   else if (status === 'bloqueado') r = { ...r, dx: -0.72, dz: -0.52, cd: 1.75, ex: -0.72, ez: 0.52, ce: 1.75, cx: 0.08, gz: 0.03 }; // braços cruzados
   else if (status === 'falhou') r = { ...r, dx: -1.02, dz: -0.3, cd: 2.25, ex: 0.08, ez: -0.06, ce: 0.1, cx: 0.44, inc: 0.2, jd: 0.16, je: 0.16 }; // mão na testa, joelhos frouxos
+  else if (status === 'aguardando_revisao') r = { ...r, dx: -2.6, dz: 0.55, cd: 2.25, ex: -2.6, ez: -0.55, ce: 2.25, cx: -0.12, inc: -0.05 }; // mãos atrás da cabeça, esperando o veredito
   else if (status === 'entregou') r = { ...r, dx: -2.85, dz: 0.28, cd: 0.4, ex: 0.22, ez: -0.5, ce: 0.95, cx: -0.16 }; // punho no ar, mão na cintura
   else r = { ...r, dx: -0.42, dz: -0.06, cd: 1.5, ex: 0.05, ez: -0.11, ce: 0.2, cx: 0.04, gz: 0.025, pd: 0.03, jd: 0.1 }; // parado, com a caneca, o peso numa perna
+  if (f.jogo && !andando) r = jogar(r, f, t);
   if (sentado) r = { ...r, pd: -1.5, pe: -1.5, jd: 1.5, je: 1.5, y: r.y * 0.3 - SENTADO, inc: Math.min(r.inc, 0.1), gz: 0, gy: status === 'trabalhando' ? -0.22 : 0 };
   if (andando) {
     // Passo: a perna que vem para a frente dobra o joelho; os braços balançam ao contrário, com o cotovelo solto.
@@ -251,6 +260,32 @@ export function pose(f, t) {
   // Pisca só quando há quadros correndo (senão congelaria de olho fechado).
   if ((EM_LACO.has(status) || andando) && (t + f.fase * 0.9) % 3.7 < 0.13) r.olhos = 0.1;
   return r;
+}
+
+/** Vez de quem joga sinuca: alterna a cada 3,2 s (no relógio parado, o lado 0 tacando e o 1 esperando). */
+const vezNaSinuca = (lado, t) => Math.floor((t + 0.6) / 3.2) % 2 === lado;
+/**
+ * Pose na sala de jogos, por jogo: sinuca (inclinado sobre a mesa, o taco recua e avança; quem espera fica em pé com o
+ * taco), ping-pong (base baixa, raquete batendo de um lado e do outro), totó (as duas mãos nas barras, girando) e torcida
+ * (bate palmas).
+ */
+function jogar(r, f, t) {
+  const lado = f.lado || 0; const fase = f.fase || 0;
+  if (f.jogo === 'sinuca') {
+    if (!vezNaSinuca(lado, t)) { const o = Math.sin(t * 0.9 + fase); return { ...r, dx: -0.35, dz: -0.15, cd: 1.45 + o * 0.04, ex: -0.3, ez: 0.15, ce: 1.5, cx: 0.05, cy: o * 0.15, inc: 0, gy: 0, gz: 0.02, pd: 0, pe: 0.05, jd: 0.05, je: 0.1 }; }
+    const s = Math.sin(t * 3.4 + fase); // o taco recua e avança antes da tacada
+    return { ...r, inc: 0.75, dx: 0.55 + s * 0.08, dz: -0.05, cd: 1.3 + s * 0.3, ex: -1.55, ez: 0.15, ce: 0.45, cx: -0.4, cy: 0, gy: 0, gz: 0, pd: -0.3, pe: 0.15, jd: 0.3, je: 0.12 };
+  }
+  if (f.jogo === 'pingpong') {
+    const s = Math.sin(t * 5.2 + lado * Math.PI);
+    return { ...r, inc: 0.25, pd: -0.35, pe: -0.35, jd: 0.6, je: 0.6, dx: -0.55 + s * 0.45, dz: -0.2 - s * 0.25, cd: 1 + s * 0.2, ex: -0.5, ez: 0.25, ce: 1.1, gy: s * 0.25, gz: 0, cx: 0.05, cy: 0 };
+  }
+  if (f.jogo === 'toto') {
+    const s = Math.sin(t * 9 + fase + lado);
+    return { ...r, inc: 0.3, dx: -0.45, dz: -0.05, cd: 1 + s * 0.15, ex: -0.45, ez: 0.05, ce: 1 - s * 0.15, gy: s * 0.08, gz: 0, pd: -0.15, pe: -0.15, jd: 0.3, je: 0.3, cx: 0.25, cy: 0 };
+  }
+  const c = Math.max(0, Math.sin(t * 7 + fase)); // torcida: palmas
+  return { ...r, dx: -0.85, dz: -0.1 - c * 0.25, cd: 1.35, ex: -0.85, ez: 0.1 + c * 0.25, ce: 1.35, cx: -0.05, cy: 0, inc: 0, gz: 0 };
 }
 
 /**
@@ -276,7 +311,7 @@ export function criarEquipe(THREE, { paleta: p, mov, reduzido = false, azimute: 
   const grupo = new THREE.Group(); const lixo = []; const guardar = (x) => { lixo.push(x); return x; };
   const matCorpo = guardar(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }));
   const matLed = guardar(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
-  const CORES = { trabalhando: p.verde, pensando: p.destaque, esperando_voce: p.espera, bloqueado: p.vermelho, falhou: p.vermelho, entregou: p.verde, ocioso: p.mut };
+  const CORES = { trabalhando: p.verde, pensando: p.destaque, esperando_voce: p.espera, bloqueado: p.vermelho, falhou: p.vermelho, entregou: p.verde, aguardando_revisao: p.verde.clone().lerp(p.destaque, 0.55), ocioso: p.mut };
   const sinais = new Map(); const aneis = {};
   // Sombra de contato: um disco escuro que some para a borda, sob cada figura (a sombra do sol é larga e suave demais para prender o pé ao chão).
   const geoSombra = guardar(new THREE.CircleGeometry(0.5, 24)); geoSombra.rotateX(-Math.PI / 2);
@@ -337,8 +372,12 @@ export function criarEquipe(THREE, { paleta: p, mov, reduzido = false, azimute: 
       [f.pd, f.pe] = [-1, 1].map((l) => nomeada('coxa', g.coxa, f.bacia, l * M.pernas, 0, 0));
       [f.jd, f.je] = [f.pd, f.pe].map((c) => nomeada('canela', g.canela, c, 0, M.joelho - M.quadril, 0));
       const mao = -M.antebraco - 0.036;
-      if (g.maoD) peca(g.maoD, f.ad, 0, mao, 0); if (g.maoE) peca(g.maoE, f.ae, 0, mao, 0);
+      // O que o papel leva nas mãos (prancheta, celular, livro) fica guardado enquanto joga.
+      f.objetos = [g.maoD && peca(g.maoD, f.ad, 0, mao, 0), g.maoE && peca(g.maoE, f.ae, 0, mao, 0)].filter(Boolean); for (const o of f.objetos) o.name = 'objeto';
       f.caneca = peca(g.caneca, f.ad, 0, mao, 0); f.caneca.visible = false;
+      // Taco e raquete num cotovelo à parte, que acompanha o antebraço: não entram na medida da mão de quem digita.
+      f.pega = new THREE.Group(); f.pega.position.y = -M.braco; f.bd.add(f.pega);
+      f.taco = Object.assign(peca(g.taco, f.pega, 0, mao, 0), { name: 'taco', visible: false }); f.raquete = Object.assign(peca(g.raquete, f.pega, 0, mao, 0), { name: 'raquete', visible: false });
     }
     f.sinal = new THREE.Mesh(geoDisco, matSel); f.sinal.visible = false; grupo.add(f.sinal);
     f.sombra = new THREE.Mesh(geoSombra, matSombra); grupo.add(f.sombra);
@@ -404,7 +443,7 @@ export function criarEquipe(THREE, { paleta: p, mov, reduzido = false, azimute: 
     return l ? { x: l.x + Math.sin(l.rumo) * 0.5, y: 1, z: l.z + Math.cos(l.rumo) * 0.5 } : null;
   }
   function novaCaixa(c, cena) {
-    const alvoDe = (ref) => { const a = cena.agentes.find((x) => x.chave === ref); return a ? `${a.estacao}:${a.assento}` : null; };
+    const alvoDe = (ref) => { const a = cena.agentes.find((x) => x.chave === ref); return a ? lugarDoAgente(a) : null; };
     const lugarDe = (ref, ponta) => {
       const atual = ponta === 'de' && mov.tem(ref) ? mov.posicao(ref).lugar : null;
       const id = atual && !atual.startsWith('espera:') && !atual.startsWith('carga:') ? atual : alvoDe(ref) || (ESTACOES.includes(ref) ? { entrada: 'porta', entrega: 'doca', integracao: 'carga:2' }[ref] || `${ref}:0` : null);
@@ -423,9 +462,9 @@ export function criarEquipe(THREE, { paleta: p, mov, reduzido = false, azimute: 
     c.t += dt;
     if (s.tipo === 'levar') {
       const f = figuras.get(s.chave);
-      if (!c.comecou) { c.comecou = true; if (!f || !mov.missao(s.chave, ['carga:0', 'carga:1', 'carga:2'], agora)) { if (f?.pendente) { mov.ir(s.chave, f.pendente, agora); f.pendente = null; } seguir(c); return true; } f.levando = c; }
+      if (!c.comecou) { c.comecou = true; if (!f || !mov.missao(s.chave, ['carga:0', 'carga:1', 'carga:2'], agora)) { if (f?.pendente) despachar(s.chave, f, agora); seguir(c); return true; } f.levando = c; }
       const ch = eventos.find((e) => e.tipo === 'chegou' && e.chave === s.chave && e.lugar.startsWith('carga:'));
-      if (ch || c.t > 30000 || !f || f.levando !== c) { if (f?.levando === c) { f.levando = null; if (f.pendente) { mov.ir(s.chave, f.pendente, agora); f.pendente = null; } } const l = lugarXZ(ch?.lugar || 'carga:1'); porEm(c, l.x, ESTEIRA.y + 0.24, ESTEIRA.z); seguir(c); }
+      if (ch || c.t > 30000 || !f || f.levando !== c) { if (f?.levando === c) { f.levando = null; if (f.pendente) despachar(s.chave, f, agora); } const l = lugarXZ(ch?.lugar || 'carga:1'); porEm(c, l.x, ESTEIRA.y + 0.24, ESTEIRA.z); seguir(c); }
       else { const r = f.raiz; porEm(c, r.position.x + Math.sin(f.rumo) * 0.6, r.position.y + 1.05, r.position.z + Math.cos(f.rumo) * 0.6, f.rumo); }
     } else if (s.tipo === 'esteira' || s.tipo === 'doca') {
       const E = s.tipo === 'esteira' ? { x0: ESTEIRA.x0 + 0.5, x1: ESTEIRA.x1 - 0.1, y: ESTEIRA.y, z: ESTEIRA.z } : { x0: DOCA.x0 + 0.3, x1: DOCA.fim, y: DOCA.y, z: DOCA.z };
@@ -450,6 +489,13 @@ export function criarEquipe(THREE, { paleta: p, mov, reduzido = false, azimute: 
   }
   /** A caixa que sai de onde outra, mais antiga, ainda vai chegar espera por ela; e só 12 andam de cada vez. */
   const presa = (i) => i >= 12 || caixas[i].i === 0 && !caixas[i].comecou && caixas.slice(0, i).some((o) => o.para === caixas[i].de);
+  /** Há caixa esperando este agente levar à esteira? */
+  const vaiLevar = (chave) => caixas.some((c) => c.passos[c.i]?.tipo === 'levar' && c.passos[c.i].chave === chave);
+  /** Manda o agente ao lugar que ficou pendente (a sala de jogos, a bancada ou a porta, para ir embora). */
+  function despachar(chave, f, agora) {
+    const para = f.pendente; f.pendente = null; f.adiar = 0;
+    if (f.embora) mov.sair(chave, SAIR, agora); else mov.ir(chave, para, agora);
+  }
   const tirarCaixa = (c) => { mov.remover(c.chave); grupo.remove(c.raiz); const f = [...figuras.values()].find((x) => x.levando === c); if (f) f.levando = null; };
 
   return {
@@ -464,27 +510,45 @@ export function criarEquipe(THREE, { paleta: p, mov, reduzido = false, azimute: 
       const usados = new Set();
       // Assento é de agente: a fila da recepção e as demandas do suporte são caixas e não mexem na planta. Um lugar por área, sempre.
       const contagens = Object.fromEntries(ESTACOES.map((e) => [e, e === 'build' ? 0 : 1]));
-      for (const a of cena.agentes) contagens[a.estacao] = Math.max(contagens[a.estacao] || 0, a.assento + 1);
+      // A bancada de quem foi jogar (ou embora) continua de pé: conta a casa de todos, e a vaga na sala de quem joga.
+      for (const a of cena.agentes) { contagens[a.estacao] = Math.max(contagens[a.estacao] || 0, a.assento + 1); if (a.sala && a.sala.banco === undefined) contagens.jogos = Math.max(contagens.jogos, a.sala.n + 1); }
       mov.definirEstacoes(contagens);
       // Caixas antes das caminhadas: o dev que entrega ainda está na mesa. Na primeira cena nada é reencenado.
       const novas = (cena.caixas || []).filter((c) => !vistas.has(c.id) && vistas.add(c.id));
-      saideira = cena.parada && !primeira && !reduzido && (novas.some((c) => c.tipo === 'aprovada') || caixas.some((c) => c.aprovada)) ? cena : null;
+      // Fim da demanda: quem estava na tela vai embora andando; a parada espera o último passar pela porta.
+      const vaoSair = !primeira && !reduzido && cena.agentes.some((a) => a.foi && figuras.has(a.chave) && mov.tem(a.chave));
+      saideira = cena.parada && !primeira && !reduzido && (novas.some((c) => c.tipo === 'aprovada') || caixas.some((c) => c.aprovada) || vaoSair) ? cena : null;
       parada = !!cena.parada && !saideira;
       if (!primeira && !reduzido && !parada) for (const c of novas) novaCaixa(c, cena);
       if (parada) for (const c of caixas.splice(0)) tirarCaixa(c);
       for (const a of cena.agentes) {
+        let f = figuras.get(a.chave); const alvo = lugarDoAgente(a);
+        if (a.foi) {
+          // Já foi (ou abriu com a demanda acabada, ou sem animação): some de uma vez. Senão, anda até a porta e sai por ela.
+          if (!f || !mov.tem(a.chave) || primeira || reduzido) { if (f) { desmontar(a.chave); mov.remover(a.chave); } continue; }
+          usados.add(a.chave); f.saindo = false;
+          if (!f.embora) { f.embora = true; f.adiar = 0; if (f.levando || vaiLevar(a.chave)) f.pendente = SAIR; else despachar(a.chave, f, agora); }
+          continue;
+        }
+        // A demanda voltou a viver no meio da saída: desiste de ir embora (quem já saiu volta pela porta, com surgir).
+        if (f?.embora) { f.embora = false; f.pendente = null; f.adiar = 0; f.alvo = null; f.saindo = false; f.naPorta = null; }
         usados.add(a.chave);
-        let f = figuras.get(a.chave); const alvo = `${a.estacao}:${a.assento}`;
         if (f && (f.papel !== papelDe(a) || f.motor !== motorDe(a))) { desmontar(a.chave); f = null; }
         const nova = !f;
         if (!f) { f = montar(a); figuras.set(a.chave, f); if (mov.tem(a.chave)) f.escala = 1; }
-        if (!mov.tem(a.chave)) { if (primeira || parada || reduzido) { mov.colocar(a.chave, alvo); f.escala = 1; } else mov.surgir(a.chave, 'porta', alvo, agora); }
+        const tinha = mov.tem(a.chave);
+        if (!tinha) { if (primeira || parada || reduzido) { mov.colocar(a.chave, alvo); f.escala = 1; } else mov.surgir(a.chave, 'porta', alvo, agora); }
         else if (parada) { if (f.alvo !== alvo || mov.posicao(a.chave).lugar !== alvo) mov.colocar(a.chave, alvo); }
-        else if (f.alvo !== alvo) { if (f.levando || caixas.some((c) => c.passos[c.i]?.tipo === 'levar' && c.passos[c.i].chave === a.chave)) f.pendente = alvo; else mov.ir(a.chave, alvo, agora); }
         const status = CORES[a.status] ? a.status : 'ocioso';
+        if (tinha && !parada && f.alvo !== alvo) {
+          if (f.levando || vaiLevar(a.chave)) f.pendente = alvo;
+          // Acabou de entregar e vai jogar: fica na mesa enquanto o confete cai, depois levanta.
+          else if (a.sala && !reduzido && !nova && f.status && f.status !== status && status === 'entregou') { f.pendente = alvo; f.adiar = agora + CONFETE_MS; }
+          else { f.pendente = null; f.adiar = 0; mov.ir(a.chave, alvo, agora); }
+        }
         // Virada para entregue ou falhou (não na primeira cena, nem em quem acabou de chegar): o momento da vez.
         if (!primeira && !nova && f.status && f.status !== status && (status === 'entregou' || status === 'falhou')) f.momento = status === 'entregou' ? 'confete' : 'fumaca';
-        f.alvo = alvo; f.status = status; f.por = a.bloqueadoPor || null; f.saindo = false;
+        f.alvo = alvo; f.status = status; f.por = a.bloqueadoPor || null; f.saindo = false; f.jogo = a.sala?.jogo || null; f.lado = a.sala?.lado || 0;
       }
       for (const [chave, f] of figuras) if (!usados.has(chave)) { if (reduzido || parada) { desmontar(chave); mov.remover(chave); } else f.saindo = true; }
       if (selecionado && !usados.has(selecionado)) selecionado = null;
@@ -495,27 +559,31 @@ export function criarEquipe(THREE, { paleta: p, mov, reduzido = false, azimute: 
       if (!fixo) t += dt / 1000;
       const eventos = parada ? [] : mov.passo(agora);
       for (let i = caixas.length - 1; i >= 0; i--) if (!presa(i) && !passoCaixa(caixas[i], dt, agora, eventos)) { tirarCaixa(caixas[i]); caixas.splice(i, 1); }
-      if (saideira && !caixas.some((c) => c.aprovada)) { const c = saideira; this.atualizar(c, agora); return this.passo(0, agora); }
+      if (saideira && !caixas.some((c) => c.aprovada) && ![...figuras.values()].some((f) => f.embora)) { const c = saideira; this.atualizar(c, agora); return this.passo(0, agora); }
+      for (const e of eventos) if (e.tipo === 'saiu' && figuras.has(e.chave)) Object.assign(figuras.get(e.chave), { saindo: true, naPorta: { x: e.x, z: e.z } });
+      for (const [chave, f] of figuras) if (f.pendente && f.adiar && agora >= f.adiar && !f.levando && !vaiLevar(chave)) despachar(chave, f, agora);
       passoMomentos(reduzido ? 0 : dt); // com a fábrica parada o momento termina (e é descartado) do mesmo jeito
       let mexendo = false;
       anelSel.visible = facho.visible = false;
       for (const [chave, f] of [...figuras]) {
-        const q = mov.posicao(chave);
+        // Quem passou pela porta encolhe ali, já fora da planta.
+        const q = mov.posicao(chave) || (f.naPorta && { ...f.naPorta, y: 0, rumo: f.rumo, andando: false, lugar: SAIR });
         f.raiz.visible = f.anel.visible = f.disco.visible = f.sombra.visible = !!q;
         if (!q) { f.sinal.visible = false; continue; }
         const passoEsc = fixo ? 1 : Math.min(1, dt / 220);
         f.escala = f.saindo ? f.escala - passoEsc : Math.min(1, f.escala + passoEsc);
-        if (f.escala <= 0 && f.saindo) { desmontar(chave); mov.remover(chave); mexendo = true; continue; }
+        if (f.escala <= 0 && f.saindo) { desmontar(chave); mov.remover(chave); f.embora = false; mexendo = true; continue; }
         if (f.escala < 1) mexendo = true;
         if (f.momento) { momento(f.momento, q.x, q.y + ALTURA * (f.momento === 'confete' ? 0.9 : 0.75), q.z); f.momento = null; }
         f.andando = q.andando;
+        f.jogando = !q.andando && String(q.lugar || '').startsWith('jogos:') ? f.jogo : null;
         f.sentado = f.papel === 'dev' && !q.andando && String(q.lugar || '').startsWith('build:');
         // Quem trabalha olha para a própria área; quem precisa ser lido olha para a câmera. Sentado, olha o monitor.
-        const praCamera = !q.andando && q.lugar && !f.sentado && !(f.status === 'trabalhando' || f.status === 'pensando') && f.papel !== 'hub';
+        const praCamera = !q.andando && q.lugar && !f.sentado && !f.jogando && !(f.status === 'trabalhando' || f.status === 'pensando') && f.papel !== 'hub';
         const alvoRumo = praCamera ? azimute : q.rumo; const dif = Math.atan2(Math.sin(alvoRumo - f.rumo), Math.cos(alvoRumo - f.rumo)); const k = fixo || !f.p ? 1 : Math.min(1, dt / 120);
         f.rumo += dif * k; if (Math.abs(dif) > 0.02) mexendo = true;
         const tt = fixo ? 0.35 : t;
-        const alvo = f.mascote ? poseMascote(f, tt) : pose({ ...f, levando: !!f.levando }, tt);
+        const alvo = f.mascote ? poseMascote(f, tt) : pose({ ...f, levando: !!f.levando, jogo: f.jogando }, tt);
         if (f.mascote && fixo) { alvo.olhos = f.status === 'falhou' ? 0.17 : 1; }
         // Em pé, o `y` da pose já traz o apoio do pé; aqui fica só o balanço, e o apoio é refeito abaixo com os ângulos
         // já suavizados (senão o pé descola do chão enquanto a pose muda).
@@ -534,10 +602,12 @@ export function criarEquipe(THREE, { paleta: p, mov, reduzido = false, azimute: 
         } else if (f.luzes) f.luzes.visible = f.status !== 'trabalhando' || fixo || Math.floor(t * 4) % 2 === 0;
         else {
           f.tronco.rotation.set(v.inc, v.gy, v.gz); f.corpo.scale.set(1 + v.resp * 0.008, 1, 1 + v.resp * 0.03);
-          f.bd.rotation.set(v.dx, 0, -v.dz); f.be.rotation.set(v.ex, 0, -v.ez); f.ad.rotation.x = -v.cd; f.ae.rotation.x = -v.ce;
+          f.bd.rotation.set(v.dx, 0, -v.dz); f.be.rotation.set(v.ex, 0, -v.ez); f.ad.rotation.x = -v.cd; f.ae.rotation.x = -v.ce; f.pega.rotation.x = -v.cd;
           f.pd.rotation.x = v.pd; f.pe.rotation.x = v.pe; f.jd.rotation.x = v.jd; f.je.rotation.x = v.je;
           f.cabeca.rotation.set(v.cx, v.cy, 0); f.olhos.scale.y = v.olhos;
           f.caneca.visible = f.status === 'ocioso' && !q.andando && !f.levando;
+          f.taco.visible = f.jogando === 'sinuca'; f.raquete.visible = f.jogando === 'pingpong';
+          for (const o of f.objetos) o.visible = !f.jogando || f.jogando === 'torcida';
         }
         const chaveSinal = `${f.status}|${f.por}`;
         if (f.sinalDe !== chaveSinal) { f.sinalDe = chaveSinal; const s = sinalDe(f.status, f.por); f.sinal.visible = !!s; if (s) { f.sinal.geometry = s.geo; f.sinal.material = s.mat; } f.anel.material = aneis[f.status].anel; f.disco.material = aneis[f.status].disco; }
@@ -554,12 +624,19 @@ export function criarEquipe(THREE, { paleta: p, mov, reduzido = false, azimute: 
     },
     mexendo: false,
     /** Precisa de mais quadros? */
-    get ativo() { return momentos.length > 0 || (!parada && (this.mexendo || mov.ativo() || caixas.length > 0 || (!reduzido && [...figuras.values()].some((f) => EM_LACO.has(f.status))))); },
+    get ativo() { return momentos.length > 0 || (!parada && (this.mexendo || mov.ativo() || caixas.length > 0 || (!reduzido && [...figuras.values()].some((f) => EM_LACO.has(f.status) || f.jogando)))); },
+    /** Mesas da sala de jogos com a dupla inteira jogando (a bolinha e as barras do totó só mexem assim). */
+    get emJogo() {
+      const lados = {}; for (const f of figuras.values()) if (f.jogando && f.jogando !== 'torcida') (lados[f.jogando] ||= new Set()).add(f.lado);
+      return new Set(reduzido || parada ? [] : Object.keys(lados).filter((j) => lados[j].size === 2));
+    },
     get caixaNaEsteira() { return caixas.some((c) => c.passos[c.i]?.tipo === 'esteira'); },
     get caixas() { return caixas.length; },
     /** Confetes e fumaças no ar agora. */
     get momentos() { return momentos.length + [...figuras.values()].filter((f) => f.momento).length; },
     get parada() { return parada; },
+    /** Quantos ainda vão embora (andando até a porta ou passando por ela). */
+    get saindo() { return [...figuras.values()].filter((f) => f.embora).length; },
     /** A câmera mudou de lado: os sinais e quem olha para ela acompanham. */
     virar(a) { azimute = a; },
     get espera() { return [...figuras.values()].some((f) => f.status === 'esperando_voce'); },
