@@ -1,0 +1,1 @@
+Arquivos seus (só estes): plugin/hub/lib/remover.mjs (novo), plugin/hub/lib/canal.mjs, plugin/hub/mcp-batuta.mjs, tests/canal.test.mjs (só a asserção de FERRAMENTAS e o que ela arrasta), tests/remover.test.mjs (novo)

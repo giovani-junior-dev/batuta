@@ -23,6 +23,7 @@
     <span class="sep">/</span>
     <div class="campo-topo"><span class="rotulo-topo" data-i18n="topo.demanda">Demand</span><span class="forte" id="slug">—</span></div>
     <span class="chip" id="chip-estado">—</span>
+    <button type="button" class="botao-plano" id="plano-demanda" hidden data-i18n="plano.botao">Plan</button>
     <button type="button" class="vez-voce" id="vez-voce" hidden><span class="ponto-vez" aria-hidden="true"></span><span id="vez-texto" data-i18n="vez.voce">Waiting for you</span></button>
     <button type="button" class="ao-vivo-demanda" id="ao-vivo-demanda" hidden><span class="ponto on pulsa"></span><span id="ao-vivo-texto"></span></button>
     <div class="cresce"></div>
@@ -168,6 +169,10 @@
           <select id="time-reserva-orq" aria-describedby="time-reserva-orq-ajuda"><option value="" data-i18n="time.reservaOrqNenhum">None (the orchestrator stops at the limit)</option></select>
         </label>
         <p class="campo-ajuda" id="time-reserva-orq-ajuda" data-i18n="time.ajudaReservaOrq">When the Claude quota runs out, the Studio restarts the orchestrator with this profile, in the same conversation, and it carries on from where it stopped. None: it stops at the limit and waits for the quota.</p>
+      </div>
+      <div class="campo-com-ajuda">
+        <label class="marcar"><input type="checkbox" id="time-navegador-visivel" aria-describedby="time-navegador-ajuda"><span data-i18n="time.navegadorVisivel">Show the tester's browser (desktop)</span></label>
+        <p class="campo-ajuda" id="time-navegador-ajuda" data-i18n="time.ajudaNavegadorVisivel">On Windows and macOS (or Linux with a screen), the e2e tester opens a visible browser so you can watch it. It is still a clean profile, without your logins. On the VPS this is ignored (headless, with noVNC).</p>
       </div>
       <label class="time-reserva"><span data-i18n="time.esforcoOrq">Orchestrator effort (Claude Code)</span>
         <select id="time-esforco-orq"></select>

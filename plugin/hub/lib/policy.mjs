@@ -1,12 +1,16 @@
 // Política de permissão: responde `session/request_permission` do agy sem perguntar a ninguém.
 // Regra geral: libera o que o papel precisa dentro do projeto e nega o resto. Toda decisão vai para o log.
-import { dentro } from './util.mjs';
+import { isAbsolute, posix, resolve } from 'node:path';
+import { dentro, norm } from './util.mjs';
+import { comandoDeRedeLocal } from './rede-local.mjs';
 
 // Comandos que nenhum agy roda (git que muda história/remoto, apagar, rede, sistema).
 // É uma lista de negação sobre o texto do comando: barra os caminhos comuns, não é uma caixa de areia.
 // Opções globais do git (-C <dir>, -c <k=v>, --no-pager, --git-dir=...) podem vir antes do subcomando.
 const GIT_OPCOES = String.raw`(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|config-env)(?:=\S+|\s+\S+)|--?[\w-]+(?:=\S+)?))*`;
-const GIT_PROIBIDO = 'push|pull|fetch|merge|rebase|reset|checkout|switch|branch\\s+-[dD]|tag|remote|clean|stash|worktree|commit|cherry-pick|revert|am|filter-branch|update-ref|rm|restore|gc|prune|reflog|config|submodule|send-email|http-push';
+const GIT_PROIBIDO = 'apply|push|pull|fetch|merge|rebase|reset|checkout|switch|branch\\s+-[dD]|tag|remote|clean|stash|worktree|commit|cherry-pick|revert|am|filter-branch|update-ref|rm|restore|gc|prune|reflog|config|submodule|send-email|http-push';
+const BLOQUEAR_REDE = /\b(curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b/i;
+const CRIAR_LINK = /\bmklink\b|\bln\s+(?:-[\w]*s[\w]*|--symbolic)(?:\s|$)|\bNew-Item\b(?=[\s\S]*?\s-ItemType(?:\s+|:)(?:SymbolicLink|Junction|HardLink)\b)/i;
 const NEGAR_COMANDO = [
   new RegExp(String.raw`\bgit(\.exe)?` + GIT_OPCOES + String.raw`\s+(` + GIT_PROIBIDO + String.raw`)\b`, 'i'),
   /\bgh\s+/i,
@@ -19,19 +23,28 @@ const NEGAR_COMANDO = [
   // Segredos e rotas de controle do Estúdio: nenhum agente lê o token nem fala com o orquestrador por fora.
   /(estudio-servidor|opencode-servidor)\.json|\.agy-sdlc[\\/](portal|avisos)\.json|x-(estudio|portal)-token|\/api\/(orq|pty|vigia)\b/i,
   /\b(format|diskpart|shutdown|reg\s+(add|delete)|bcdedit|takeown|icacls|setx)\b/i,
-  /\b(curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b/i,
+  BLOQUEAR_REDE,
   /\bnpm\s+(publish|login|adduser|token)\b/i,
   /\b(ssh|scp|sftp)\s/i,
 ];
 
-function caminhos(tc) {
+// Caminho relativo (o OpenCode manda rawInput.filePath relativo à pasta da sessão) resolve contra `cwd`, a pasta de
+// trabalho do agente; sem ela fica como veio. Absoluto não muda. Repetidos (mesmo arquivo em locations e rawInput) saem.
+function caminhos(tc, cwd) {
   const out = [];
   for (const l of tc.locations || []) if (l?.path) out.push(l.path);
   const a = tc.rawInput || tc.args || {};
   for (const k of ['Path', 'path', 'TargetFile', 'AbsolutePath', 'File', 'file_path', 'filePath', 'filepath', 'parentDir', 'DirectoryPath', 'SearchPath']) {
     if (typeof a[k] === 'string') out.push(a[k]);
   }
-  return [...new Set(out)];
+  const absoluto = (p) => isAbsolute(p) || /^[a-zA-Z]:[\\/]/.test(p);
+  const vistos = new Map();
+  for (const p of out) {
+    const r = cwd && !absoluto(p) ? resolve(cwd, p) : p;
+    const k = norm(r);
+    if (!vistos.has(k)) vistos.set(k, r);
+  }
+  return [...vistos.values()];
 }
 
 // Arquivos com segredo que nenhum papel lê: token do Estúdio e do portal, chave dos avisos, senha do servidor do OpenCode.
@@ -40,8 +53,135 @@ const SEGREDO = /([\\/](estudio-servidor|opencode-servidor)\.json|[\\/]\.agy-sdl
 // O reviewer só lê: não escreve por redirecionamento do shell (2>&1, >/dev/null e > NUL continuam livres).
 const ESCREVE_POR_SHELL = /(^|[^\d&>])>>?\s*(?!&|\/dev\/null\b|nul\b|\$null\b)[^\s|&;]|\b(Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|tee|mv|cp|touch|mkdir)\b|\bsed\s+-i/i;
 
+// O plano.html só muda pelo hub (`marcar`): nenhum agente escreve nele, por ferramenta de arquivo ou pelo shell. O caminho é
+// normalizado antes de comparar (`..`, contrabarra, espaço ou ponto no fim, fluxo ::$DATA, nome curto PLANO~1.HTM, caixa).
+const caminhoDoPlano = (p) => {
+  const x = String(p).split('\\').join('/').replace(/::\$data.*$/i, '');
+  return posix.normalize(x).replace(/[ .]+$/, '').toLowerCase();
+};
+const PLANO_ARQUIVO = /(^|\/)docs\/planos\/[^/]+\/plano(~\d+)?\.html?$/;
+const PLANO_PASTA = /(^|\/)docs\/planos(\/[^/]+)?$/;
+// Comando que cita a pasta ou o arquivo do plano (inclui glob plano.* e plano.htm?, cd até a pasta e o nome curto).
+const MENCIONA_PLANO = /\.agy-sdlc(?!(?=[\\/]+wt[\\/])(?![\s\S]*\.\.))|plano-hash|ids-plano|docs[\\/]+planos|planos[\\/]|\bcd\s+\S*planos|\bplano(?:\.(?:h|[*?[])|~)|\bagy-hub|\bpipeline\.json|\bsessoes\.json|\brevisao(?:-fase-\d+)?\.json|\brubrica-revisao|\baprovacao\.md/i;
+// O hub é do orquestrador: nenhum agente roda gerar, init, approve, reject. A única exceção é o health do app que o tester usa.
+const HUB_DO_TESTER = /^\s*(?:node(?:\.exe)?\s+)?["']?[^\s"';&|<>$]*agy-hub(?:\.mjs)?["']?\s+saude\s+[a-z0-9-]+(?:\s+--repo\s+["']?[^\s"';&|<>$]+["']?)?\s*$/i;
+// Só passa o comando de uma leitura simples: sem separador, redirecionamento, substituição ou interpretador.
+const LEITURA_UNICA = /^\s*(?:cat|type|head|tail|ls|dir|grep|rg|wc|stat|get-content|get-childitem|select-string|git\s+(?:status|diff|log|show))(?:\s+[^;&|<>`$(){}\n]*)?$/i;
+const FERRAMENTA_QUE_ESCREVE = /write|edit|create|replace|patch|move|rename|delete|remove|apply/i;
+const FERRAMENTA_DE_PASTA = /move|rename|delete|remove/i;
+
 // Papéis que só leem: o batedor segue a mesma política do reviewer.
 const SO_LEITURA = new Set(['reviewer', 'batedor']);
+
+// Shell do tester pedido fora do kind "execute" (o OpenCode manda o comando no título). Lista de permissão: só passa o que
+// este analisador entende por inteiro. Escrita: `mkdir -p`, `tee [-a]` e redirecionamento `>`/`>>`, todos dentro da área de
+// escrita do papel (a tmp do run). Comando fora da lista (dd, copy, move, Write, apply_patch...) é negado.
+const SO_LEITURA_SHELL = new Set(['ls', 'dir', 'cat', 'head', 'tail', 'echo', 'printf', 'grep', 'wc', 'cut', 'tr', 'diff', 'pwd', 'stat', 'type', 'true', 'false', 'test', '[', 'get-content', 'get-childitem', 'select-string']);
+const GIT_LEITURA = new Set(['status', 'diff', 'log', 'show', 'ls-files', 'rev-parse', 'ls-tree']);
+// O git aceita abreviar opção longa (--outp= vale --output=), então só passa opção da lista, sem argumento de arquivo.
+const GIT_OPCOES_OK = new Set(['--stat', '--name-only', '--name-status', '--oneline', '--no-color', '--cached', '--staged', '--shortstat', '--numstat', '--graph', '--decorate', '--short', '--branch', '--porcelain', '--abbrev-commit', '--', '-n', '-s', '-b', '-sb', '-p', '--patch']);
+const gitOpcaoOk = (a) => !a.startsWith('-') || GIT_OPCOES_OK.has(a) || /^-\d+$/.test(a) || /^-n\d+$/.test(a) || /^--(format|pretty)=[^\s]*$/.test(a);
+const DESTINO_NULO = /^(?:\/dev\/null|nul|\$null)$/i;
+const SEPARADOR = new Set(['&&', '||', ';', '|', '&', '\n']);
+
+/** Quebra o comando em palavras e operadores. `null` quando há expansão (`$VAR`, `$(`, crase, `%VAR%`) ou aspas abertas. */
+function lexar(cmd) {
+  const toks = [];
+  let atual = ''; let tem = false; let aspas = '';
+  const fim = () => { if (tem) toks.push({ p: atual }); atual = ''; tem = false; };
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (aspas) {
+      if (c === aspas) { aspas = ''; continue; }
+      if (aspas === '"' && c === '\\' && cmd[i + 1] === '"') return null;
+      if (aspas === '"' && (c === '`' || (c === '$' && !/[?]/.test(cmd[i + 1] || '')))) return null;
+      atual += c; continue;
+    }
+    if (c === '"' || c === "'") { aspas = c; tem = true; continue; }
+    if (c === '\\') return null; // fora de aspas a barra escapa no shell e vira outro caminho: não dá para provar
+    if (c === '`' || (c === '$' && cmd[i + 1] !== '?') || c === '%') return null;
+    if (/\s/.test(c)) { fim(); if (c === '\n') toks.push({ op: '\n' }); continue; }
+    const dois = cmd.slice(i, i + 2); const tres = cmd.slice(i, i + 3);
+    const op = tres === '&>>' ? tres : ['&&', '||', '>>', '>&', '>|', '&>'].includes(dois) ? dois : /[;|&<>()]/.test(c) ? c : null;
+    if (op) {
+      // "2>" e "2>>": o descritor gruda no operador
+      if (/^\d+$/.test(atual) && op[0] === '>' && tem) { atual = ''; tem = false; }
+      fim(); toks.push({ op }); i += op.length - 1; continue;
+    }
+    atual += c; tem = true;
+  }
+  if (aspas) return null;
+  fim();
+  return toks;
+}
+
+function dentroDe(p, raizes, cwd) {
+  const abs = isAbsolute(p) || /^[a-zA-Z]:[\\/]/.test(p) ? p : cwd && resolve(cwd, p);
+  return !!abs && raizes.some((r) => dentro(abs, r));
+}
+
+/** Pedido de shell do tester: { permitir, regra }. Sem prova de que só escreve na área de escrita, nega. */
+function comandoDoTester(cmd, ps, ctx) {
+  if (!cmd.trim()) return { regra: 'comando-ilegivel' };
+  const negado = NEGAR_COMANDO.find((r) => r.test(cmd));
+  if (negado) return { regra: `comando-proibido:${negado.source.slice(0, 40)}` };
+  if (CRIAR_LINK.test(cmd)) return { regra: 'criar-link-proibido' };
+  const toks = lexar(cmd);
+  if (!toks) return { regra: 'tester-comando-nao-analisavel' };
+  if (toks.some((t) => t.p?.startsWith('~'))) return { regra: 'tester-home-nao-permitido' }; // o shell expande ~ para o home
+  const escrita = ctx.escrita || [];
+  const cwd = typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : null;
+  let gravou = false;
+  let seg = [];
+  const confere = () => {
+    const palavrasSeg = seg.filter((t) => t.p !== undefined).map((t) => t.p);
+    seg = [];
+    if (!palavrasSeg.length) return null;
+    const nome = palavrasSeg[0].replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
+    const args = palavrasSeg.slice(1);
+    // Argumento que parece caminho (absoluto, drive, com barra ou ponto inicial) tem de estar na área de leitura ou escrita.
+    const area = [...(ctx.leitura || []), ...escrita];
+    const pareceCaminho = (a) => !a.startsWith('-') && (isAbsolute(a) || /^[a-zA-Z]:/.test(a) || a.includes('/') || a.startsWith('.'));
+    if (!['echo', 'printf', 'mkdir', 'tee'].includes(nome) && args.some((a) => pareceCaminho(a) && !dentroDe(a, area, cwd))) return 'tester-argumento-fora-da-area';
+    if (nome === 'mkdir') {
+      if (args.filter((a) => a.startsWith('-')).some((a) => a !== '-p') || args.some((a) => a.startsWith('--'))) return 'tester-mkdir-opcao';
+      const alvos = args.filter((a) => !a.startsWith('-'));
+      if (!alvos.length || !alvos.every((a) => dentroDe(a, escrita, cwd))) return 'tester-escreve-fora-da-tmp';
+      gravou = true; return null;
+    }
+    if (nome === 'tee') {
+      if (args.filter((a) => a.startsWith('-')).some((a) => a !== '-a')) return 'tester-tee-opcao';
+      const alvos = args.filter((a) => !a.startsWith('-'));
+      if (!alvos.length || !alvos.every((a) => dentroDe(a, escrita, cwd))) return 'tester-escreve-fora-da-tmp';
+      gravou = true; return null;
+    }
+    if (nome === 'node') return args.some((a) => /^-(e|p|-eval|-print|-input-type)\b/.test(a) || a === '-') ? 'tester-node-inline' : null;
+    if (nome === 'npm') return args[0] === 'test' ? null : 'tester-comando-fora-da-lista';
+    if (nome === 'git') return GIT_LEITURA.has(args[0]) && args.slice(1).every(gitOpcaoOk) ? null : 'tester-comando-fora-da-lista';
+    if (nome === 'find') return args.some((a) => /^-(delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(a)) ? 'tester-find-escreve' : null;
+    return SO_LEITURA_SHELL.has(nome) ? null : 'tester-comando-fora-da-lista';
+  };
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.p !== undefined) { seg.push(t); continue; }
+    if (SEPARADOR.has(t.op) || t.op === '(' || t.op === ')') { if (t.op === '(' || t.op === ')') return { regra: 'tester-subshell' }; const r = confere(); if (r) return { regra: r }; continue; }
+    const alvo = toks[i + 1];
+    if (t.op === '>' || t.op === '>>') {
+      if (alvo?.p === undefined) return { regra: 'tester-redirecionamento-ilegivel' };
+      if (!DESTINO_NULO.test(alvo.p)) { if (!dentroDe(alvo.p, escrita, cwd)) return { regra: 'tester-escreve-fora-da-tmp' }; gravou = true; }
+      i++; continue;
+    }
+    // 2>&1 e >&2: só duplicar descritor numérico
+    if (t.op === '>&') { if (alvo?.p === undefined || !/^\d$/.test(alvo.p)) return { regra: 'tester-redirecionamento-proibido' }; i++; continue; }
+    if (t.op === '<') { if (alvo?.p === undefined || !dentroDe(alvo.p, [...(ctx.leitura || []), ...escrita], cwd)) return { regra: 'tester-entrada-fora-da-area' }; i++; continue; }
+    return { regra: 'tester-redirecionamento-proibido' }; // >|, &>, &>>
+  }
+  const r = confere();
+  if (r) return { regra: r };
+  const area = [...(ctx.leitura || []), ...escrita];
+  if (!ps.length || !ps.every((p) => area.some((r2) => dentro(p, r2)))) return { regra: 'tester-caminho-fora-da-area' };
+  return { permitir: true, regra: gravou ? 'tester-shell-na-tmp' : 'tester-shell-leitura' };
+}
 
 function comando(tc) {
   const a = tc.rawInput || tc.args || {};
@@ -54,7 +194,8 @@ function hostDe(url) {
 
 /**
  * @param {object} req params do session/request_permission
- * @param {object} ctx { papel, leitura: string[], escrita: string[], mcp: string[], rede: string[] }
+ * @param {object} ctx { papel, cwd?: string, leitura: string[], escrita: string[], mcp: string[], rede: string[] }
+ *   cwd: pasta de trabalho da sessão do agente; caminho relativo do pedido resolve contra ela.
  * @returns {{ decisao: 'permitir'|'negar', regra: string, ferramenta: string, alvo: string, optionId: string|null }}
  */
 export function decidir(req, ctx) {
@@ -62,13 +203,21 @@ export function decidir(req, ctx) {
   const nome = String(tc.name || '');
   const titulo = String(tc.title || '');
   const kind = String(tc.kind || '');
-  const ps = caminhos(tc);
+  const ps = caminhos(tc, typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : null);
   let decisao = 'negar';
   let regra = 'padrao-negar';
   let alvo = ps.join(', ');
 
+  const regexCanal = /^(?:mcp__)?(?:batuta(?:__|[_/:.]))?(entregar_resultado|reportar_bloqueio|remover_arquivos|reportar_reproducao)$/i;
+  const tituloCanal = titulo.replace(/^MCP Tool\s*/i, '');
+  if (regexCanal.test(tituloCanal) || regexCanal.test(nome)) {
+    decisao = 'permitir'; regra = 'canal-batuta'; alvo = regexCanal.test(tituloCanal) ? tituloCanal : nome;
+  }
+
   const ehMcp = /^MCP Tool\b/i.test(titulo) || /^mcp[_:]/i.test(nome);
-  if (ehMcp) {
+  if (regra === 'canal-batuta') {
+    // As ferramentas do canal são necessárias para qualquer papel, mesmo sem MCPs configurados.
+  } else if (ehMcp) {
     const ferramenta = titulo.replace(/^MCP Tool\s*/i, '') || nome;
     alvo = ferramenta;
     if (!ctx.mcp?.length) { regra = 'mcp-nao-liberado-para-papel'; }
@@ -81,11 +230,16 @@ export function decidir(req, ctx) {
   } else if (kind === 'execute' || /run_command|execute|shell/i.test(nome)) {
     const cmd = comando(tc);
     alvo = cmd.slice(0, 300);
-    const bate = NEGAR_COMANDO.find((r) => r.test(cmd));
+    const correspondencias = NEGAR_COMANDO.filter((r) => r.test(cmd));
+    const unicaNegacaoRede = correspondencias.length > 0 && correspondencias.every((r) => r === BLOQUEAR_REDE);
+    const dockerCompose = /(?:^|[;&|()]\s*)(?:docker\s+compose|docker-compose)\b/i.test(cmd);
     if (!cmd.trim()) regra = 'comando-ilegivel';
-    else if (bate) regra = `comando-proibido:${bate.source.slice(0, 40)}`;
+    else if (CRIAR_LINK.test(cmd)) regra = 'criar-link-proibido';
+    else if (dockerCompose && ctx.docker !== true) regra = 'docker-desligado';
     else if (SO_LEITURA.has(ctx.papel) && /\b(npm|pnpm|yarn)\s+(i|install|add)\b/i.test(cmd)) regra = 'reviewer-nao-instala';
     else if (SO_LEITURA.has(ctx.papel) && ESCREVE_POR_SHELL.test(cmd)) regra = 'reviewer-nao-escreve-por-shell';
+    else if (unicaNegacaoRede && comandoDeRedeLocal(cmd, { rede: ctx.rede, cwd: ctx.cwd }).ok) { decisao = 'permitir'; regra = 'rede-local'; }
+    else if (correspondencias.length) regra = `comando-proibido:${correspondencias[0].source.slice(0, 40)}`;
     else { decisao = 'permitir'; regra = 'comando-liberado'; }
   } else if (kind === 'other' && typeof (tc.rawInput || {}).parentDir === 'string') {
     // OpenCode: acesso a pasta fora da pasta de trabalho (ex.: SPEC e resultado.json no repo principal).
@@ -111,6 +265,27 @@ export function decidir(req, ctx) {
     else if (url && (ctx.rede || []).includes(hostDe(url))) { decisao = 'permitir'; regra = 'url-na-rede-permitida'; }
     else regra = 'rede-fora-da-allowlist';
     alvo = url || alvo;
+  }
+
+  // Pedido de shell do tester que não veio como "execute" (OpenCode): o texto do comando está no título.
+  if (decisao === 'negar' && regra === 'padrao-negar' && ctx.papel === 'tester' && (kind === 'other' || kind === '')) {
+    const texto = [nome, titulo].sort((a, b) => b.length - a.length)[0];
+    const r = comandoDoTester(texto, ps, ctx);
+    regra = r.regra;
+    if (r.permitir) decisao = 'permitir';
+    alvo = texto.slice(0, 300);
+  }
+
+  // O canal do hub e as leituras seguem; escrever no plano.html é do hub, de qualquer papel.
+  if (decisao === 'permitir' && regra !== 'canal-batuta') {
+    const alvos = ps.map(caminhoDoPlano);
+    const escreve = kind === 'edit' || kind === 'move' || kind === 'delete' || FERRAMENTA_QUE_ESCREVE.test(nome);
+    const mexeEmPasta = kind === 'move' || kind === 'delete' || FERRAMENTA_DE_PASTA.test(nome);
+    const doArquivo = escreve && alvos.some((x) => PLANO_ARQUIVO.test(x) || (mexeEmPasta && PLANO_PASTA.test(x)));
+    // Shell (kind execute, ou o texto do pedido do tester/OpenCode): o que cita o plano só passa se for uma leitura simples.
+    const textoDoPedido = comando(tc) || (kind === 'read' || kind === 'search' ? '' : [nome, titulo].sort((x, y) => y.length - x.length)[0]);
+    const doShell = !!textoDoPedido && MENCIONA_PLANO.test(textoDoPedido) && !LEITURA_UNICA.test(textoDoPedido) && !HUB_DO_TESTER.test(textoDoPedido);
+    if (doArquivo || doShell) { decisao = 'negar'; regra = 'plano-protegido'; }
   }
 
   const opts = req.options || [];

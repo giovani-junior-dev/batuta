@@ -135,7 +135,9 @@ export function ultimoResumo(repo, agora = Date.now()) {
   if (!nome) return null;
   const arquivo = join(dir, nome);
   const mtime = statSync(arquivo).mtimeMs;
-  if (agora - mtime > 2 * DIA_MS) return null;
+  const [ano, mes, dia] = nome.slice(0, 10).split('-').map(Number);
+  const fimDoDia = new Date(ano, mes - 1, dia + 1).getTime();
+  if (agora - fimDoDia > 2 * DIA_MS) return null;
   return { dia: nome.slice(0, 10), arquivo, texto: readFileSync(arquivo, 'utf8').slice(0, 20000), mtime };
 }
 

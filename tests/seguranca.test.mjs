@@ -103,13 +103,12 @@ function repoAdotado() {
 
 test('Estúdio e portal: alvo "//" sem token responde 400 e o processo segue no ar', { timeout: 60000 }, async () => {
   const repo = repoAdotado();
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
-  const pPortal = await portaLivre(45000 + Math.floor(Math.random() * 900), 200);
-  process.env.AGY_SDLC_PORTAL_PORTA = String(pPortal);
-  const pEst = await portaLivre(pPortal + 1, 200);
-  const e = await iniciarEstudio(repo, pEst);
-  const p = await iniciarPortal(pPortal);
+  const e = await iniciarEstudio(repo, 0);
+  const p = await iniciarPortal(0);
+  const pEst = e.porta;
+  const pPortal = p.porta;
   try {
     for (const porta of [pEst, pPortal]) {
       for (const alvo of ['//', '//?a=1', '\\\\', 'http://[']) assert.equal(await cru(porta, `GET ${alvo} HTTP/1.1`), 400, `${porta} ${alvo}`);
@@ -131,8 +130,11 @@ test('painel: estado só com o token e Host de loopback; contadores viram númer
   writeFileSync(join(run, 'sessao.json'), JSON.stringify({ papel: 'dev', cutucadas: isca, relancamentos: isca }));
   writeFileSync(join(run, 'resultado.json'), JSON.stringify({ status: 'ok', gaps: isca }));
   const { iniciarPainel } = await import('../plugin/hub/painel/server.mjs');
-  const { portaLivre } = await import('../plugin/estudio/server.mjs');
-  const porta = await portaLivre(44000 + Math.floor(Math.random() * 900), 200);
+  const { createServer } = await import('node:net');
+  const socket = createServer();
+  await new Promise((ok) => socket.listen(0, '127.0.0.1', ok));
+  const porta = socket.address().port;
+  await new Promise((ok) => socket.close(ok));
   const srv = await iniciarPainel(repo, porta);
   const base = `http://127.0.0.1:${porta}`;
   try {

@@ -9,6 +9,7 @@
       'freios.limites': 'Daily limits (0 = no limit)', 'freios.uso': 'Today', 'freios.teto': 'Limit', 'freios.l.demandas_dia': 'Demands started', 'freios.l.entregas_auto_dia': 'Automatic deliveries', 'freios.l.sessoes_dia': 'Agent sessions', 'freios.l.horas_agente_dia': 'Agent hours',
       'freios.protegidos': 'Protected areas', 'freios.sempre': 'Always protected: {lista}', 'freios.visao': 'From the vision (VISION.md): {lista}', 'freios.projeto': 'This project (one glob per line, e.g. **/auth/**)', 'freios.salvar': 'Save', 'freios.salvo': 'Brakes saved.',
       'freios.parar': 'Stop', 'freios.dreno': 'Finish what is in progress and stop', 'freios.drenoAjuda': 'No new demand starts; running ones go on until they finish, block or wait for you. Then the Studio stops.', 'freios.prazo': 'At most', 'freios.semPrazo': 'no time limit', 'freios.agora': 'Stop now', 'freios.agoraConfirma': 'Stop now? Running stages are closed in the middle and the Studio stops.', 'freios.pedido': 'Stop requested. The Studio stops by itself when it is time.', 'freios.retomado': 'Resumed: new work can start again.', 'freios.entregas': 'Deliveries waiting for you', 'freios.entregasAjuda': 'Finished demands the hub will not merge alone (protected area, pause, stop or main/master). Delivering here is your OK.', 'freios.entregar': 'Deliver as owner', 'freios.entregarConfirma': 'Deliver {slug} into {base} now? The hub still checks the stages and the review.', 'freios.entregue': '{slug} delivered.', 'freios.semEntregas': 'Nothing waiting.', 'freios.erro.config': 'Invalid brakes settings.', 'freios.erro.origem': 'Brakes only change from the Studio page.', 'freios.erro.limites': 'Invalid limits.', 'freios.erro.limite': 'Invalid limit: {limite} (whole number from 0; hours can be fractional).', 'freios.erro.limite_desconhecido': 'Unknown limit: {limite}.', 'freios.erro.protegidos': 'Invalid protected areas: one glob per line, up to 300 characters.', 'freios.erro.glob': 'Invalid pattern: {padrao} (check the braces).', 'freios.erro.modo': 'Invalid stop mode.', 'freios.erro.prazo': 'Invalid time limit.', 'freios.erro.demanda': 'Invalid demand.', 'freios.erro.entrega': 'The hub did not deliver {slug}: {motivo}',
+      'freios.confirmar': 'Confirm delivery of {slug}', 'freios.entregando': 'Delivering {slug}…',
     },
     pt: {
       'freios.botao': 'Freios', 'freios.titulo': 'Freios', 'freios.ajuda': 'Limites que o código aplica, não os agentes. Área protegida só você entrega, o dia tem teto e a parada pode esperar o trabalho em andamento.',
@@ -16,6 +17,7 @@
       'freios.limites': 'Limites do dia (0 = sem limite)', 'freios.uso': 'Hoje', 'freios.teto': 'Limite', 'freios.l.demandas_dia': 'Demandas iniciadas', 'freios.l.entregas_auto_dia': 'Entregas automáticas', 'freios.l.sessoes_dia': 'Sessões de agente', 'freios.l.horas_agente_dia': 'Horas de agente',
       'freios.protegidos': 'Áreas protegidas', 'freios.sempre': 'Sempre protegidos: {lista}', 'freios.visao': 'Da visão (VISION.md): {lista}', 'freios.projeto': 'Deste projeto (um glob por linha, ex.: **/auth/**)', 'freios.salvar': 'Salvar', 'freios.salvo': 'Freios salvos.',
       'freios.parar': 'Parar', 'freios.dreno': 'Terminar o que está em andamento e parar', 'freios.drenoAjuda': 'Nenhuma demanda nova começa; as em andamento seguem até concluir, bloquear ou esperar você. Então o Estúdio para.', 'freios.prazo': 'No máximo', 'freios.semPrazo': 'sem prazo', 'freios.agora': 'Parar agora', 'freios.agoraConfirma': 'Parar agora? Os estágios em andamento são encerrados no meio e o Estúdio para.', 'freios.pedido': 'Parada pedida. O Estúdio para sozinho na hora certa.', 'freios.retomado': 'Retomado: trabalho novo volta a começar.', 'freios.entregas': 'Entregas esperando você', 'freios.entregasAjuda': 'Demandas concluídas que o hub não junta sozinho (área protegida, pausa, parada ou main/master). Entregar aqui é o seu OK.', 'freios.entregar': 'Entregar como dono', 'freios.entregarConfirma': 'Entregar {slug} em {base} agora? O hub ainda confere os estágios e a revisão.', 'freios.entregue': '{slug} entregue.', 'freios.semEntregas': 'Nada esperando.', 'freios.erro.config': 'Configuração dos freios inválida.', 'freios.erro.origem': 'Freios só mudam pela página do Estúdio.', 'freios.erro.limites': 'Limites inválidos.', 'freios.erro.limite': 'Limite inválido: {limite} (inteiro a partir de 0; horas aceitam fração).', 'freios.erro.limite_desconhecido': 'Limite desconhecido: {limite}.', 'freios.erro.protegidos': 'Áreas protegidas inválidas: um glob por linha, até 300 caracteres.', 'freios.erro.glob': 'Padrão inválido: {padrao} (confira as chaves).', 'freios.erro.modo': 'Modo de parada inválido.', 'freios.erro.prazo': 'Prazo inválido.', 'freios.erro.demanda': 'Demanda inválida.', 'freios.erro.entrega': 'O hub não entregou {slug}: {motivo}',
+      'freios.confirmar': 'Confirmar entrega de {slug}', 'freios.entregando': 'Entregando {slug}…',
     },
     es: {
       'freios.botao': 'Frenos', 'freios.titulo': 'Frenos', 'freios.ajuda': 'Límites que aplica el código, no los agentes. Las áreas protegidas solo las entregas tú, el día tiene tope y la parada puede esperar el trabajo en curso.',
@@ -23,6 +25,7 @@
       'freios.limites': 'Límites del día (0 = sin límite)', 'freios.uso': 'Hoy', 'freios.teto': 'Límite', 'freios.l.demandas_dia': 'Demandas iniciadas', 'freios.l.entregas_auto_dia': 'Entregas automáticas', 'freios.l.sessoes_dia': 'Sesiones de agente', 'freios.l.horas_agente_dia': 'Horas de agente',
       'freios.protegidos': 'Áreas protegidas', 'freios.sempre': 'Siempre protegidos: {lista}', 'freios.visao': 'De la visión (VISION.md): {lista}', 'freios.projeto': 'De este proyecto (un glob por línea, ej.: **/auth/**)', 'freios.salvar': 'Guardar', 'freios.salvo': 'Frenos guardados.',
       'freios.parar': 'Detener', 'freios.dreno': 'Terminar lo que está en curso y detener', 'freios.drenoAjuda': 'Ninguna demanda nueva empieza; las que están en curso siguen hasta terminar, bloquearse o esperarte. Luego el Estudio se detiene.', 'freios.prazo': 'Como máximo', 'freios.semPrazo': 'sin plazo', 'freios.agora': 'Detener ahora', 'freios.agoraConfirma': '¿Detener ahora? Las etapas en curso se cierran a medias y el Estudio se detiene.', 'freios.pedido': 'Parada pedida. El Estudio se detiene solo en el momento justo.', 'freios.retomado': 'Reanudado: el trabajo nuevo vuelve a empezar.', 'freios.entregas': 'Entregas que te esperan', 'freios.entregasAjuda': 'Demandas terminadas que el hub no une solo (área protegida, pausa, parada o main/master). Entregar aquí es tu OK.', 'freios.entregar': 'Entregar como dueño', 'freios.entregarConfirma': '¿Entregar {slug} en {base} ahora? El hub igual revisa las etapas y la revisión.', 'freios.entregue': '{slug} entregada.', 'freios.semEntregas': 'Nada esperando.', 'freios.erro.config': 'Configuración de frenos inválida.', 'freios.erro.origem': 'Los frenos solo cambian desde la página del Estudio.', 'freios.erro.limites': 'Límites inválidos.', 'freios.erro.limite': 'Límite inválido: {limite} (entero desde 0; las horas aceptan fracción).', 'freios.erro.limite_desconhecido': 'Límite desconocido: {limite}.', 'freios.erro.protegidos': 'Áreas protegidas inválidas: un glob por línea, hasta 300 caracteres.', 'freios.erro.glob': 'Patrón inválido: {padrao} (revisa las llaves).', 'freios.erro.modo': 'Modo de parada inválido.', 'freios.erro.prazo': 'Plazo inválido.', 'freios.erro.demanda': 'Demanda inválida.', 'freios.erro.entrega': 'El hub no entregó {slug}: {motivo}',
+      'freios.confirmar': 'Confirmar entrega de {slug}', 'freios.entregando': 'Entregando {slug}…',
     },
   });
   const { api, t, el, $ } = window.Estudio;
@@ -123,7 +126,25 @@
     listaEnt.replaceChildren(...(e.entregas || []).map((d) => {
       const li = el('li'); li.dataset.slug = d.slug; const nome = el('span', 'freios-entrega-nome', `${d.slug} → ${d.base}`);
       const b = el('button', 'botao pequeno', t('freios.entregar')); b.type = 'button'; b.setAttribute('aria-label', `${t('freios.entregar')}: ${d.slug}`);
-      b.onclick = () => { if (confirm(t('freios.entregarConfirma', { slug: d.slug, base: d.base }))) agir(() => api('api/freios/entregar', { method: 'POST', body: JSON.stringify({ slug: d.slug }) }), t('freios.entregue', { slug: d.slug })); };
+      let confirmaAte = 0; let timerConfirma;
+      b.onclick = async () => {
+        if (b.disabled) return;
+        if (confirmaAte < Date.now()) {
+          confirmaAte = Date.now() + 10000;
+          b.textContent = t('freios.confirmar', { slug: d.slug });
+          b.setAttribute('aria-label', b.textContent);
+          clearTimeout(timerConfirma);
+          timerConfirma = setTimeout(() => { confirmaAte = 0; b.textContent = t('freios.entregar'); b.setAttribute('aria-label', `${t('freios.entregar')}: ${d.slug}`); }, 10000);
+          return;
+        }
+        clearTimeout(timerConfirma); confirmaAte = 0; b.disabled = true;
+        b.textContent = t('freios.entregando', { slug: d.slug }); status.textContent = '';
+        try {
+          await api('api/freios/entregar', { method: 'POST', body: JSON.stringify({ slug: d.slug }) });
+          status.textContent = t('freios.entregue', { slug: d.slug });
+        } catch (e) { status.textContent = textoErro(e); }
+        await carregar({ campos: false });
+      };
       li.append(nome, b); return li;
     }));
     if (!listaEnt.children.length) listaEnt.append(el('li', 'freios-vazio', t('freios.semEntregas')));
@@ -148,7 +169,17 @@
     window.Modais?.limpar(dlg);
   }, t('freios.salvo'));
   dreno.onclick = () => agir(() => api('api/freios/parar', { method: 'POST', body: JSON.stringify({ modo: 'dreno', ...(prazo.value ? { limite: prazo.value } : {}) }) }), t('freios.pedido'));
-  agora.onclick = () => { if (confirm(t('freios.agoraConfirma'))) agir(() => api('api/freios/parar', { method: 'POST', body: JSON.stringify({ modo: 'agora' }) }), t('freios.pedido')); };
+  let confirmaParadaAte = 0; let timerParada;
+  agora.onclick = () => {
+    if (confirmaParadaAte < Date.now()) {
+      confirmaParadaAte = Date.now() + 10000; agora.textContent = t('freios.agoraConfirma');
+      clearTimeout(timerParada);
+      timerParada = setTimeout(() => { confirmaParadaAte = 0; agora.textContent = t('freios.agora'); }, 10000);
+      return;
+    }
+    clearTimeout(timerParada); confirmaParadaAte = 0; agora.textContent = t('freios.agora');
+    agir(() => api('api/freios/parar', { method: 'POST', body: JSON.stringify({ modo: 'agora' }) }), t('freios.pedido'));
+  };
   retomar.onclick = () => agir(() => api('api/freios/retomar', { method: 'POST', body: '{}' }), t('freios.retomado'));
 
   botao.addEventListener('click', () => { status.textContent = ''; dlg.showModal(); carregar(); });

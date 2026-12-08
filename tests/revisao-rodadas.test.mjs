@@ -152,7 +152,8 @@ test('R2: re-review recebe a checklist e o delta; gap novo fora do delta é reba
   assert.equal(t.p().gaps_pendentes[0].item, 'K1');
   stage(t); // build 2: só o dev-2
   const prDev = readFileSync(t.run('build-2', 'dev-2', 'prompt.md'), 'utf8');
-  assert.match(prDev, /\[K1\]/); assert.match(prDev, /esperado: Pedidos/);
+  // F4: a correção reabre a conversa do dev e chega como promptCorrecao (antes o promptDev trazia "[K1]").
+  assert.match(prDev, /- K1 \(arquivo-dev-2\.txt:1\) — Título errado/); assert.match(prDev, /esperado: Pedidos/);
   const r2 = stage(t);
   assert.equal(r2.estado, 'aguardando_aprovacao', JSON.stringify(r2));
   const pr2 = readFileSync(t.run('review-2', 'reviewer', 'prompt.md'), 'utf8');

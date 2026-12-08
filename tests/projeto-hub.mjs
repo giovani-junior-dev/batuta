@@ -17,7 +17,7 @@ export const git = (dir, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '
 export function projetoHub({ cenario = {}, time = {}, adw = 'hotfix', slug = 'todo', spec = '# SPEC\n', intent = null, iniciar = true } = {}) {
   const repo = mkdtempSync(join(tmpdir(), 'agy-rod-'));
   git(repo, 'init', '-q', '-b', 'main');
-  writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/\nspecs/*/runs/\nspecs/*/.lock\nspecs/*/revisao.json\nspecs/*/sugestoes.json\ncenario.json\nfake-estado.json.d/\nrubrica.md\n');
+  writeFileSync(join(repo, '.gitignore'), '.agy-sdlc/\nspecs/*/runs/\nspecs/*/.lock\nspecs/*/revisao.json\nspecs/*/sessoes.json\nspecs/*/sugestoes.json\ncenario.json\nfake-estado.json.d/\nrubrica.md\n');
   git(repo, 'add', '.gitignore'); git(repo, 'commit', '-q', '-m', 'init');
   git(repo, 'branch', 'dev');
   mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });

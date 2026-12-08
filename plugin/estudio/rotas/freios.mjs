@@ -1,5 +1,6 @@
 // Freios no Estúdio: o dono edita limites e áreas protegidas, para tudo (com dreno ou agora) e retoma. Regras em hub/lib/freios.mjs.
 import { execFile } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { duracao, gravarParada, retomarFreios, salvarFreios } from '../../hub/lib/freios.mjs';
@@ -20,6 +21,7 @@ const entregarComoDono = (repo, slug) => new Promise((ok) => {
 export const daPagina = (req) => !!req.headers.origin || req.headers['sec-fetch-site'] === 'same-origin';
 
 export function rotas({ repo, json, lerCorpo, passoParada }) {
+  const registrarEntrega = (evento) => appendFileSync(join(repo, '.agy-sdlc', 'eventos.jsonl'), `${JSON.stringify({ quando: new Date().toISOString(), ...evento })}\n`, 'utf8');
   return async (req, res, url) => {
     if (url.pathname.startsWith('/api/freios/') && req.method === 'POST' && !daPagina(req)) {
       json(res, 403, { erro: 'freios só pela página do Estúdio', codigo: 'origem' });
@@ -45,7 +47,9 @@ export function rotas({ repo, json, lerCorpo, passoParada }) {
     if (url.pathname === '/api/freios/entregar' && req.method === 'POST') {
       const slug = (await lerCorpo(req))?.slug;
       if (!slugValido(slug)) { json(res, 400, { erro: 'demanda inválida', codigo: 'demanda' }); return true; }
+      registrarEntrega({ tipo: 'entrega_dono_pedido', slug });
       const r = await entregarComoDono(repo, slug);
+      registrarEntrega({ tipo: 'entrega_dono_resultado', slug, ok: !!r.ok, ...(!r.ok ? { motivo: [r.erro, ...(r.falhas || [])].filter(Boolean).join('; ') } : {}) });
       json(res, r.ok ? 200 : 409, r.ok ? r : { ...r, codigo: 'entrega', dados: { slug, motivo: [r.erro, ...(r.falhas || [])].filter(Boolean).join('; ') } });
       return true;
     }

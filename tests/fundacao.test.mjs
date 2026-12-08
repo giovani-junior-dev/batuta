@@ -32,16 +32,15 @@ async function conferir(base, cab) {
   assert.equal((await fetch(`${base}/api/exemplo`, { headers: cab })).status, 200, 'segue no ar depois dos erros');
 }
 
-test('rotas por módulo no Estúdio e no portal: token, origem, erro, módulo quebrado e rota passiva', { timeout: 60000 }, async () => {
+test('rotas por módulo no Estúdio e no portal: token, origem, erro, módulo quebrado e rota passiva [estúdio real]', { timeout: 60000 }, async () => {
   const repo = join(mkdtempSync(join(tmpdir(), 'agy-fund-')), 'app');
   mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
   execFileSync('git', ['init', '-q', '-b', 'main'], { windowsHide: true, cwd: repo });
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ pr_base: 'main' }));
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
-  const inicio = 47000 + Math.floor(Math.random() * 900);
-  const e = await iniciarEstudio(repo, await portaLivre(inicio, 200), { pastaRotas: pastaDeRotas() });
-  const p = await iniciarPortal(await portaLivre(e.porta + 1, 200), { pastaRotas: pastaDeRotas() });
+  const e = await iniciarEstudio(repo, 0, { pastaRotas: pastaDeRotas() });
+  const p = await iniciarPortal(0, { pastaRotas: pastaDeRotas() });
   try {
     const baseE = `http://127.0.0.1:${e.porta}`;
     await conferir(baseE, { 'x-estudio-token': e.token });

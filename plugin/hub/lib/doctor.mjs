@@ -9,6 +9,7 @@ import { gravarJson, lerJson } from './util.mjs';
 import { lerTeam } from './pipeline.mjs';
 import { PAPEIS, modeloDe, motorDe, motorReserva, opencodeBin } from './motores.mjs';
 import { raizRepo } from './git.mjs';
+import { conferirSkills } from './skills.mjs';
 
 const raizOuPasta = (p) => { try { return raizRepo(p); } catch { return p; } };
 
@@ -134,6 +135,7 @@ export function doctor({ fix = false } = {}) {
     add('modelos do OpenCode disponíveis', !faltam.length, faltam.length ? `não aparecem em \`opencode models\`: ${faltam.join(', ')}` : 'ok', true, faltam.length ? 'opencode providers login (ou escolha outro modelo no painel Time)' : null);
   }
 
+  itens.push(...conferirSkills({ fix, team }));
   const ok = itens.filter((i) => i.obrigatorio).every((i) => i.ok);
   return { ok, itens };
 }

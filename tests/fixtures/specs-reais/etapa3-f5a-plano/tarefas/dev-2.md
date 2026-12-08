@@ -1,0 +1,1 @@
+Arquivos seus (só estes): plugin/skills/planf3/SKILL.md, plugin/skills/planf3/workflows/create-plan.md, plugin/skills/planf3/modelos/curto.html (novo), plugin/skills/planf3/modelos/faseado.html (novo), plugin/skills/planejar-spec/SKILL.md, plugin/commands/plan.md, plugin/skills/aprovar/SKILL.md, tests/plano-textos.test.mjs (novo)

@@ -8,6 +8,8 @@ import { listarEvidencias } from '../hub/lib/evidencias.mjs';
 import { LENTES } from '../hub/lib/revisao.mjs';
 import { acaoDaAtividade, acaoDoEvento, GENERICAS } from '../hub/lib/acao.mjs';
 import { lerParada, lerPausa } from '../hub/lib/freios.mjs';
+import { lerTrava } from '../hub/lib/ausente.mjs';
+import { agentesDoEstagio, categoriaDe } from '../hub/lib/vagas.mjs';
 
 const NOME_MOTOR = { agy: 'agy', opencode: 'OpenCode' };
 
@@ -168,7 +170,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
 
   // Orquestrador (terminal real do Claude Code).
   const precisa = ['bloqueado', 'esgotado'].includes(p.estado);
-  const orqEstado = p.estado === 'aguardando_aprovacao' ? 'aprovando' : precisa ? 'atencao' : p.estado === 'concluido' ? 'ok' : 'monitorando';
+  const orqEstado = p.estado === 'aguardando_aprovacao' ? 'aprovando' : p.estado === 'aguardando_infra' ? 'monitorando' : precisa ? 'atencao' : p.estado === 'concluido' ? 'ok' : 'monitorando';
   nos.push(comAcaoDoOrq(repo, { id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: orqEstado, status: STATUS[orqEstado], statusChave: orqEstado, w: 560, h: 420, linhas: [] }));
 
   const team = lerTeam(repo);
@@ -191,7 +193,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   for (const d of devs) {
     const tarefa = readFileSync(join(tarefasDir, `${d}.md`), 'utf8');
     const m = tarefa.match(/Arquivos seus[^:]*:\s*([^\n]+)/i);
-    agente(d, 'dev', 'build', (m ? m[1] : '').trim().slice(0, 40));
+    agente(d, 'dev', p.estagio === 'reproduzir' ? 'reproduzir' : 'build', (m ? m[1] : '').trim().slice(0, 40)); // F7: o dev do reproduzir aparece no card
   }
   const devsAtivos = nos.filter((n) => n.papel === 'dev' && n.estado === 'ativo').length;
   const hubEstado = rodando && p.estagio === 'build' && !devsAtivos ? 'integrando' : rodando && p.estagio === 'e2e' ? 'ativo' : p.historico.some((h) => h.estagio === 'build' && h.resultado === 'pass') ? 'ok' : 'fila';
@@ -237,6 +239,8 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   return {
     slug, estado: p.estado, estagio: p.estagio, estagios: p.estagios, tentativa: p.tentativa_build, motivo: p.motivo || null,
     branch: p.branch, base: p.base, rodando, historico: p.historico, atualizado: p.atualizado, entrega: p.entrega || null, donosGaps: donosDosGaps(p, devs),
+    // Plano da demanda (docs/planos/<slug>/plano.html): o botão "Plano" só aparece com ele; `fase` só em demanda por fases.
+    temPlano: existsSync(join(repo, 'docs', 'planos', slug, 'plano.html')), ...(p.fase ? { fase: p.fase, fasesFechadas: p.fases_fechadas || [] } : {}),
     nos: visiveis, fios: fios.filter((f) => ids.has(f.de) && ids.has(f.para)),
   };
 }
@@ -261,14 +265,25 @@ export function grafoVazio(repo) {
   };
 }
 
-/** Lista de demandas do projeto (resumo). */
+export const ESTADOS_EM_VOO = ['rodando', 'aguardando_aprovacao', 'aguardando_infra'];
+
+/**
+ * Lista de demandas do projeto (resumo). F9: cada uma diz se está em voo (`emVoo`: rodando, aguardando aprovação ou
+ * infra) e quantos agentes usa agora (`agentes`: trava do slug viva × agentes do estágio; 0 sem estágio vivo).
+ */
 export function demandas(repo) {
   const dir = join(repo, 'specs');
+  let team = {};
+  try { team = lerTeam(repo); } catch { team = {}; }
   return subdirs(dir).filter((s) => existsSync(join(dir, s, 'pipeline.json'))).map((s) => {
     const p = lerJson(join(dir, s, 'pipeline.json'));
-    return { slug: s, estado: p.estado, estagio: p.estagio, tentativa: p.tentativa_build, atualizado: p.atualizado, entregue: !!p.entrega, ...(p.espera_dono ? { esperaDono: true } : {}) };
+    const vivo = p.estado === 'rodando' && !!lerTrava(join(dir, s, '.lock'))?.vivo;
+    return { slug: s, estado: p.estado, estagio: p.estagio, tentativa: p.tentativa_build, atualizado: p.atualizado, entregue: !!p.entrega, ...(p.espera_dono ? { esperaDono: true } : {}), ...(p.fase ? { fase: p.fase } : {}), emVoo: ESTADOS_EM_VOO.includes(p.estado), categoria: categoriaDe({ ...p, slug: s }), agentes: vivo ? agentesDoEstagio(repo, { ...p, slug: s }, team) : 0 };
   }).sort((a, b) => String(b.atualizado).localeCompare(String(a.atualizado)));
 }
+
+/** As demandas em voo, lado a lado: [{ slug, estado, estagio, agentes }], da mais recente para a mais antiga. */
+export const demandasEmVoo = (repo, lista = demandas(repo)) => lista.filter((d) => d.emVoo).map((d) => ({ slug: d.slug, estado: d.estado, estagio: d.estagio, agentes: d.agentes }));
 
 /** Detalhe de uma sessão agy para o inspetor. */
 export function detalheAgente(repo, slug, run, agente) {

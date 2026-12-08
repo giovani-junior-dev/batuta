@@ -61,7 +61,7 @@ function hora(d) {
 }
 
 function umaDemanda(repo, d) {
-  const andamento = d.estado === 'rodando' ? ` (${curto(d.estagio, 20)}, tentativa ${Number(d.tentativa_build) || 1}${estagioRodando(repo, d.slug) ? ', estágio vivo' : ''})` : '';
+  const andamento = d.estado === 'rodando' ? ` (${curto(d.estagio, 20)}, tentativa ${Number(d.tentativa_build) || 1}${estagioRodando(repo, d.slug) ? ', estágio vivo' : ''})` : d.estado === 'aguardando_infra' ? ` (retomada prevista ${curto(d.infra?.proxima, 40)})` : '';
   return `${curto(d.slug, 40)} ${curto(d.estado, 30)}${andamento}${d.motivo ? `: ${curto(d.motivo)}` : ''}`;
 }
 

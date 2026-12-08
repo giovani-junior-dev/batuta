@@ -79,6 +79,8 @@ export function estagioRodando(repo, slug) {
  * Trava de estágio. Grava {pid, inicio}. Vale como viva só se o processo existe E a trava é
  * mais nova que o boot da máquina (depois de desligar, o Windows pode reusar o mesmo pid).
  */
+/** Quanto a batida da trava pode atrasar. Folga larga: o verify síncrono segura o event loop do dono por minutos. */
+export const TOLERANCIA_BATIDA_MS = 15 * 60000;
 export function lerTrava(arq) {
   if (!existsSync(arq)) return null;
   let t;
@@ -87,7 +89,11 @@ export function lerTrava(arq) {
   try { process.kill(t.pid, 0); existe = true; } catch { existe = false; }
   const boot = Date.now() - Math.round(uptime() * 1000);
   const depoisDoBoot = Number(t.inicio || 0) >= boot - 60000; // trava antiga (ou sem data) = de antes do boot
-  return { ...t, vivo: existe && depoisDoBoot };
+  // Trava com batida (o dono a renova a cada 30 s): pid vivo que não bate há mais que a tolerância é outro processo
+  // que herdou o pid (reuso no Windows) ou um estágio que travou de vez. Trava sem batida (antiga) segue a regra acima.
+  const comBatida = t.batida !== undefined || t.laco === true;
+  const batendo = !comBatida || Date.now() - Number(t.batida || t.inicio || 0) < TOLERANCIA_BATIDA_MS;
+  return { ...t, vivo: existe && depoisDoBoot && batendo };
 }
 
 /**
@@ -117,11 +123,12 @@ export function pendencias(repo, ausente, { plano = false, comDono = false } = {
   let ativa = false; // alguma demanda em andamento: não inicia outra (uma por vez; planejar pode)
   for (const d of demandas(repo)) {
     const rodando = estagioRodando(repo, d.slug);
-    if (rodando || ['rodando', 'aguardando_aprovacao', 'bloqueado', 'esgotado'].includes(d.estado) || (d.estado === 'concluido' && podeEntregar(d))) ativa = true;
+    if (rodando || ['rodando', 'aguardando_aprovacao', 'aguardando_infra', 'bloqueado', 'esgotado'].includes(d.estado) || (d.estado === 'concluido' && podeEntregar(d))) ativa = true;
     if (rodando) continue; // um estágio em segundo plano vai acordar o orquestrador ao terminar
     if (semEstagio && ['rodando', 'bloqueado', 'esgotado'].includes(d.estado)) continue; // o hub recusaria: espera o dono
     if (d.estado === 'rodando') itens.push({ slug: d.slug, situacao: `rodando · ${d.estagio} · tentativa ${d.tentativa_build}`, instrucao: `rode o próximo estágio: HUB stage ${d.slug} (em segundo plano) e acompanhe` });
     else if (d.estado === 'aguardando_aprovacao') itens.push({ slug: d.slug, situacao: 'aguardando a sua aprovação', instrucao: `aplique a skill aprovar e rode HUB approve ${d.slug} --rubrica ... ou HUB reject ${d.slug} --gaps ...` });
+    else if (d.estado === 'aguardando_infra') itens.push({ slug: d.slug, situacao: `aguardando ambiente até ${d.infra?.proxima || 'nova tentativa'}`, instrucao: `o hub repete sozinho às ${d.infra?.proxima || 'na próxima verificação'}; não aja` });
     else if (d.estado === 'bloqueado' && d.revisao_teto) { if (comDono) itens.push({ slug: d.slug, doDono: true, situacao: `teto de rodadas de revisão: ${d.motivo || ''}`.trim(), instrucao: `é do dono (checklist aberta na caixa dele): não rode retomar; mande a ele a checklist numa mensagem só e rode ${pararCmd}` }); }
     else if (d.estado === 'bloqueado') itens.push({ slug: d.slug, situacao: `bloqueada: ${d.motivo || 'sem motivo'}`, instrucao: `analise o motivo; se der para resolver (tarefa ambígua, infra passageira), ajuste e rode HUB retomar ${d.slug}; se não der, rode ${pararCmd}` });
     else if (d.estado === 'esgotado') itens.push({ slug: d.slug, situacao: `esgotada: ${d.motivo || 'tentativas acabaram'}`, instrucao: `diagnostique pela saída do verify e pelos runs/ (falha de ambiente ou teste instável não é culpa do dev). Se há caminho dentro do intent, corrija o que for preciso (SPEC, tarefa, orientacao.md, ambiente) e rode HUB retomar ${d.slug} --mais-tentativas 2 --motivo "<o que mudou>"; se não há, rode ${pararCmd}` });

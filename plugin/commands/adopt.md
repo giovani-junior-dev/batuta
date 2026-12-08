@@ -15,7 +15,7 @@ Argumentos: `$ARGUMENTS`. `HUB` = `node "${CLAUDE_PLUGIN_ROOT}/hub/agy-hub.mjs"`
    - `avisos`: o que falta ou precisa de atenção;
    - `andamento`: se o projeto já está em andamento (worktrees abertos, histórico longo);
    - `criaria`: os arquivos que seriam criados.
-3. Mostre ao dono a proposta em poucas linhas (base, verify, como sobe o app, onde ficam os worktrees, o preparo) e os avisos. Confirme **só a branch base** (`pr_base`). O resto é config do time e você decide; ajuste se algo das evidências não fizer sentido para o projeto.
+3. Mostre ao dono a proposta em poucas linhas (base, verify, como sobe o app, onde ficam os worktrees, o preparo), os avisos e `docs_agentes.rascunho`. Confirme **só a branch base** (`pr_base`). O resto é config do time e você decide; ajuste se algo das evidências não fizer sentido para o projeto. Quem preferir outro tracker pode rodar `/setup-matt-pocock-skills` depois.
 4. **Adote:** `HUB adopt $ARGUMENTS` (com `--base <branch>` se o dono escolheu outra).
    - Projeto **em andamento**: use `--ignorar-local`. Os arquivos do plugin ficam ignorados pelo `.git/info/exclude`, sem mudar nenhum arquivo versionado do projeto. Os `docs/*.md` não são criados nesse modo: o agente document cria e commita na branch da demanda.
    - O `team.json` novo recebe a detecção. Um `team.json` que já existia nunca é sobrescrito: a sugestão aparece em `sugestao_nao_aplicada` para você comparar.

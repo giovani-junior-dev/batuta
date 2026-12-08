@@ -434,10 +434,10 @@ test('rotas reais: portal com dois projetos (um sem Estúdio), Estúdio filtrado
   const a = projeto('ligado'); const b = projeto('desligado');
   const na = registrarProjeto(a); const nb = registrarProjeto(b);
   demanda(a, 'um', 'bloqueado', { motivo: '<script>alert(1)</script>' }); demanda(b, 'dois', 'esgotado');
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
-  const e = await iniciarEstudio(a, await portaLivre(47000 + Math.floor(Math.random() * 800), 200));
-  const p = await iniciarPortal(await portaLivre(e.porta + 1, 200));
+  const e = await iniciarEstudio(a, 0);
+  const p = await iniciarPortal(0);
   const E = `http://127.0.0.1:${e.porta}`; const B = `http://127.0.0.1:${p.porta}`;
   const HE = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
   const HP = { 'x-portal-token': p.token, 'content-type': 'application/json' };
@@ -671,8 +671,8 @@ test('abrir: Retomar e Descartar no Estúdio, só com token; sugestão descartad
   gravarSugestoes(repo, 'revisada', 'r1', [{ lente: 'seguranca', texto: 'Indexar crm.rejected em um Map', evidencia: 'src/crm.ts:10' }]);
   const sug = listarSugestoes(repo, 'revisada')[0];
   assert.ok(um(repo, 'sugestao'));
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const e = await iniciarEstudio(repo, await portaLivre(47900 + Math.floor(Math.random() * 90), 200));
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
   const E = `http://127.0.0.1:${e.porta}`;
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
   const post = (u, b, h = H) => fetch(`${E}${u}`, { method: 'POST', headers: h, body: JSON.stringify(b) });
@@ -734,8 +734,8 @@ test('M1: Retomar respeita os freios: parada (dreno ou agora) → 409 parada; pa
   demanda(repo, 'a', 'bloqueado', { motivo: 'x' });
   demanda(repo, 'b', 'bloqueado', { motivo: 'y' });
   const { gravarParada, pausar } = await import('../plugin/hub/lib/freios.mjs');
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const e = await iniciarEstudio(repo, await portaLivre(47900 + Math.floor(Math.random() * 90), 200));
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
   const post = (b) => fetch(`http://127.0.0.1:${e.porta}/api/caixa/retomar`, { method: 'POST', headers: { 'x-estudio-token': e.token, 'content-type': 'application/json' }, body: JSON.stringify(b) });
   const estado = (s) => JSON.parse(readFileSync(join(repo, 'specs', s, 'pipeline.json'), 'utf8')).estado;
   try {

@@ -56,10 +56,9 @@ test('perfis: rotas do Estúdio listam perfis sem chave e gravam a reserva do or
   execFileSync('git', ['init', '-q', '-b', 'main'], { windowsHide: true, cwd: repo });
   mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ pr_base: 'main', verify: { cmd: '' } }));
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const porta = await portaLivre(48300 + Math.floor(Math.random() * 400), 200);
-  const e = await iniciarEstudio(repo, porta);
-  const base = `http://127.0.0.1:${porta}`;
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
+  const base = `http://127.0.0.1:${e.porta}`;
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
   try {
     assert.equal((await fetch(`${base}/api/orq/perfis`)).status, 403, 'sem token recusado');

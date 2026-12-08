@@ -18,7 +18,7 @@ import { TRAVA_PRESA_MS, comTrava, gravarJson, lerJson, lerJsonl } from './util.
 import { itensDaSecao, lerVisao } from './visao.mjs';
 
 /** Sempre protegidos: a configuração do time, as regras dos agentes (em qualquer pasta: subprojeto também tem) e a licença. */
-export const SEMPRE_PROTEGIDOS = ['.agy-sdlc/**', '**/.claude/**', '**/CLAUDE.md', '**/AGENTS.md', 'LICENSE*', 'COPYING*', 'NOTICE*', 'VISION.md'];
+export const SEMPRE_PROTEGIDOS = ['.agy-sdlc/**', '**/.claude/**', '**/CLAUDE.md', '**/AGENTS.md', 'LICENSE*', 'COPYING*', 'NOTICE*', 'VISION.md', 'docs/planos/**/plano.html'];
 export const LIMITES = ['demandas_dia', 'entregas_auto_dia', 'sessoes_dia', 'horas_agente_dia'];
 export const LIMITES_PADRAO = Object.fromEntries(LIMITES.map((k) => [k, 0]));
 /** Demandas seguidas bloqueadas ou esgotadas que pausam o hub. */
@@ -146,7 +146,31 @@ export function protegidosDaBranch(repo, base, branch, team, raiz = repo) {
   return t === null ? null : protegidosTocados(t, protegidosDe(team, raiz));
 }
 
-/** Arquivos da tabela "Arquivos e donos" da SPEC (primeira coluna, sem crases). */
+/**
+ * Itens de uma célula "Arquivo" da SPEC: tira as crases e a anotação entre parênteses depois de espaço ("x.mjs (novo)"),
+ * separa por vírgula fora de chaves e normaliza. Parêntese colado no nome (src/app/(auth)/page.tsx) é parte do caminho.
+ */
+export function itensDaCelula(celula) {
+  const bruto = String(celula || '').replace(/`/g, '');
+  let linha = '';
+  for (let i = 0; i < bruto.length; i++) {
+    if (bruto[i] === '(' && i > 0 && /\s/.test(bruto[i - 1])) {
+      let fundo = 0; let j = i;
+      for (; j < bruto.length; j++) { if (bruto[j] === '(') fundo++; else if (bruto[j] === ')' && --fundo === 0) break; }
+      if (j < bruto.length) { linha = linha.trimEnd(); i = j; continue; }
+    }
+    linha += bruto[i];
+  }
+  const itens = []; let atual = ''; let chaves = 0;
+  for (const c of linha) {
+    if (c === '{') chaves++; else if (c === '}') chaves = Math.max(0, chaves - 1);
+    if (c === ',' && !chaves) { itens.push(atual); atual = ''; } else atual += c;
+  }
+  itens.push(atual);
+  return itens.map((x) => normCaminho(x.trim())).filter(Boolean);
+}
+
+/** Arquivos da tabela "Arquivos e donos" da SPEC (primeira coluna; uma célula pode listar vários, separados por vírgula). */
 export function arquivosDaSpec(texto) {
   const linhas = String(texto || '').split(/\r?\n/);
   const ini = linhas.findIndex((l) => /^##\s+Arquivos e donos/i.test(l));
@@ -156,22 +180,40 @@ export function arquivosDaSpec(texto) {
     if (/^##\s/.test(l)) break;
     const m = /^\|\s*([^|]+?)\s*\|/.exec(l);
     if (!m || /^-+$|^:?-+:?$/.test(m[1].replace(/\s/g, '')) || /^arquivo$/i.test(m[1])) continue;
-    const a = normCaminho(m[1].replace(/`/g, '').trim());
-    if (a) out.push(a);
+    out.push(...itensDaCelula(m[1]));
   }
   return [...new Set(out)];
 }
 
+const temCuringa = (p) => /[*?{[]/.test(p);
+const prefixoFixo = (p) => { const i = p.search(/[*?{[]/); return i < 0 ? p : p.slice(0, i); };
+/**
+ * Dois caminhos da SPEC ou do git se cruzam? Iguais; pasta (com ou sem "/" no fim) e o que há dentro dela; glob (passa pelo
+ * globParaRegex) e o caminho que ele pega. Dois globs, ou glob que não dá para avaliar (colchetes): na dúvida, cruzam.
+ */
+export function cruzam(a, b) {
+  const x = normCaminho(a).replace(/\/+$/, '').toLowerCase(); const y = normCaminho(b).replace(/\/+$/, '').toLowerCase();
+  if (!x || !y) return true;
+  const gx = temCuringa(x); const gy = temCuringa(y);
+  if (gx && gy) { const px = prefixoFixo(x); const py = prefixoFixo(y); return px.startsWith(py) || py.startsWith(px); }
+  if (gx || gy) {
+    const [glob, caminho] = gx ? [x, y] : [y, x];
+    if (glob.includes('[')) return true;
+    try { return globParaRegex(glob).test(caminho); } catch { return true; }
+  }
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+}
+
 /** Sobreposição: arquivos desta SPEC que outra demanda aberta (não entregue) também lista. */
 export function sobreposicao(repo, slug, texto) {
-  const meus = arquivosDaSpec(texto).map((a) => a.toLowerCase());
+  const meus = arquivosDaSpec(texto);
   if (!meus.length) return [];
   const out = [];
   for (const d of demandas(repo)) {
     if (d.slug === slug || d.entrega) continue;
     let outra = '';
     try { outra = lerTexto(join(repo, 'specs', d.slug, 'SPEC.md')); } catch { continue; }
-    const comuns = arquivosDaSpec(outra).filter((a) => meus.includes(a.toLowerCase()));
+    const comuns = arquivosDaSpec(outra).filter((a) => meus.some((m) => cruzam(a, m)));
     if (comuns.length) out.push({ slug: d.slug, estado: d.estado, arquivos: comuns });
   }
   return out;
@@ -471,9 +513,9 @@ export function gravarParada(repo, { modo, motivo = '', limiteMs = null, quem = 
   return p;
 }
 
-/** Demandas ainda em andamento: rodando, esperando a aprovação do orquestrador ou com estágio vivo. */
+/** Demandas ainda em andamento: rodando, esperando a aprovação do orquestrador, o ambiente voltar (retomar-infra) ou com estágio vivo. */
 export function emAndamento(repo) {
-  return demandas(repo).filter((d) => estagioRodando(repo, d.slug) || ['rodando', 'aguardando_aprovacao'].includes(d.estado))
+  return demandas(repo).filter((d) => estagioRodando(repo, d.slug) || ['rodando', 'aguardando_aprovacao', 'aguardando_infra'].includes(d.estado))
     .map((d) => ({ slug: d.slug, estado: d.estado, estagio: d.estagio, rodando: estagioRodando(repo, d.slug) }));
 }
 
@@ -516,7 +558,7 @@ export function concluirParada(repo, ficou = [], agora = Date.now()) {
  * `verificar(wt)` devolve { status: 'pass'|'fail'|'timeout'|'sem_verify', saida? } (rodarVerify).
  * Devolve { status, intent?, saida?, motivo? }.
  */
-export function verificarBase(repo, { slug, base, team, verificar }, agora = Date.now()) {
+export function verificarBase(repo, { slug, base, team, verificar, verifyOk = null }, agora = Date.now()) {
   if (!team?.verify?.cmd || team.verificar_base_depois === false) return { status: 'sem_verify' };
   const nome = `_verify-base-${slug}`;
   const wt = join(raizWorktrees(repo, team), nome, 'base');
@@ -526,16 +568,22 @@ export function verificarBase(repo, { slug, base, team, verificar }, agora = Dat
     const temRemote = (git(repo, ['remote'], { permitirFalha: true }) || '').split(/\r?\n/).includes('origin');
     if (temRemote) git(repo, ['fetch', '-q', 'origin', base], { permitirFalha: true });
     const ref = temRemote && git(repo, ['rev-parse', '--verify', '-q', `origin/${base}`], { permitirFalha: true }) ? `origin/${base}` : base;
-    git(repo, ['worktree', 'add', '-q', '--detach', wt, ref]);
-    const prep = prepararWorktree(repo, wt, team);
-    v = prep.ok ? verificar(wt) : { status: 'erro', saida: prep.erro };
+    // Base com a mesma árvore do verify completo que já passou (merge fast-forward, nada entrou no meio): mesmo código.
+    if (verifyOk?.arvore && git(repo, ['rev-parse', '--verify', '-q', `${ref}^{tree}`], { permitirFalha: true }) === verifyOk.arvore) {
+      v = { status: 'pass', reaproveitado: true };
+      evento(repo, { slug, tipo: 'verify', estagio: 'base', duracao_s: 0, reaproveitado: true, status: 'pass', commit: verifyOk.commit });
+    } else {
+      git(repo, ['worktree', 'add', '-q', '--detach', wt, ref]);
+      const prep = prepararWorktree(repo, wt, team);
+      v = prep.ok ? verificar(wt) : { status: 'erro', saida: prep.erro };
+    }
   } catch (e) {
     v = { status: 'erro', saida: String(e.message).slice(0, 600) };
   } finally {
     try { limparWorktrees(repo, nome, team); } catch { /* fica para a próxima */ }
   }
   evento(repo, { slug, tipo: 'verify_base', base, status: v.status });
-  if (v.status === 'pass' || v.status === 'sem_verify') return { status: v.status };
+  if (v.status === 'pass' || v.status === 'sem_verify') return { status: v.status, ...(v.reaproveitado ? { reaproveitado: true } : {}) };
   // Sem conseguir rodar (worktree, preparo) não é prova de base quebrada: avisa, sem pausar nem abrir intent.
   if (v.status === 'erro') { alertarRepo(repo, 'verify_base', `não consegui rodar o verify em ${base} depois de entregar ${slug}: ${v.saida}`, slug); return { status: 'erro', motivo: v.saida }; }
   const motivo = `o verify falhou em ${base} depois do merge de ${slug}${v.status === 'timeout' ? ' (estourou o tempo)' : ''}`;

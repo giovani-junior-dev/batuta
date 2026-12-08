@@ -2,6 +2,6 @@
   "name": "agy-sdlc",
   "displayName": "agy-sdlc",
   "description": "Personas, regras e skills dos executores do time sdlc orquestrado pelo hub: dev, reviewer, tester, document e batedor.",
-  "version": "0.45.1",
+  "version": "0.50.1",
   "logo": "assets/logo.svg"
 }

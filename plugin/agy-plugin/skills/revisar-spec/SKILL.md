@@ -48,3 +48,13 @@ Para cada falha, um gap:
 ## 7. Não é seu
 
 Estilo, nomes, refactor, performance não pedida, bug de runtime que só aparece no navegador (isso é do tester). Não edite arquivos e não instale pacotes.
+
+## Eixos da revisão
+
+### Padrões do projeto
+
+Leia `AGENTS.md`, `CLAUDE.md` e `docs/adr/` aplicáveis à área. Confirme se a mudança respeita os padrões e decisões registrados; a convenção explícita do projeto prevalece sobre preferências genéricas.
+
+### Conformidade com a spec
+
+Compare cada critério da SPEC com o diff e com o comportamento implementado. Aponte requisitos ausentes, implementação incorreta e alterações fora do escopo; cada conclusão deve citar requisito e `arquivo:linha`. Separe conformidade da SPEC de padrões do projeto no resultado.

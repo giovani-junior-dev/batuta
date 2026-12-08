@@ -1,17 +1,25 @@
 #!/usr/bin/env node
 // CLI do hub do agy-sdlc. Toda saída é uma linha JSON (ver docs/CONTRATO.md).
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdirSync, readdirSync, copyFileSync, lstatSync } from 'node:fs';
+import { join, resolve, relative, sep } from 'node:path';
 import { doctor } from './lib/doctor.mjs';
-import { branchAtual, ehCronograma, existeBranch, foraDaBranch, garantirWorktree, git, head, raizRepo, commitar } from './lib/git.mjs';
+import { branchAtual, existeBranch, foraDaBranch, garantirWorktree, git, head, raizRepo, commitar, ehArquivoAprovacao } from './lib/git.mjs';
 import { retomarDemanda } from './lib/retomar.mjs';
-import { ADW, arqPipeline, criarPipeline, evento, lerPipeline, lerTeam, transicionar } from './lib/pipeline.mjs';
+import { retomarInfra, saudeDe } from './lib/retomar-infra.mjs';
+import { descricaoGapVerify, falhasDoLog, reverificarIsolado } from './lib/verify-falhas.mjs';
+import { ADW, adwDoIntent, arqPipeline, criarPipeline, evento, lerPipeline, lerTeam, transicionar } from './lib/pipeline.mjs';
 import { conferirOrigem } from './lib/config-origem.mjs';
-import { ESTAGIOS, caminhos, lerTarefas, rodarVerify } from './lib/stages.mjs';
+import { prepararDocsAgentes } from './lib/docs-agentes.mjs';
+import { caminhoPlano } from './lib/skills.mjs';
+import { gerarDoPlano, hashDoPlano, lerPlano, MSG_PLANO_ALTERADO, planoAlteradoForaDoHub, registrarHashDoPlano } from './lib/plano.mjs';
+import { faseAtual, pendenciasAteAFase, planoDaDemanda } from './lib/fases.mjs';
+import { ESTAGIOS, caminhos, eventoVerify, lerTarefas, rodarVerify } from './lib/stages.mjs';
+import { podeReaproveitar, verifyComReuso } from './lib/verify-reuso.mjs';
 import { gerarCronograma } from './lib/cronograma.mjs';
 import { agora, lerJson, lerJsonl, saida, slugValido } from './lib/util.mjs';
 import { apagarAusente, assinatura, gravarAusente, horaDeRetomar, gravarAutonomia, lerAusente, lerAutonomia, lerTrava, modoAutonomia, pendencias, specAprovada } from './lib/ausente.mjs';
 import { atualizarComBase, commitsDaBranch, faltaRevisar, gates, mergear, pontaDe, SEM_REVISAO, TOCA_PROTEGIDO } from './lib/entrega.mjs';
+import { conferirPulados } from './lib/rota.mjs';
 import { limparWorktrees, prepararWorktree } from './lib/worktrees.mjs';
 import { alertar, listarAlertas } from './lib/alertas.mjs';
 import { detectarProjeto } from './lib/detectar.mjs';
@@ -40,13 +48,46 @@ function exigirSlug(s) {
   return s;
 }
 
-function trava(repo, slug) {
+function conferirHashPlano(repo, slug, spec) {
+  const caminho = join(repo, 'docs', 'planos', slug, 'plano.html');
+  if (!existsSync(caminho)) return;
+  const html = readFileSync(caminho, 'utf8');
+  const textoSpec = existsSync(spec) ? readFileSync(spec, 'utf8') : '';
+  const marca = /^<!-- gerado de docs\/planos\/[^/]+\/plano\.html em ([a-f0-9]{12}); não edite -->$/m.exec(textoSpec);
+  if (!marca || marca[1] !== hashDoPlano(html)) throw new Error(`plano mudou depois da última geração: rode "agy-hub plano gerar ${slug}"`);
+}
+
+function lerRubricaPermitida(repo, slug, caminho) {
+  const informado = resolve(repo, String(caminho));
+  const permitidos = [resolve(repo, 'rubrica.md'), resolve(repo, 'specs', slug, 'aprovacao.md')];
+  if (!permitidos.includes(informado)) throw new Error('rubrica deve ser rubrica.md ou specs/<slug>/aprovacao.md dentro do repositório');
+  const esperado = informado;
+  let atual = resolve(repo);
+  for (const parte of relative(atual, esperado).split(sep)) {
+    atual = join(atual, parte);
+    const st = lstatSync(atual);
+    if (st.isSymbolicLink()) throw new Error('rubrica não pode usar symlinks');
+  }
+  const st = lstatSync(esperado);
+  if (!st.isFile() || st.size > 16384) throw new Error('rubrica deve ser um arquivo de até 16384 bytes');
+  return readFileSync(esperado, 'utf8');
+}
+
+function trava(repo, slug, { doLaco = false } = {}) {
   const arq = join(repo, 'specs', slug, '.lock');
   // Trava viva = processo existe e é de depois do último boot (depois de desligar, o pid pode ter sido reusado).
   const t = lerTrava(arq);
-  if (t?.vivo) throw new Error(`já existe um estágio rodando para "${slug}" (pid ${t.pid})`);
-  writeFileSync(arq, JSON.stringify({ pid: process.pid, inicio: Date.now() }));
-  return () => { try { unlinkSync(arq); } catch { /* ok */ } };
+  // Só o `stage` aceita a trava que o laço do hub (iniciarStage) criou para este mesmo filho: marca laco:true e o pid
+  // dele ou o token que o laço passou em AGY_SDLC_LACO_TOKEN (o filho pode nascer antes de o laço gravar o pid).
+  const doFilho = doLaco && t?.laco === true && (t.pid === process.pid || (!!process.env.AGY_SDLC_LACO_TOKEN && t.token === process.env.AGY_SDLC_LACO_TOKEN));
+  if (t?.vivo && !doFilho) throw new Error(`já existe um estágio rodando para "${slug}" (pid ${t.pid})`);
+  const inicio = Date.now();
+  const grava = () => writeFileSync(arq, JSON.stringify({ pid: process.pid, inicio, batida: Date.now(), ...(doFilho ? { laco: true, token: t.token } : {}) }));
+  grava();
+  // Batida: prova de vida do dono da trava (lerTrava). Só renova enquanto a trava ainda é deste processo.
+  const batida = setInterval(() => { try { const atual = JSON.parse(readFileSync(arq, 'utf8')); if (atual.pid === process.pid) grava(); } catch { /* sem trava: o dono já soltou */ } }, 30000);
+  batida.unref();
+  return () => { clearInterval(batida); try { unlinkSync(arq); } catch { /* ok */ } };
 }
 
 const comandos = {
@@ -67,15 +108,16 @@ const comandos = {
     // Detecta como o projeto funciona (verify, run, base, worktrees fora do repo, preparo). Funciona em projeto novo e em andamento.
     const det = detectarProjeto(repo);
     if (flags.base) det.sugestao.pr_base = flags.base;
+    const local = !!flags['ignorar-local'];
     if (flags.simular) {
       // Só mostra o que faria: nada é gravado.
       const criaria = andar(origem).map((a) => rel(origem, a)).filter((r) => !existsSync(join(repo, r)) && !(flags['ignorar-local'] && /^docs[\\/]/.test(r)));
-      return saida({ ok: true, simulacao: true, repo, andamento: det.andamento, team_sugerido: det.sugestao, evidencias: det.evidencias, avisos: det.avisos, criaria });
+      const docs_agentes = prepararDocsAgentes(repo, { local, simular: true });
+      return saida({ ok: true, simulacao: true, repo, andamento: det.andamento, team_sugerido: det.sugestao, evidencias: det.evidencias, avisos: det.avisos, criaria, docs_agentes });
     }
     // --ignorar-local (projeto em andamento): docs/*.md não são criados no worktree principal. O info/exclude vale para
     // todos os worktrees do repo; ignorá-los faria a documentação do agente document sumir do commit da demanda.
     // Quem cria e commita os docs é o document, na branch da demanda.
-    const local = !!flags['ignorar-local'];
     const doTemplate = (r) => !(local && /^docs[\\/]/.test(r));
     for (const arq of andar(origem)) {
       const r = rel(origem, arq);
@@ -91,26 +133,68 @@ const comandos = {
       Object.assign(team, det.sugestao);
       writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify(team, null, 2) + '\n');
     }
+    const docs_agentes = prepararDocsAgentes(repo, { local });
     // --ignorar-local: ignora pelo .git/info/exclude (sem mudar nenhum arquivo versionado do projeto).
     const { git: gitCmd } = await import('./lib/git.mjs');
     const gi = flags['ignorar-local'] ? join(gitCmd(repo, ['rev-parse', '--git-common-dir']).replace(/^(?![A-Za-z]:|\/)/, `${repo}/`), 'info', 'exclude') : join(repo, '.gitignore');
     const { mkdirSync: mk } = await import('node:fs');
     mk(dn(gi), { recursive: true });
     const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
-    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', 'specs/*/revisao.json', 'specs/*/rubrica-revisao.md', '.agy-sdlc/despertadores.json', '.agy-sdlc/batedor/', '.agy-sdlc/resumos/', '.agy-sdlc/intents-aprovados.json', '.agy-sdlc/intents-de-fora.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md', '/VISION.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
+    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/segredos/', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', 'specs/*/revisao.json', 'specs/*/sessoes.json', 'specs/*/rubrica-revisao.md', '.agy-sdlc/despertadores.json', '.agy-sdlc/batedor/', '.agy-sdlc/resumos/', '.agy-sdlc/intents-aprovados.json', '.agy-sdlc/intents-de-fora.json', '.agy-sdlc/team-origem.json', '.agy-sdlc/autonomia.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md', '/VISION.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
     if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
-    saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, evidencias: det.evidencias, avisos: det.avisos, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
+    saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, docs_agentes, evidencias: det.evidencias, avisos: det.avisos, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
+  },
+
+  async plano() {
+    const repo = repoAdotado();
+    const acao = pos[0];
+    if (!['caminho', 'gerar'].includes(acao)) throw new Error('use: plano caminho|gerar <slug>');
+    const slug = exigirSlug(pos[1]);
+    if (acao === 'gerar') {
+      const caminho = join(repo, 'docs', 'planos', slug, 'plano.html');
+      if (!existsSync(caminho)) throw new Error(`falta o plano: ${caminho}`);
+      const html = readFileSync(caminho, 'utf8');
+      const plano = lerPlano(html);
+      if (plano.erros.length) throw new Error(`plano inválido: ${plano.erros.join('; ')}`);
+      if (plano.slug !== slug) throw new Error(`slug do plano (${plano.slug || 'ausente'}) não corresponde a ${slug}`);
+      const hash = hashDoPlano(html);
+      const gerado = gerarDoPlano(plano, hash);
+      const specDir = join(repo, 'specs', slug);
+      const tarefasDir = join(specDir, 'tarefas');
+      mkdirSync(tarefasDir, { recursive: true });
+      writeFileSync(join(specDir, 'SPEC.md'), gerado.spec, 'utf8');
+      const arquivos = [`specs/${slug}/SPEC.md`];
+      const atuais = new Set(Object.keys(gerado.tarefas).map((dev) => `${dev}.md`));
+      for (const nome of readdirSync(tarefasDir).filter((f) => /^dev-\d+\.md$/.test(f) && !atuais.has(f))) {
+        const antigo = join(tarefasDir, nome);
+        if (readFileSync(antigo, 'utf8').startsWith('<!-- gerado de docs/planos/')) unlinkSync(antigo);
+      }
+      for (const [dev, texto] of Object.entries(gerado.tarefas)) {
+        writeFileSync(join(tarefasDir, `${dev}.md`), texto, 'utf8');
+        arquivos.push(`specs/${slug}/tarefas/${dev}.md`);
+      }
+      registrarHashDoPlano(repo, slug); // o dono aceitou o conteúdo atual: as marcas seguintes partem dele
+      return saida({ ok: true, slug, hash, arquivos });
+    }
+    const caminho = caminhoPlano(slug);
+    saida({ ok: true, slug, caminho, absoluto: join(repo, ...caminho.split('/')) });
   },
 
   async init() {
     const repo = repoAdotado();
     const slug = exigirSlug(pos[0]);
-    const adw = flags.adw || 'feature';
+    // F9: o laço está abrindo esta demanda (reserva `abrindo` viva): só o filho dele, com o token, roda o init.
+    const reservaAbrindo = lerTrava(join(repo, 'specs', slug, '.lock'));
+    if (reservaAbrindo?.vivo && reservaAbrindo.abrindo && process.env.AGY_SDLC_ABRIR_TOKEN !== reservaAbrindo.token) return saida({ ok: false, slug, erro: `o laço do hub está abrindo "${slug}" agora (reserva viva); espere ele terminar` }, 1);
+    // F7: --adw vence; sem ele, o ADW vem do `Tipo:`/`Tela:` do intent (sem intent ou sem Tipo: feature).
+    const intentDoTipo = join(repo, 'intent', `${slug}.md`);
+    const adw = flags.adw || adwDoIntent(existsSync(intentDoTipo) ? readFileSync(intentDoTipo, 'utf8') : '');
     if (!ADW[adw]) throw new Error(`adw inválido: ${adw} (${Object.keys(ADW).join(', ')})`);
     if (existsSync(arqPipeline(repo, slug))) return saida({ ok: false, erro: `demanda "${slug}" já iniciada`, pipeline: lerPipeline(repo, slug) }, 1);
     const c = caminhos(repo, slug);
     if (!existsSync(c.spec)) throw new Error(`falta a SPEC: ${c.spec}`);
+    conferirHashPlano(repo, slug, c.spec);
     const tarefas = lerTarefas(repo, slug);
     if (!tarefas.length) throw new Error(`falta ao menos uma tarefa em ${c.tarefasDir}\\dev-1.md`);
     // F8: intent que não nasceu do dono (Origem:/Sugestão:) só roda com a aprovação dele pelo Estúdio.
@@ -141,7 +225,9 @@ const comandos = {
     // R3: demanda que segue uma concluída há pouco é rodada de ajustes; da 2ª em série, o dono é avisado (não barra).
     const { seguimentoDe, SERIE_ALERTA, textoSerie } = await import('./lib/serie.mjs');
     const seg = seguimentoDe(repo, slug, team);
-    const p = criarPipeline(repo, slug, adw, base, { commit_inicial: git(c.integracao, ['rev-parse', 'HEAD'], { permitirFalha: true })?.trim() || null, ...(origemExterna(repo, slug) ? { origem_externa: true } : {}), ...(seg ? { seguimento_de: seg.de, serie: seg.serie } : {}) });
+    const hashPlano = registrarHashDoPlano(repo, slug); // ponto de partida: o que mudar no plano depois disso sem passar pelo hub é recusado
+    const fase1 = faseAtual({}, planoDaDemanda(repo, slug));
+    const p = criarPipeline(repo, slug, adw, base, { commit_inicial: git(c.integracao, ['rev-parse', 'HEAD'], { permitirFalha: true })?.trim() || null, ...(fase1 !== null ? { fase: fase1, fases_fechadas: [] } : {}), ...(hashPlano ? { plano_hash: hashPlano } : {}), ...(origemExterna(repo, slug) ? { origem_externa: true } : {}), ...(seg ? { seguimento_de: seg.de, serie: seg.serie } : {}) });
     const emSerie = seg && seg.serie >= SERIE_ALERTA;
     if (emSerie) evento(repo, { slug, tipo: 'rodadas_em_serie', serie: seg.serie, de: seg.de });
     // Tudo o que é do dono numa linha só: área protegida e rodadas em série podem vir juntas.
@@ -163,6 +249,7 @@ const comandos = {
     const repo = repoAdotado();
     const slug = exigirSlug(pos[0]);
     const p = lerPipeline(repo, slug);
+    conferirHashPlano(repo, slug, caminhos(repo, slug).spec);
     if (p.estado !== 'rodando') return saida({ ok: true, slug, estado: p.estado, estagio: p.estagio, motivo: p.motivo || null, aviso: 'nada a rodar neste estado' });
     const exec = ESTAGIOS[p.estagio];
     if (!exec) return saida({ ok: true, slug, estado: p.estado, estagio: p.estagio, aviso: 'estágio é do orquestrador' });
@@ -171,21 +258,24 @@ const comandos = {
     // Freios: com parada (fora do dreno), pausa ou limite do dia, nenhum estágio novo começa; o que roda termina.
     const barra = barrarInicio(repo, team, 'stage');
     if (barra) return saida({ ok: false, slug, estado: p.estado, estagio: p.estagio, erro: barra }, 1);
-    const solta = trava(repo, slug);
+    const solta = trava(repo, slug, { doLaco: true });
     // Com a trava nossa, nenhuma sessão desta demanda está viva: as sem fim são órfãs de um estágio que morreu.
     fecharSessoes(repo, slug);
-    let r;
+    let r; let p2; let pausou; let estagio;
     try {
-      evento(repo, { slug, tipo: 'estagio_inicio', estagio: p.estagio, tentativa: p.tentativa_build });
-      r = await exec(repo, p, team);
-    } catch (e) {
-      r = { resultado: 'erro', motivo: e.message, inicio: agora() };
+      try {
+        evento(repo, { slug, tipo: 'estagio_inicio', estagio: p.estagio, tentativa: p.tentativa_build });
+        r = await exec(repo, p, team);
+      } catch (e) {
+        r = { resultado: 'erro', motivo: e.message, inicio: agora() };
+      }
+      estagio = p.estagio;
+      // A trava só cai depois de gravar o resultado no pipeline.json: o laço do hub não vê "rodando, sem trava" no meio.
+      p2 = transicionar(repo, p, team, r);
+      pausou = ['bloqueado', 'esgotado'].includes(p2.estado) && conferirBloqueios(repo);
     } finally {
       solta();
     }
-    const estagio = p.estagio;
-    const p2 = transicionar(repo, p, team, r);
-    const pausou = ['bloqueado', 'esgotado'].includes(p2.estado) && conferirBloqueios(repo);
     saida({ ok: true, slug, ...(pausou ? { pausa: lerPausa(repo)?.motivo } : {}), estagio, resultado: r.resultado, motivo: r.motivo, gaps: r.gaps || [], run: r.run || null, detalhes: r.detalhes || null, proximo: p2.estagio, estado: p2.estado, tentativa_build: p2.tentativa_build, motivo_estado: p2.motivo || null });
   },
 
@@ -193,7 +283,20 @@ const comandos = {
     const repo = repoAdotado();
     const slug = exigirSlug(pos[0]);
     lerPipeline(repo, slug);
-    if (!flags.rubrica || !existsSync(flags.rubrica)) throw new Error('passe --rubrica <arquivo> com a rubrica da aprovação');
+    const planoPath = join(repo, 'docs', 'planos', slug, 'plano.html');
+    const temPlano = existsSync(planoPath);
+    if (temPlano) {
+      const html = readFileSync(planoPath, 'utf8');
+      const plano = lerPlano(html);
+      if (plano.erros.length) throw new Error(`plano inválido: ${plano.erros.join('; ')}`);
+      conferirHashPlano(repo, slug, caminhos(repo, slug).spec);
+      if (planoAlteradoForaDoHub(repo, slug)) throw new Error(MSG_PLANO_ALTERADO);
+      // Demanda em fases: a fase em curso e as anteriores têm de estar [x]; as seguintes ainda não começaram.
+      const abertas = pendenciasAteAFase(plano, faseAtual(lerPipeline(repo, slug), plano));
+      if (abertas.length) throw new Error(`plano com caixas abertas: ${abertas.join(', ')}`);
+    }
+    const notaRubrica = flags.rubrica ? lerRubricaPermitida(repo, slug, flags.rubrica) : null;
+    if (!temPlano && !notaRubrica) throw new Error('passe --rubrica <arquivo> com a rubrica da aprovação');
     const solta = trava(repo, slug);
     try {
       const p = lerPipeline(repo, slug);
@@ -202,10 +305,32 @@ const comandos = {
       const c = caminhos(repo, slug);
       const solto = foraDaBranch(c.integracao, p.branch);
       if (solto) throw new Error(solto);
+      // Volta seletiva (F6): estágio pulado só vale com a aprovação ligada a um commit ancestral e sem mudança no que ele cobria.
+      // Sem essa prova a demanda volta ao estágio, em vez de ir adiante com ele sem rodar.
+      const sem = conferirPulados(c.integracao, p, team);
+      if (sem.length) {
+        const e = sem[0].estagio;
+        p.estagio = e; p.estado = 'rodando'; p.atualizado = agora();
+        for (const x of sem) { delete p.pulados?.[x.estagio]; delete p.aprovados?.[x.estagio]; }
+        delete p.origem_volta;
+        writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+        evento(repo, { slug, tipo: 'estado', estado: 'rodando', motivo: `approve: ${sem.map((x) => x.motivo).join('; ')}; de volta ao ${e}` });
+        throw new Error(`estágio pulado sem prova (${sem.map((x) => x.motivo).join('; ')}); a demanda voltou ao ${e}: rode stage ${slug}`);
+      }
       // O commit vem antes: se ele falhar, a demanda continua em aprovar. Estado e commit aprovado saem numa gravação só.
-      const r = { resultado: 'pass', motivo: `aprovado pelo orquestrador (${flags.rubrica})`, inicio: p.atualizado, fim: agora() };
+      const r = { resultado: 'pass', motivo: temPlano ? 'aprovado pelo orquestrador (plano conferido)' : `aprovado pelo orquestrador (${flags.rubrica})`, inicio: p.atualizado, fim: agora() };
+      if (temPlano && notaRubrica) p.nota_aprovacao = notaRubrica;
+      const specsOrigem = join(repo, 'specs', slug);
+      const specsDestino = join(c.integracao, 'specs', slug);
+      mkdirSync(join(specsDestino, 'tarefas'), { recursive: true });
+      for (const nome of ['SPEC.md', 'orientacao.md']) {
+        const origem = join(specsOrigem, nome);
+        if (existsSync(origem)) copyFileSync(origem, join(specsDestino, nome));
+      }
+      const tarefasOrigem = join(specsOrigem, 'tarefas');
+      if (existsSync(tarefasOrigem)) for (const nome of readdirSync(tarefasOrigem).filter((f) => f.endsWith('.md'))) copyFileSync(join(tarefasOrigem, nome), join(specsDestino, 'tarefas', nome));
       gerarCronograma(repo, join(c.integracao, 'docs', 'cronograma.md'), [{ t: r.fim, slug, tipo: 'estagio', estagio: 'aprovar', tentativa: p.tentativa_build, ...r }]);
-      const cm = commitar(c.integracao, `docs(${slug}): cronograma final`, { so: ehCronograma(c.integracao) });
+      const cm = commitar(c.integracao, `docs(${slug}): cronograma final`, { so: ehArquivoAprovacao(c.integracao, slug) });
       if (cm.fora.length) evento(repo, { slug, tipo: 'sobra', estagio: 'aprovar', arquivos: cm.fora.slice(0, 50) });
       // A entrega só sai deste commit: o que entrar na branch depois volta para a revisão.
       p.commit_aprovado = head(c.integracao);
@@ -240,6 +365,30 @@ const comandos = {
     }
     const slug = exigirSlug(pos[0]);
     saida({ ok: true, ...retomarDemanda(repo, slug, { maisTentativas: Number(flags['mais-tentativas']) || 0, motivo: flags.motivo || '', dono: !!flags.dono }) });
+  },
+
+  async saude() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const r = await saudeDe(repo, slug);
+    saida(r);
+  },
+
+  async ['retomar-infra']() {
+    const repo = repoAdotado();
+    const slug = pos[0] ? exigirSlug(pos[0]) : null;
+    saida(await retomarInfra(repo, slug));
+  },
+
+  // F8: um passo do laço do hub. --passo só mostra as ações (nada é gravado); --executar roda stage e retomar-infra.
+  // --executar IGNORA team.laco (roda mesmo com laco: orquestrador): é ferramenta do dono/teste, quem decide é quem chama.
+  // Acordar o orquestrador é da casca do Estúdio (precisa do terminal dele): aqui fica executado:false e sem registro.
+  async laco() {
+    const repo = repoAdotado();
+    if (!flags.passo) throw new Error('use: laco --passo [--executar] (--executar ignora team.laco)');
+    const { executar, passo } = await import('./lib/laco.mjs');
+    const acoes = passo(repo, Date.now(), { marcar: false });
+    saida({ ok: true, ...(flags.executar ? { aviso: 'executar ignora team.laco' } : {}), acoes: flags.executar ? await executar(repo, acoes) : acoes });
   },
 
   async status() {
@@ -538,8 +687,9 @@ const comandos = {
       const solto = existsSync(c.integracao) ? foraDaBranch(c.integracao, p.branch) : null;
       if (solto) return saida({ ok: false, slug, base, erro: solto }, 1);
       if (team.reverificar_na_entrega !== false && existsSync(c.integracao)) {
-        const s = atualizarComBase(c.integracao, base, (wt) => rodarVerify(wt, team.verify, join(c.runs, 'verify-entrega.log')),
-          { runs: c.runs, registrar: (x) => evento(repo, { slug, tipo: 'sobra_entrega', ...x }) }, conferido);
+        const s = atualizarComBase(c.integracao, base, (wt) => verifyComReuso({ repo, wt, p, team, log: join(c.runs, 'verify-entrega.log'), rotulo: 'entrega' }),
+          { runs: c.runs, registrar: (x) => evento(repo, { slug, tipo: 'sobra_entrega', ...x }) }, conferido, (wt) => podeReaproveitar(wt, p));
+        if (s.reaproveitado) eventoVerify(repo, slug, 'entrega', { status: 'pass', reaproveitado: true, duracao_s: 0 }, { commit: p.verify_ok?.commit });
         evento(repo, { slug, tipo: 'entrega_base', status: s.status, conflitos: s.conflitos || undefined, motivo: s.motivo });
         // Continua concluída: resolvida a sobra, é só rodar entregar de novo.
         if (s.status === 'sobra') return saida({ ok: false, slug, base, erro: `entrega barrada: há mudança não commitada em ${c.integracao} e não consegui guardar a cópia (${s.motivo}). Nada foi descartado; resolva e rode entregar de novo` }, 1);
@@ -561,24 +711,36 @@ const comandos = {
           return saida({ ok: false, slug, base, erro: p.motivo }, 1);
         }
         if (s.status === 'falhou') {
+          const falhasVerify = falhasDoLog(s.saida, 5, c.integracao);
+          const isolado = reverificarIsolado(c.integracao, falhasVerify, team, join(c.runs, 'verify-entrega-isolado.log'));
+          if (isolado.status === 'instavel') {
+            conferido = head(c.integracao);
+            p.commit_entrega = conferido;
+            p.atualizado = agora();
+            writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+            p.entrega = { ...(p.entrega || {}), instavel: falhasVerify.map((f) => f.nome) };
+            evento(repo, { slug, tipo: 'verify_instavel', estagio: 'entrega', falhas: p.entrega.instavel, run: 'entrega' });
+          } else {
           // Juntas, as mudanças quebram: volta ao build com o erro, sem perder a demanda.
           p.estado = 'rodando'; p.estagio = 'build'; p.tentativa_build++;
-          p.gaps_pendentes = [{ dono: '*', origem: 'entrega', descricao: `depois de juntar ${base} atualizada (outra demanda entrou), o verify falhou. Corrija a integração com o que entrou na base:\n${s.saida}` }];
+           const gap = descricaoGapVerify(falhasVerify, team.verify.cmd, s.saida);
+           p.gaps_pendentes = [{ dono: '*', origem: 'entrega', descricao: gap.descricao, ...(falhasVerify.length ? { falhas: gap.falhas } : {}) }];
           p.atualizado = agora();
           writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
           evento(repo, { slug, tipo: 'estado', estado: 'rodando', motivo: 'entrega: verify falhou com a base atualizada; de volta ao build' });
           return saida({ ok: false, slug, base, erro: `verify falhou depois de juntar ${base} atualizada; a demanda voltou ao build (tentativa ${p.tentativa_build})`, proximo: `stage ${slug}` }, 1);
+          }
         }
       }
       if (pontaDe(repo, p) !== conferido) return await devolver([mudou]);
       const r = mergear(repo, p, base, conferido);
       delete p.espera_dono;
-      p.entrega = { quando: agora(), via: r.via, pr: r.pr, commit: r.commit, base, por: flags.confirmado ? 'dono' : ausente?.merge ? 'modo ausente' : 'plano aprovado', ...(protegidos?.length ? { protegidos: protegidos.slice(0, 20) } : {}) };
+      p.entrega = { ...(p.entrega || {}), quando: agora(), via: r.via, pr: r.pr, commit: r.commit, base, por: flags.confirmado ? 'dono' : ausente?.merge ? 'modo ausente' : 'plano aprovado', ...(protegidos?.length ? { protegidos: protegidos.slice(0, 20) } : {}) };
       p.atualizado = agora();
       writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
       evento(repo, { slug, tipo: 'entregue', ...p.entrega });
       // Depois do merge, o verify na base: falhou → alerta, pausa das entregas automáticas e intent de correção.
-      const vb = verificarBase(repo, { slug, base, team, verificar: (wt) => rodarVerify(wt, team.verify, join(c.runs, 'verify-base.log')) });
+      const vb = verificarBase(repo, { slug, base, team, verifyOk: p.verify_ok, verificar: (wt) => { const v = rodarVerify(wt, team.verify, join(c.runs, 'verify-base.log')); eventoVerify(repo, slug, 'base', v); return v; } });
       if (vb.status !== 'sem_verify') { p.entrega.verify_base = vb.status; writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n'); }
       saida({ ok: true, slug, entrega: p.entrega, ...(['fail', 'timeout'].includes(vb.status) ? { aviso: `o verify falhou em ${base} depois do merge: entregas automáticas pausadas; intent de correção em rascunho (intent/${vb.intent}.md). Reverter fica com o dono` } : vb.status === 'erro' ? { aviso: `não consegui rodar o verify em ${base} depois do merge: ${vb.motivo}` } : {}) });
     } finally { solta(); }
@@ -638,6 +800,23 @@ const comandos = {
     const r = await avisar({ titulo: txt('teste.titulo'), texto: txt('teste.texto'), gravidade: 'info' });
     const { traduzir } = await import('./lib/vigia-textos.mjs');
     saida({ ok: r.ok, configurado: r.configurado, envios: r.envios, ...(r.erro ? { erro: r.erro } : r.configurado ? {} : { codigo: 'sem_canal', erro: traduzir(txt('aviso.semCanal'), flags.idioma) }) }, r.ok ? 0 : 1);
+  },
+
+  // Verify completo da integração com reaproveitamento (aprovação): `verify <slug>`. Mesmo commit do verify do build
+  // e árvore limpa → não roda a suíte; commit novo → roda completa e grava o verify_ok.
+  async verify() {
+    const repo = repoAdotado();
+    const slug = exigirSlug(pos[0]);
+    const solta = trava(repo, slug);
+    try {
+      const p = lerPipeline(repo, slug);
+      const team = lerTeam(repo);
+      const c = caminhos(repo, slug);
+      if (!existsSync(c.integracao)) throw new Error(`sem pasta de integração para "${slug}"`);
+      const v = verifyComReuso({ repo, wt: c.integracao, p, team, log: join(c.runs, 'verify-aprovar.log'), rotulo: 'aprovar' });
+      if (v.status === 'pass' && !v.reaproveitado) { p.atualizado = agora(); writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n'); }
+      saida({ ok: v.status === 'pass' || v.status === 'sem_verify', slug, status: v.status, reaproveitado: !!v.reaproveitado, commit: head(c.integracao), duracao_s: v.duracao_s ?? 0, ...(v.status === 'pass' || v.status === 'sem_verify' ? {} : { saida: String(v.saida || '').slice(-3000) }) }, v.status === 'pass' || v.status === 'sem_verify' ? 0 : 1);
+    } finally { solta(); }
   },
 
   // Métricas de confiança: aprovadas de primeira, tentativas, tempo do pedido à entrega, reversões na base.

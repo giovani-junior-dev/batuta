@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decidir } from '../plugin/hub/lib/policy.mjs';
 import { criarPipeline, transicionar, TEAM_PADRAO } from '../plugin/hub/lib/pipeline.mjs';
-import { lerJsonl } from '../plugin/hub/lib/util.mjs';
+import { lerJson, lerJsonl } from '../plugin/hub/lib/util.mjs';
 import { lerEstadoFake } from './estado-fake.mjs';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
@@ -49,6 +49,37 @@ test('politica: apagar sempre negado; MCP só para o papel e só na rede permiti
   assert.equal(mcp('https://example.com/', tester), 'negar');
 });
 
+// OpenCode manda rawInput.filePath relativo à pasta de trabalho da sessão: resolve contra ctx.cwd, não contra o hub.
+test('politica: caminho relativo resolve contra a pasta da sessão (ctx.cwd)', () => {
+  const wt = 'C:/proj/.agy-sdlc/wt/x/dev-1';
+  const c = { ...ctx, cwd: wt };
+  const editar = (filePath, locations, cc = c) => decidir(req({ kind: 'edit', title: 'edit', ...(locations ? { locations } : {}), rawInput: { filePath } }), cc);
+  // relativo dentro do worktree, com e sem o absoluto em locations
+  assert.equal(editar('tests/skills.test.mjs', [{ path: 'C:/proj/.agy-sdlc/wt/x/dev-1/tests/skills.test.mjs' }]).decisao, 'permitir');
+  assert.equal(editar('tests/skills.test.mjs').decisao, 'permitir');
+  // ../../../../ até o resultado.json do run: dentro da área de escrita
+  const res = editar('../../../../specs/x/runs/build-1/dev-1/resultado.json');
+  assert.equal(res.decisao, 'permitir', res.regra);
+  assert.match(res.alvo.replace(/\\/g, '/'), /proj\/specs\/x\/runs\/build-1\/dev-1\/resultado\.json/i, 'alvo mostra o caminho resolvido');
+  assert.doesNotMatch(res.alvo, /\.\.[\\/]/, 'alvo sem ../');
+  // relativo que escapa da área continua negado
+  assert.equal(editar('../../../../src/app.js').decisao, 'negar');
+  assert.equal(editar('../../../../../../outro-lugar/a.txt').decisao, 'negar');
+  // leitura relativa: mesma regra
+  const ler = (filePath) => decidir(req({ kind: 'read', title: 'read', rawInput: { filePath } }), c);
+  assert.equal(ler('src/a.js').decisao, 'permitir');
+  assert.equal(ler('../../../../specs/x/SPEC.md').decisao, 'permitir');
+  assert.equal(ler('../../../../../outro/x.txt').decisao, 'negar');
+  // segredo relativo
+  const seg = decidir(req({ kind: 'read', title: 'read', rawInput: { filePath: '.agy-sdlc/portal.json' } }), { ...ctx, cwd: 'C:/proj' });
+  assert.equal(seg.decisao, 'negar'); assert.equal(seg.regra, 'arquivo-com-segredo');
+  assert.equal(decidir(req({ kind: 'read', title: 'read', rawInput: { filePath: '../../../estudio-servidor.json' } }), c).regra, 'arquivo-com-segredo');
+  // sem ctx.cwd: como hoje (relativo não vale contra a área do papel)
+  const semCwd = editar('tests/skills.test.mjs', null, ctx);
+  assert.equal(semCwd.decisao, 'negar');
+  assert.equal(semCwd.alvo, 'tests/skills.test.mjs');
+});
+
 function repoTemp() {
   const dir = mkdtempSync(join(tmpdir(), 'agy-sdlc-'));
   const g = (...a) => execFileSync('git', a, { windowsHide: true, cwd: dir, stdio: 'ignore' });
@@ -79,7 +110,7 @@ test('pipeline: thrash e esgotamento', () => {
   for (let i = 1; i <= 3; i++) q = transicionar(repo, q, team, { resultado: 'fail', motivo: `verify ${i}` });
   assert.equal(q.estado, 'esgotado');
   const erro = transicionar(repo, criarPipeline(repo, 'z', 'hotfix', 'main'), team, { resultado: 'erro', motivo: 'cota' });
-  assert.equal(erro.estado, 'bloqueado'); assert.equal(erro.tentativa_build, 1);
+  assert.equal(erro.estado, 'aguardando_infra'); assert.equal(erro.infra.tipo, 'infra'); assert.equal(erro.tentativa_build, 1);
 });
 
 test('git: commit automático nunca leva segredo, node_modules nem .playwright-mcp', async () => {
@@ -192,9 +223,10 @@ test('erro de API do modelo: hub tenta de novo sem gastar tentativa; persistente
   hub(repo2, env2, 'init', 'todo');
   const r2 = hub(repo2, env2, 'stage', 'todo');
   assert.equal(r2.resultado, 'erro', JSON.stringify(r2));
-  assert.equal(r2.estado, 'bloqueado');
+  assert.equal(r2.estado, 'aguardando_infra');
+  assert.equal(lerJson(join(repo2, 'specs', 'todo', 'pipeline.json')).infra.tipo, 'infra');
   assert.equal(r2.tentativa_build, 1);
-  assert.match(r2.motivo_estado, /api do modelo/);
+  assert.match(lerJson(join(repo2, 'specs', 'todo', 'pipeline.json')).infra.motivo, /api do modelo/);
 });
 
 test('agente bloqueado: orquestrador retoma e a nova execução não lê resultado velho', { timeout: 120000 }, () => {
@@ -204,6 +236,7 @@ test('agente bloqueado: orquestrador retoma e a nova execução não lê resulta
   const r1 = hub(repo, env, 'stage', 'todo');
   assert.equal(r1.estado, 'bloqueado');
   assert.match(r1.motivo_estado, /agente bloqueado em build/);
+  assert.match(r1.motivo_estado, /última negação: comando-proibido/, 'cita a última permissão negada do run');
   hub(repo, env, 'retomar', 'todo', '--motivo', 'tarefa corrigida');
   const r2 = hub(repo, env, 'stage', 'todo');
   assert.equal(r2.resultado, 'pass', JSON.stringify(r2));
@@ -259,9 +292,10 @@ test('infra: queda que se repete usa max_repeticoes_infra e para o estágio como
   hub(repo, env, 'stage', 'todo');
   const r = hub(repo, env, 'stage', 'todo');
   assert.equal(r.resultado, 'erro', JSON.stringify(r));
-  assert.equal(r.estado, 'bloqueado');
+  assert.equal(r.estado, 'aguardando_infra');
+  assert.equal(lerJson(join(repo, 'specs', 'todo', 'pipeline.json')).infra.tipo, 'infra');
   assert.equal(r.tentativa_build, 1);
-  assert.match(r.motivo_estado, /infraestrutura em e2e: .*infra: tester sem resultado depois de 3 execu/);
+  assert.match(lerJson(join(repo, 'specs', 'todo', 'pipeline.json')).infra.motivo, /infra: tester sem resultado depois de 3 execu/);
   for (const run of ['e2e-1', 'e2e-1b', 'e2e-1c']) assert.ok(existsSync(join(repo, 'specs', 'todo', 'runs', run, 'tester')), run);
   const al = lerJsonl(join(repo, '.agy-sdlc', 'alertas.jsonl'));
   assert.ok(al.some((a) => a.codigo === 'infra_esgotado' || a.tipo === 'infra_esgotado'), JSON.stringify(al.slice(-3)));
@@ -274,9 +308,10 @@ test('infra: agente que termina o turno sem resultado repete só 1x, mesmo com m
   hub(repo, env, 'stage', 'todo');
   hub(repo, env, 'stage', 'todo');
   const r = hub(repo, env, 'stage', 'todo');
-  assert.equal(r.estado, 'bloqueado', JSON.stringify(r));
+  assert.equal(r.estado, 'aguardando_infra', JSON.stringify(r));
+  assert.equal(lerJson(join(repo, 'specs', 'todo', 'pipeline.json')).infra.tipo, 'infra');
   assert.equal(r.tentativa_build, 1);
-  assert.match(r.motivo_estado, /infraestrutura em e2e: .*infra: tester sem resultado depois de 2 execu/);
+  assert.match(lerJson(join(repo, 'specs', 'todo', 'pipeline.json')).infra.motivo, /infra: tester sem resultado depois de 2 execu/);
   assert.ok(existsSync(join(repo, 'specs', 'todo', 'runs', 'e2e-1b', 'tester')));
   assert.equal(existsSync(join(repo, 'specs', 'todo', 'runs', 'e2e-1c')), false);
   const infra = lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl')).filter((e) => e.tipo === 'infra');

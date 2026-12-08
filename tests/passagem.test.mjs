@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { LIMITE, aplicarPassagem, arquivosAlterados, commitDe, passosDe, resumoDePassagem, marcarInicio, runsInterrompidos, sujosDe } from '../plugin/hub/lib/passagem.mjs';
 import { linhasDeEventos } from '../plugin/estudio/modelo.mjs';
 import { lerJsonl } from '../plugin/hub/lib/util.mjs';
+import { retomarInfra } from '../plugin/hub/lib/retomar-infra.mjs';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
 const HUB = join(AQUI, '..', 'plugin', 'hub', 'agy-hub.mjs');
@@ -175,14 +176,17 @@ function projeto(cenario, team = {}) {
     get ev() { return lerJsonl(join(this.dir, 'eventos.jsonl')); },
   });
   hub('init', 'x', '--adw', 'hotfix');
-  return { repo, env, hub, run, gravarTeam };
+  // Cota/queda vira aguardando_infra (F2b): passada a espera, o hub volta a rodar a demanda (sem abrir o estágio destacado).
+  const depoisDaEspera = () => retomarInfra(repo, 'x', { agora: Date.now() + 3600_000, stage: async () => {} });
+  return { repo, env, hub, run, gravarTeam, depoisDaEspera };
 }
 function conferePassagem(prompt, dir) {
   assert.equal(prompt.split('## Passagem de bastão').length, 2, 'uma seção só');
   assert.match(prompt, /^# Tarefa de dev-1/m, 'a tarefa original segue no prompt');
   assert.match(prompt, /^> arquivo-dev-1\.txt \(novo\)$/m);
   assert.match(prompt, /^> \[ok\] Write .*arquivo-dev-1\.txt$/m);
-  assert.ok(prompt.includes(`desta sessão: ${join(dir, 'resultado.json')}`), 'caminho novo do resultado');
+  assert.match(prompt, /Entregue o resultado desta sessão pela ferramenta entregar_resultado/, 'entrega pelo canal');
+  assert.ok(!prompt.includes(join(dir, 'resultado.json')), 'caminho do resultado não aparece no prompt');
 }
 
 test('passagem: cota depois de editar → a sessão do reserva recebe arquivos, passos e fala mascarada', { timeout: 180000 }, () => {
@@ -222,16 +226,31 @@ test('passagem: queda por infra → o run repetido recebe o resumo do anterior',
   }
 });
 
-test('passagem: cota sem reserva, depois retomada direto no reserva → recebe o resumo do run interrompido', { timeout: 180000 }, () => {
+test('passagem: cota sem reserva, depois retomada direto no reserva → recebe o resumo do run interrompido', { timeout: 180000 }, async () => {
   const p = projeto({ parar_apos_editar: 'cota' });
   assert.equal(p.hub('stage', 'x').resultado, 'erro');
   p.gravarTeam({ motores: { padrao: 'agy', reserva: 'opencode' } });
-  p.hub('retomar', 'x', '--motivo', 'reserva configurado');
+  await p.depoisDaEspera();
   const b = p.hub('stage', 'x');
   assert.equal(b.resultado, 'pass', JSON.stringify(b));
   const r = p.run('build-1b');
   conferePassagem(r.ler('prompt.md'), r.dir);
   assert.match(r.ler('prompt.md'), /> motivo: agy fora do ar/);
+});
+
+test('passagem: retomar manual só vale depois de infra esgotada; antes, aguardando_infra recusa', { timeout: 180000 }, () => {
+  const p = projeto({ parar_apos_editar: 'cota' });
+  assert.equal(p.hub('stage', 'x').estado, 'aguardando_infra');
+  assert.throws(() => p.hub('retomar', 'x', '--motivo', 'cedo'), /Command failed/);
+  const arq = join(p.repo, 'specs', 'x', 'pipeline.json');
+  const esgotada = JSON.parse(readFileSync(arq, 'utf8'));
+  esgotada.estado = 'bloqueado'; esgotada.motivo = 'infra esgotada: agy fora do ar';
+  writeFileSync(arq, JSON.stringify(esgotada));
+  p.gravarTeam({ motores: { padrao: 'agy', reserva: 'opencode' } });
+  assert.equal(p.hub('retomar', 'x', '--motivo', 'reserva configurado').estado, 'rodando');
+  const b = p.hub('stage', 'x');
+  assert.equal(b.resultado, 'pass', JSON.stringify(b));
+  conferePassagem(p.run('build-1b').ler('prompt.md'), p.run('build-1b').dir);
 });
 
 test('passagem: troca pedida pelo dono → a sessão nova recebe o resumo', { timeout: 180000 }, async () => {
@@ -348,13 +367,13 @@ test('passagem F4: depois de sincronizar, só o trabalho do agente aparece (incl
   assert.deepEqual(nomes().filter((n) => /outro|terceiro/.test(n)).sort(), ['outro-dev.txt', 'terceiro.txt']);
 });
 
-test('passagem F4: integração anda entre a parada e a retomada → o resumo não lista arquivo dos outros', { timeout: 180000 }, () => {
+test('passagem F4: integração anda entre a parada e a retomada → o resumo não lista arquivo dos outros', { timeout: 180000 }, async () => {
   const p = projeto({ parar_apos_editar: 'cota' });
   assert.equal(p.hub('stage', 'x').resultado, 'erro');
   const integ = join(p.repo, '.agy-sdlc', 'wt', 'x', 'integracao');
   writeFileSync(join(integ, 'de-outro-dev.txt'), 'x'); git(integ, 'add', 'de-outro-dev.txt'); commit(integ, 'outro dev');
   p.gravarTeam({ motores: { padrao: 'agy', reserva: 'opencode' } });
-  p.hub('retomar', 'x', '--motivo', 'reserva');
+  await p.depoisDaEspera();
   assert.equal(p.hub('stage', 'x').resultado, 'pass');
   assert.ok(existsSync(join(p.repo, '.agy-sdlc', 'wt', 'x', 'dev-1', 'de-outro-dev.txt')), 'sincronizou');
   const r = p.run('build-1b');
@@ -362,11 +381,11 @@ test('passagem F4: integração anda entre a parada e a retomada → o resumo n�
   assert.doesNotMatch(r.ler('prompt.md'), /de-outro-dev/);
 });
 
-test('passagem F6: o run interrompido continua no resumo depois de cair de novo', { timeout: 180000 }, () => {
+test('passagem F6: o run interrompido continua no resumo depois de cair de novo', { timeout: 180000 }, async () => {
   const p = projeto({ parar_apos_editar: 'cota', cair_dev: 2 }, { watchdog: { relancamentos: 0 } });
   assert.equal(p.hub('stage', 'x').resultado, 'erro');
   p.gravarTeam({ motores: { padrao: 'agy', reserva: 'opencode' }, watchdog: { relancamentos: 0 } });
-  p.hub('retomar', 'x', '--motivo', 'reserva');
+  await p.depoisDaEspera();
   const b = p.hub('stage', 'x');
   assert.equal(b.resultado, 'pass', JSON.stringify(b));
   const r = p.run('build-1c');
@@ -374,11 +393,11 @@ test('passagem F6: o run interrompido continua no resumo depois de cair de novo'
   assert.match(r.ler('prompt.md'), /> motivo: queda: /);
 });
 
-test('passagem F6: interrompido, retomado no mesmo motor e cota → o reserva recebe os dois runs', { timeout: 180000 }, () => {
+test('passagem F6: interrompido, retomado no mesmo motor e cota → o reserva recebe os dois runs', { timeout: 180000 }, async () => {
   const p = projeto({ parar_apos_editar: 'mudo', cota_agy_vez: 2 }, { max_repeticoes_infra: 0, watchdog: { relancamentos: 0 } });
   assert.equal(p.hub('stage', 'x').resultado, 'erro');
   p.gravarTeam({ motores: { padrao: 'agy', reserva: 'opencode' } });
-  p.hub('retomar', 'x', '--motivo', 'de novo');
+  await p.depoisDaEspera();
   const b = p.hub('stage', 'x');
   assert.equal(b.resultado, 'pass', JSON.stringify(b));
   const r = p.run('build-1b');

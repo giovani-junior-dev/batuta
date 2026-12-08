@@ -330,13 +330,13 @@ test('three: gzip, sem gzip e revalidação pela versão', { timeout: 60000 }, a
   const { join } = await import('node:path');
   const { execFileSync } = await import('node:child_process');
   process.env.AGY_SDLC_ESTUDIO_REGISTRAR = '0';
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
   const { request } = await import('node:http');
   const repo = join(mkdtempSync(join(tmpdir(), 'agy-three-')), 'app');
   mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo, windowsHide: true });
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), '{"pr_base":"main"}');
-  const e = await iniciarEstudio(repo, await portaLivre(45200 + Math.floor(Math.random() * 600), 100));
+  const e = await iniciarEstudio(repo, 0);
   const pedir = (headers) => new Promise((ok, falha) => request({ host: '127.0.0.1', port: e.porta, path: '/vendor/three/three.core.js', headers }, (r) => { const b = []; r.on('data', (d) => b.push(d)); r.on('end', () => ok({ status: r.statusCode, h: r.headers, corpo: Buffer.concat(b) })); }).on('error', falha).end());
   try {
     const gz = await pedir({ 'accept-encoding': 'gzip, br' });

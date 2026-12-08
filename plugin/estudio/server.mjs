@@ -18,6 +18,8 @@ import { ehLimite, envDoPerfil, listarPerfis, rotuloDe, semProvedor } from './pe
 import { dentro, gravarJson, lerJson, urlDoPedido } from '../hub/lib/util.mjs';
 import { agyBin } from '../hub/lib/acp.mjs';
 import { lerTeam } from '../hub/lib/pipeline.mjs';
+import { retomarInfra } from '../hub/lib/retomar-infra.mjs';
+import { criarLaco } from './laco-casca.mjs';
 import { metricas } from '../hub/lib/metricas.mjs';
 import { criarIntentRascunho } from '../hub/lib/gatilhos.mjs';
 import { ARQ_SERVIDOR_OC, MOTORES, NIVEIS, NIVEIS_ORQ, PAPEIS, ajustarEsforco, envOpencodeTime, motorDe, niveisAgy, normalizarModelos, opencodeBin, separarSufixoAgy } from '../hub/lib/motores.mjs';
@@ -182,6 +184,7 @@ export function configTime(repo) {
   return {
     papeis: PAPEIS, motores: MOTORES, niveis: NIVEIS, niveisOrq: NIVEIS_ORQ,
     reserva: MOTORES.includes(team.motores?.reserva) ? team.motores.reserva : '',
+    navegadorVisivel: team.e2e?.navegador_visivel === true,
     padrao: {
       motor: motorPadrao,
       modelos: Object.fromEntries(MOTORES.map((m) => [m, ver(m, modelos[m].padrao).modelo])),
@@ -248,6 +251,8 @@ export function salvarTime(repo, b, catalogo = null) {
     if (b.esforcoOrq) estudio.esforco_orq = b.esforcoOrq; else delete estudio.esforco_orq;
   }
   const novo = { ...t, motores, modelos, estudio };
+  // F7: navegador visível do tester no desktop (team.json → e2e.navegador_visivel). Continua --isolated; na VPS é ignorado.
+  if (b.navegadorVisivel !== undefined) novo.e2e = { ...(t.e2e || {}), navegador_visivel: b.navegadorVisivel === true };
   if (Object.keys(esforco).length) novo.esforco = esforco; else delete novo.esforco;
   if (!Object.keys(estudio).length) delete novo.estudio;
   conferirOrigem(repo); // o que mudou fora do painel antes deste salvar alerta agora, não some no registro do painel
@@ -264,6 +269,24 @@ function lerCorpo(req, limite = 256 * 1024) {
   });
 }
 
+/**
+ * G5/N1: o hub sobe o Estúdio como app do e2e com AGY_ESTUDIO_MODO_TESTE=1. O token vai ao tester, então essa instância é
+ * SÓ LEITURA: lista branca num ponto único (o topo do roteamento). Só GET e HEAD passam; qualquer POST, PUT, PATCH, DELETE
+ * (ou método desconhecido) recebe 403, e rota nova já nasce bloqueada. Dos GET, os que abrem terminal ou falam com o
+ * orquestrador também ficam de fora. Sem a variável, nada muda.
+ */
+export const modoTeste = () => process.env.AGY_ESTUDIO_MODO_TESTE === '1';
+const LEITURA = new Set(['GET', 'HEAD']);
+const GET_DE_SHELL = /^[/]api[/](?:pty|terminal|orq[/]enviar|orq[/]parar|tui|controle|gatilho)(?:[/]|$)/;
+/**
+ * O modo de teste recusa este pedido (403)? Lista branca: só leitura, e nunca terminal. `busca` (a query) existe porque um
+ * GET pode executar: /api/mcps?saude=1 roda o comando de cada MCP (P2).
+ */
+export const recusadaNoModoTeste = (caminho, metodo = 'GET', busca = '') => modoTeste()
+  && (!LEITURA.has(String(metodo).toUpperCase()) || GET_DE_SHELL.test(caminho) || (caminho === '/api/mcps' && new URLSearchParams(busca).has('saude')));
+/** Upgrade de WebSocket no modo de teste: nenhum. Nem o do navegador: a ponte do noVNC repassa teclado e mouse (P1). */
+export const upgradeRecusadoNoModoTeste = () => modoTeste();
+
 /** Um terminal (pty) com replay do que já saiu. Continua guardando o buffer depois de encerrado. */
 class Terminal {
   constructor(id, { rotulo, cmd, args, cwd, env, sobDemanda }) {
@@ -273,7 +296,7 @@ class Terminal {
   }
   get vivo() { return !!this.proc; }
   iniciar() {
-    if (this.proc || this.encerrado) return; // Estúdio fechando: uma acordada em curso não abre terminal novo
+    if (this.proc || this.encerrado || modoTeste()) return; // Estúdio fechando (ou em modo de teste: sem terminal): uma acordada em curso não abre terminal novo
     if (this.antesDeIniciar) try { this.antesDeIniciar(); } catch { /* segue mesmo assim */ }
     const pty = exigir('@lydell/node-pty');
     this.proc = pty.spawn(this.cmd, this.args, { name: 'xterm-256color', cols: this.cols, rows: this.rows, cwd: this.cwd, env: this.env, useConptyDll: false });
@@ -427,6 +450,12 @@ function envLimpo(extra = {}) {
   // (shells de agentes, CI) e o Claude Code e o agy obedecem, saindo em preto e branco.
   for (const k of ['NO_COLOR', 'FORCE_COLOR', 'NODE_DISABLE_COLORS']) delete env[k];
   return { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...extra };
+}
+
+export function envPty(extra = {}) {
+  const permitidas = ['CI', 'npm_config_yes'];
+  const env = extra && typeof extra === 'object' ? extra : {};
+  return envLimpo(Object.fromEntries(permitidas.filter((k) => Object.hasOwn(env, k)).map((k) => [k, env[k]])));
 }
 
 export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pastaRotas = join(AQUI, 'rotas'), aoEncerrar = () => process.exit(0) } = {}) {
@@ -631,8 +660,15 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   }
   // Modo ausente parado: o Estúdio acorda o orquestrador (ele não tem relógio). Ver deveAcordar em ausente.mjs:
   // hora marcada (--retomar-em), projeto que andou, ou nova tentativa a cada 30 min enquanto houver pendência.
-  setInterval(() => {
+  let retomandoInfra = false;
+  if (!modoTeste()) setInterval(() => { // modo de teste (G5/N1) só lê: sem despertador, retomada de infra nem de modo ausente
     try { tocarDespertador(); } catch { /* arquivo em uso: no próximo minuto */ }
+    try {
+      if (!retomandoInfra && lerTeam(repo).laco !== 'hub' && demandas(repo).some((d) => d.estado === 'aguardando_infra')) {
+        retomandoInfra = true;
+        retomarInfra(repo).catch(() => {}).finally(() => { retomandoInfra = false; });
+      }
+    } catch { retomandoInfra = false; }
     let a; let w;
     // ausente.json versionado veio pelo repositório: não é autorização do dono desta máquina.
     try { a = versionado(repo, '.agy-sdlc/ausente.json') ? null : lerAusente(repo); w = a?.parado ? deveAcordar(repo, a) : null; } catch { return; }
@@ -641,6 +677,9 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     try { appendFileSync(join(repo, '.agy-sdlc', 'eventos.jsonl'), JSON.stringify({ t: new Date().toISOString(), tipo: 'ausente_retomado', motivo: w.motivo }) + '\n'); } catch { /* sem eventos */ }
     acordarOrq(`[agy-sdlc · modo ausente] Retomando sozinho: ${w.motivo}. Rode agy-hub ausente --status e siga as pendências sem perguntar. Se ainda não der (cota, bloqueio), pare de novo com ausente --parar --motivo "..." --retomar-em <hora>.`).catch(() => {});
   }, Number(process.env.AGY_SDLC_ACORDAR_MS) || 60000).unref();
+  // F8: com team.laco === 'hub' o hub roda os estágios e só acorda o orquestrador para decidir (laco-casca.mjs).
+  const laco = criarLaco({ repo, lerTeam, acordar: acordarOrq, recusa: () => recusaAcordar() || (orqEstado.estado().paradoPeloDono ? 'dono' : null), intervaloMs: Number(process.env.AGY_SDLC_LACO_MS) || Number(process.env.AGY_SDLC_ACORDAR_MS) || undefined });
+  if (!modoTeste()) laco.iniciar(); // modo de teste (G5/N1) só lê: o laço roda estágios e acorda o orquestrador
   terminais.set('orq', orq);
   const [agyExe, ...agyPre] = agyBin();
   // Origens aceitas: o próprio Estúdio e as publicadas por túnel (VPS atrás do Cloudflare Access), declaradas em
@@ -740,7 +779,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   let clientesSse = 0;
   const ociosidade = () => {
     const motivo = clientesSse > 0 ? 'página aberta'
-      : demandas(repo).some((d) => d.estado === 'rodando' || d.estado === 'aguardando_aprovacao') ? 'demanda em andamento'
+      : demandas(repo).some((d) => ['rodando', 'aguardando_aprovacao', 'aguardando_infra'].includes(d.estado)) ? 'demanda em andamento'
         : lerAusente(repo) ? 'modo ausente'
           : despertador.listar(repo).length && !orqEstado.estado().paradoPeloDono ? 'despertador marcado'
           : [...terminais.values()].some((x) => x.vivo && Date.now() - (x.ultimaSaida || 0) < 120000) ? 'terminal em uso' : null;
@@ -757,6 +796,8 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     // Alvo inválido ("//", "\\") faz new URL lançar; sem isto a exceção derruba o processo inteiro.
     const url = urlDoPedido(req, porta);
     if (!url) { res.writeHead(400); return res.end(); }
+    // N1: modo de teste = só leitura, decidido aqui, antes de qualquer rota.
+    if (recusadaNoModoTeste(url.pathname, req.method, url.search)) return json(res, 403, { erro: 'modo de teste: esta instância é só de leitura (sem terminal, sem orquestrador, sem alterar nada)' });
     try {
       if (req.method === 'GET' && ESTATICOS[url.pathname]) {
         const arq = ESTATICOS[url.pathname];
@@ -1039,7 +1080,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         if (typeof b.cwd !== 'string' || !(dentro(b.cwd, repo) || dentro(b.cwd, raizWorktrees(repo)))) return json(res, 400, { erro: 'cwd fora do projeto' });
         const atual = terminais.get(b.id);
         if (atual?.vivo) return json(res, 409, { erro: 'terminal já está rodando', ...atual.resumo() });
-        const term = new Terminal(b.id, { rotulo: b.rotulo || b.id, cmd: agyExe, args: [...agyPre, ...b.args], cwd: b.cwd, env: envLimpo(), sobDemanda: false });
+        const term = new Terminal(b.id, { rotulo: b.rotulo || b.id, cmd: agyExe, args: [...agyPre, ...b.args], cwd: b.cwd, env: envPty(b.env), sobDemanda: false });
         if (Number.isInteger(b.cols) && Number.isInteger(b.rows)) { term.cols = b.cols; term.rows = b.rows; }
         term.arquivo = telaDe(b.id);
         if (atual) term.buffer = atual.buffer + '\r\n\x1b[33m─── relançado ───\x1b[0m\r\n';
@@ -1112,6 +1153,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   srv.on('upgrade', (req, socket, head) => {
     const url = urlDoPedido(req, porta);
     if (!url) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
+    if (upgradeRecusadoNoModoTeste(url.pathname)) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
     if (url.pathname === '/api/navegador') {
       // Ponte noVNC → socket unix do x11vnc (nenhuma porta de rede; mesmo token e origem do terminal).
       const reg = lerJson(navegador.arqEstado(repo), null);
@@ -1125,12 +1167,15 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       });
       return;
     }
-    const term = terminalDe(url.searchParams.get('id') || 'orq');
+    const term = modoTeste() ? null : terminalDe(url.searchParams.get('id') || 'orq');
     if (url.pathname !== '/api/terminal' || !autorizado(req, url) || !term) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, (ws) => term.anexar(ws));
   });
 
   await new Promise((ok, falha) => { srv.once('error', falha); srv.listen(porta, '127.0.0.1', ok); });
+  porta = srv.address().port;
+  origens.add(`http://127.0.0.1:${porta}`);
+  origens.add(`http://localhost:${porta}`);
   const url = `http://127.0.0.1:${porta}/?t=${token}`;
   // Registro do servidor do projeto: o hook de início de sessão reaproveita em vez de subir outro.
   const registro = join(repo, '.agy-sdlc', 'estudio-servidor.json');
@@ -1138,7 +1183,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     // Sem registro ninguém acha este servidor (nem o token): fica de pé à toa e segura a pasta. Fecha e falha.
     try { gravarJson(registro, { url, porta, pid: process.pid, inicio: new Date().toISOString(), versao: VERSAO_ESTUDIO, ...(process.env.AGY_SDLC_UNIT ? { unit: process.env.AGY_SDLC_UNIT } : {}) }, { privado: true }); }
     catch (e) { for (const x of terminais.values()) x.parar(); srv.closeAllConnections?.(); await new Promise((ok) => srv.close(ok)); throw e; }
-    try { registrarProjeto(repo); } catch { /* sem portal: segue */ }
+    if (!modoTeste()) { try { registrarProjeto(repo); } catch { /* sem portal: segue */ } } // P5: o app do e2e não entra na lista do portal
     // Esquenta a lista de modelos do painel Time (em segundo plano; fora dos testes).
     if (!process.env.NODE_TEST_CONTEXT) modelosDisponiveis().catch(() => {});
   }
@@ -1151,7 +1196,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   parada = vigiarParada({ repo, hubArq, pararOrq, encerrar: () => { parada?.parar(); fechar(); aoEncerrar(); } });
   process.once('SIGINT', () => { fechar(); process.exit(0); });
   process.once('SIGTERM', () => { fechar(); process.exit(0); });
-  return { url, token, porta, fechar: () => { parada?.parar(); fechar(); }, srv, orq };
+  return { url, token, porta, fechar: () => { laco.parar(); parada?.parar(); fechar(); }, srv, orq };
 }
 
 /** Primeira porta livre a partir de `inicio`. */

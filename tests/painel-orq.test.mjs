@@ -51,13 +51,12 @@ test('painel do orquestrador: projeto vazio não quebra', () => {
   assert.deepEqual([p.pendencias, p.suaVez, p.alertas, p.decisoes], [[], [], [], []]);
 });
 
-test('rota /api/orq/painel exige o token do Estúdio', { timeout: 60000 }, async () => {
+test('rota /api/orq/painel exige o token do Estúdio [estúdio real]', { timeout: 60000 }, async () => {
   const repo = projeto();
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const porta = await portaLivre(43000 + Math.floor(Math.random() * 900), 200);
-  const e = await iniciarEstudio(repo, porta);
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
   try {
-    const base = `http://127.0.0.1:${porta}`;
+    const base = `http://127.0.0.1:${e.porta}`;
     assert.equal((await fetch(`${base}/api/orq/painel`)).status, 403);
     const r = await fetch(`${base}/api/orq/painel`, { headers: { 'x-estudio-token': e.token } });
     assert.equal(r.status, 200);

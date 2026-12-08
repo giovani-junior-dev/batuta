@@ -1010,6 +1010,18 @@
       .sort((a, c) => String(c.atualizado || '').localeCompare(String(a.atualizado || '')));
     const grupos = [['dem.andamento', lista.filter((d) => d.estado !== 'concluido')], ['dem.concluidas', lista.filter((d) => d.estado === 'concluido')]];
     const partes = [];
+    // F9: as demandas em voo lado a lado (estágio e agentes de cada uma), antes das listas.
+    const emVoo = lista.filter((d) => d.emVoo);
+    if (emVoo.length) {
+      const cab = el('div', 'pd-grupo'); cab.append(el('span', '', t('dem.emVoo')), el('span', 'contagem', String(emVoo.length)));
+      const faixa = el('div', 'em-voo'); faixa.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:0 2px 6px';
+      for (const d of emVoo) {
+        const c = itemDemanda(d); c.classList.add('em-voo-cartao'); c.style.cssText = 'flex:1 1 140px;width:auto;flex-direction:column;align-items:flex-start;gap:2px';
+        c.append(el('span', 'data', `${etapaDe(d.estagio)} · ${d.agentes || 0} ${t('dem.agentes')}`));
+        faixa.append(c);
+      }
+      partes.push(cab, faixa);
+    }
     for (const [chave, itens] of grupos) {
       if (!itens.length) continue;
       const cab = el('div', 'pd-grupo'); cab.append(el('span', '', t(chave)), el('span', 'contagem', String(itens.length)));
@@ -1083,7 +1095,7 @@
     }));
   }
 
-  const CHIP = { rodando: '', aguardando_aprovacao: 'espera', concluido: 'ok', bloqueado: 'alerta', esgotado: 'alerta' };
+  const CHIP = { rodando: '', aguardando_aprovacao: 'espera', aguardando_infra: 'espera', concluido: 'ok', bloqueado: 'alerta', esgotado: 'alerta' };
   // F3: de quem é a vez. "aguardando aprovação" é o gate do orquestrador; o dono só é chamado quando o orquestrador
   // para no prompt esperando resposta. Aí o botão "Aguardando você" pisca e leva ao terminal dele.
   let vezAtual = null;
@@ -1101,12 +1113,42 @@
     ref?.card?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
     setTimeout(() => ref?.tela?.focar?.(), 150);
   });
+  // Plano da demanda: buscado com o token no header (na URL ele vazaria pelo Referer) e mostrado num iframe sem permissões
+  // (sandbox vazio: sem script, sem formulário, sem navegação do topo). O HTML é escrito por agente: é dado, nunca da página.
+  async function abrirPlano(slug) {
+    try {
+      const r = await fetch(`api/plano/${encodeURIComponent(slug)}`, { headers: { 'x-estudio-token': token } });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const html = await r.text();
+      const dlg = el('dialog', 'dialogo-plano');
+      const fechar = el('button', 'botao-plano', t('plano.fechar'));
+      fechar.type = 'button';
+      fechar.onclick = () => dlg.close();
+      const quadro = document.createElement('iframe');
+      quadro.setAttribute('sandbox', '');
+      quadro.setAttribute('referrerpolicy', 'no-referrer');
+      quadro.title = `${t('plano.botao')} · ${slug}`;
+      quadro.style.cssText = 'width:min(1000px,92vw);height:78vh;border:0;background:#fff;display:block';
+      quadro.srcdoc = html;
+      dlg.append(fechar, quadro);
+      dlg.addEventListener('close', () => dlg.remove());
+      document.body.append(dlg);
+      dlg.showModal();
+    } catch (e) { notificar({ titulo: t('plano.botao'), texto: String(e.message || e), marca: 'claude', tipo: 'erro' }); }
+  }
   function renderTopo() {
     const g = estado.grafo;
     $('#slug').textContent = g?.slug || '—'; $('#slug').title = g?.slug || '';
     const chip = $('#chip-estado');
     chip.className = `chip ${CHIP[g?.estado] || ''}`;
     chip.textContent = !g || !g.slug ? t('chip.semDemanda') : (g.estado === 'concluido' && !g.entrega && ausente?.merge && !ausente?.parado) ? t('chip.entregando') : g.estado === 'rodando' ? t('chip.rodando', { estagio: etapaDe(g.estagio), n: g.tentativa }) : g.estado === 'aguardando_aprovacao' ? t(vezAtual?.vez === 'voce' ? 'chip.aguardandoVoce' : 'chip.orqRevisando') : estadoDe(g.estado);
+    // Fase em curso (só demanda por fases) e botão do plano (só com plano.html; abre numa aba, só leitura, sem script).
+    if (g?.fase && g.estado === 'rodando') chip.textContent += ` · ${t('plano.fase', { n: g.fase })}`;
+    const botaoPlano = $('#plano-demanda');
+    if (botaoPlano) {
+      botaoPlano.hidden = !g?.slug || !g.temPlano;
+      botaoPlano.onclick = () => { if (g?.slug) abrirPlano(g.slug); };
+    }
     const r = $('#rodape');
     if (!g) { r.replaceChildren(); return; }
     if (!g.slug) { r.replaceChildren(el('span', 'mut', t('rodape.vazio'))); return; }
@@ -1393,6 +1435,7 @@
     for (const p of cfg.papeis) linhas.push(linha(t(`time.papel.${p}`), cfg.porPapel[p].motor, cfg.porPapel[p].modelo, cfg.porPapel[p].esforco, p, cfg.porPapel[p].auto));
     $('#time-linhas').replaceChildren(...linhas);
     $('#time-reserva').value = cfg.reserva || '';
+    $('#time-navegador-visivel').checked = cfg.navegadorVisivel === true;
     const selOrq = $('#time-esforco-orq');
     selOrq.replaceChildren(Object.assign(el('option', '', t('time.esforcoOrqPadrao')), { value: '' }), ...cfg.niveisOrq.map((n) => Object.assign(el('option', '', n), { value: n })));
     selOrq.value = cfg.esforcoOrq || '';
@@ -1657,7 +1700,7 @@
   $('#time-form')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if ($('#time-salvar').disabled) return;
-    const corpo = { porPapel: {}, padrao: { modelos: {} }, reserva: $('#time-reserva').value, esforcoOrq: $('#time-esforco-orq').value || null };
+    const corpo = { porPapel: {}, padrao: { modelos: {} }, reserva: $('#time-reserva').value, navegadorVisivel: $('#time-navegador-visivel').checked, esforcoOrq: $('#time-esforco-orq').value || null };
     for (const tr of $('#time-linhas').children) {
       const motor = tr.querySelector('.time-motor').value;
       const modelo = tr.querySelector('.time-modelo').value;
@@ -1744,7 +1787,7 @@
       vistos.nos.set(n.id, { estado: n.estado });
     }
     if (!vistos.inicial && g.slug && vistos.estadoDemanda !== g.estado) {
-      const msgs = { aguardando_aprovacao: [t('notif.prontoAprovar'), t('notif.prontoAprovarTxt'), 'info', 'fim'], concluido: [t('notif.concluida'), t('notif.concluidaTxt', { slug: g.slug }), 'ok', 'fim'], bloqueado: [t('notif.bloqueada'), g.motivo || '', 'alerta', 'alerta'], esgotado: [t('notif.esgotado'), g.motivo || '', 'alerta', 'alerta'] };
+      const msgs = { aguardando_aprovacao: [t('notif.prontoAprovar'), t('notif.prontoAprovarTxt'), 'info', 'fim'], aguardando_infra: [t('estado.aguardando_infra'), t('notif.infra'), 'info', 'fim'], concluido: [t('notif.concluida'), t('notif.concluidaTxt', { slug: g.slug }), 'ok', 'fim'], bloqueado: [t('notif.bloqueada'), g.motivo || '', 'alerta', 'alerta'], esgotado: [t('notif.esgotado'), g.motivo || '', 'alerta', 'alerta'] };
       const m = msgs[g.estado];
       if (m) { notificar({ titulo: m[0], texto: m[1], marca: 'claude', tipo: m[2] }); tocar(m[3]); }
     }
@@ -1790,7 +1833,7 @@
       estado.demandas = s.demandas || [];
       // Seguir o que está rodando: se a tela mostra uma demanda parada e outra está viva, troca e avisa
       // (a escolha manual na lista vale por 15 min).
-      const VIVOS = ['rodando', 'aguardando_aprovacao'];
+      const VIVOS = ['rodando', 'aguardando_aprovacao', 'aguardando_infra'];
       const entregando = (d) => d.estado === 'concluido' && !d.entregue && s.ausente?.merge && !s.ausente?.parado;
       estado.viva = estado.demandas.filter((d) => VIVOS.includes(d.estado) || entregando(d)).map((d) => (entregando(d) ? { ...d, estagio: 'entrega' } : d)).sort((a, c) => String(c.atualizado || '').localeCompare(String(a.atualizado || '')))[0] || null;
       const vendo = s.grafo?.slug;

@@ -1,12 +1,49 @@
 // Resultado de um agente: o resultado.json que ele grava na pasta do run ou, se ele não puder gravar (regra do projeto,
 // sandbox), o mesmo JSON num bloco ```json``` da resposta final. Validado pelo papel nos dois caminhos.
 // Recusa explícita de gravar (pt, en, es) não é infra: o hub não repete em laço.
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { lerJson } from './util.mjs';
 import { mascarar } from './mascarar.mjs';
 
-/** O objeto tem o formato mínimo do papel? { ok, motivo?, resultado? } */
-export function validarObjeto(r, papel) {
+// Ids do plano que o reviewer tem de responder num run. Ficam em <repo>/.agy-sdlc/ids-plano/<run>.json, fora da pasta do run:
+// o reviewer escreve no run e não pode apagar a exigência (G6).
+const raizDoRun = (runDir) => {
+  let d = resolve(runDir);
+  for (;;) {
+    if (existsSync(join(d, '.agy-sdlc'))) return d;
+    const acima = dirname(d);
+    if (acima === d) return null;
+    d = acima;
+  }
+};
+const arqIds = (runDir) => {
+  const raiz = raizDoRun(runDir);
+  const chave = createHash('sha1').update(resolve(runDir).split('\\').join('/').toLowerCase()).digest('hex').slice(0, 24);
+  return raiz ? join(raiz, '.agy-sdlc', 'ids-plano', `${chave}.json`) : null;
+};
+
+/** O hub grava os ids exigidos neste run (lista vazia apaga a exigência). */
+export function gravarIdsPlano(runDir, ids) {
+  const arq = arqIds(runDir);
+  if (!arq) return;
+  if (!ids?.length) { rmSync(arq, { force: true }); return; }
+  mkdirSync(dirname(arq), { recursive: true });
+  writeFileSync(arq, JSON.stringify(ids.map((x) => String(x).trim().toUpperCase())));
+}
+
+/** Ids do plano que o reviewer tem de responder neste run, ou [] sem plano. */
+export function idsPlanoDoRun(runDir) {
+  try {
+    const arq = arqIds(runDir);
+    const ids = arq ? lerJson(arq, []) : [];
+    return Array.isArray(ids) ? ids.map((x) => String(x).trim().toUpperCase()).filter(Boolean) : [];
+  } catch { return []; }
+}
+
+/** O objeto tem o formato mínimo do papel? { ok, motivo?, resultado? }. opts.idsPlano: o reviewer responde um item por id. */
+export function validarObjeto(r, papel, opts = {}) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return { ok: false, motivo: 'resultado.json nao e objeto' };
   // A lente do enxame é papel "reviewer"; o papel vem como o hub chamou.
   if (typeof r.papel === 'string' && r.papel !== papel) return { ok: false, motivo: `papel ${r.papel} no lugar de ${papel}` };
@@ -14,6 +51,14 @@ export function validarObjeto(r, papel) {
   if ((papel === 'reviewer' || papel === 'tester') && r.status === 'ok' && !['aprovado', 'reprovado'].includes(r.veredito)) {
     return { ok: false, motivo: 'campo veredito ausente ou invalido' };
   }
+  // Com plano.html: sem item para algum A do plano, o resultado volta ao agente (pelo canal: "resultado recusado").
+  if (papel === 'reviewer' && r.status === 'ok' && opts.idsPlano?.length) {
+    const dados = new Set((Array.isArray(r.itens) ? r.itens : []).filter((i) => i && typeof i === 'object').map((i) => String(i.id ?? '').trim().toUpperCase()));
+    const faltam = opts.idsPlano.filter((id) => !dados.has(id));
+    if (faltam.length) return { ok: false, motivo: `faltam itens do plano: ${faltam.join(', ')}` };
+  }
+  // Rodada de correção (F4): o dev responde por item em `itens`; é opcional e só precisa ser lista.
+  if (papel === 'dev' && r.itens !== undefined && !Array.isArray(r.itens)) return { ok: false, motivo: 'campo itens deve ser uma lista' };
   if (papel === 'batedor' && r.status === 'ok' && !Array.isArray(r.achados)) return { ok: false, motivo: 'campo achados ausente ou invalido' };
   return { ok: true, resultado: r };
 }
@@ -23,7 +68,20 @@ export function validarResultado(arq, papel) {
   if (!existsSync(arq)) return { ok: false, motivo: 'resultado.json nao existe' };
   let r;
   try { r = lerJson(arq); } catch (e) { return { ok: false, motivo: `resultado.json invalido: ${e.message}` }; }
-  return validarObjeto(r, papel);
+  return validarObjeto(r, papel, { idsPlano: idsPlanoDoRun(dirname(arq)) });
+}
+
+/** Resultado entregue pelo canal, pela resposta final ou pelo arquivo legado, nessa ordem. */
+export function entregaDoRun({ runDir, papel, token, texto }) {
+  const idsPlano = idsPlanoDoRun(runDir);
+  try {
+    const canal = lerJson(join(runDir, 'entrega-canal.json'), null);
+    if (token && canal?.token === token && validarObjeto(canal.resultado, papel, { idsPlano }).ok) return { ok: true, resultado: canal.resultado, via: 'canal' };
+  } catch { /* canal ausente ou incompleto */ }
+  const resposta = resultadoDaResposta(texto, papel, { exigirPapel: true, idsPlano });
+  if (resposta) return { ok: true, resultado: resposta, via: 'resposta' };
+  const arquivo = validarResultado(join(runDir, 'resultado.json'), papel);
+  return arquivo.ok ? { ok: true, resultado: arquivo.resultado, via: 'arquivo' } : { ok: false, motivo: arquivo.motivo };
 }
 
 const BLOCO = /```[ \t]*json[ \t]*\r?\n([\s\S]*?)\r?\n?```/gi;
@@ -33,14 +91,14 @@ const MAX_TEXTO = 400000;
  * O último bloco ```json``` da resposta que vale como resultado do papel, ou null.
  * `exigirPapel`: o bloco tem de trazer "papel" igual ao da sessão (o hub não aceita JSON de outro papel citado no texto).
  */
-export function resultadoDaResposta(texto, papel, { exigirPapel = false } = {}) {
+export function resultadoDaResposta(texto, papel, { exigirPapel = false, idsPlano = [] } = {}) {
   const t = String(texto ?? '').slice(-MAX_TEXTO);
   const blocos = [...t.matchAll(BLOCO)].map((m) => m[1]).reverse();
   for (const b of blocos) {
     let o;
     try { o = JSON.parse(b); } catch { continue; }
     if (exigirPapel && o?.papel !== papel) continue;
-    if (validarObjeto(o, papel).ok) return o;
+    if (validarObjeto(o, papel, { idsPlano }).ok) return o;
   }
   return null;
 }
