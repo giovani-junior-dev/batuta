@@ -4,7 +4,7 @@ import './home-temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,7 @@ import { lerTeam, TEAM_PADRAO } from '../plugin/hub/lib/pipeline.mjs';
 import {
   AREAS, chaveDe, configBatedor, deveRodar, escolherAreas, filaDeIntents, lerEstado, lerRascunhos, lerRecusados, promptBatedor, recusar, rodar, selecionar, sincronizarRecusados, statusBatedor, validarAchados,
 } from '../plugin/hub/lib/batedor.mjs';
-import { conferirEntrega, entregasParaConferir, FONTES_CAIXA, fonteConferir, fonteRascunhos, fonteResumo, gerarResumo, montarResumo, resumoAtivo, sorteada, taxaDe } from '../plugin/hub/lib/batedor-caixa.mjs';
+import { conferirEntrega, entregasParaConferir, FONTES_CAIXA, fonteConferir, fonteRascunhos, fonteResumo, gerarResumo, montarResumo, resumoAtivo, sorteada, taxaDe, ultimoResumo } from '../plugin/hub/lib/batedor-caixa.mjs';
 import { lerJsonl } from '../plugin/hub/lib/util.mjs';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
@@ -25,6 +25,7 @@ const FAKE = join(AQUI, 'fake-agy.mjs');
 const git = (dir, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { windowsHide: true, cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const H = 3600000;
 const DIA = new Date(2026, 11, 3, 12, 0, 0).getTime(); // relógio falso
+const diaLocal = (data) => `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`;
 
 const VISAO = `# Visão
 
@@ -367,6 +368,21 @@ test('recusar pelo Estúdio: só rascunho do batedor ainda em draft', () => {
 
 // ---------------------------------------------------------------- conferência e resumo do dia
 
+test('resumo do dia: expiração usa a data do nome contra o relógio recebido, não o mtime', () => {
+  const dir = pasta();
+  const resumos = join(dir, '.agy-sdlc', 'resumos');
+  mkdirSync(resumos, { recursive: true });
+  const arquivo = join(resumos, '2026-12-03.md');
+  writeFileSync(arquivo, '# Resumo do dia 2026-12-03\n');
+  const hoje = new Date();
+  utimesSync(arquivo, hoje, hoje);
+
+  const dia = (hora) => new Date(2026, 11, 3, hora).getTime();
+  assert.equal(ultimoResumo(dir, dia(12))?.dia, '2026-12-03', 'no próprio dia, mantém o resumo');
+  assert.equal(ultimoResumo(dir, new Date(2026, 11, 8, 12).getTime()), null, 'cinco dias depois, expira');
+  assert.equal(ultimoResumo(dir, new Date(2026, 11, 5, 12).getTime())?.dia, '2026-12-03', 'um dia e meio depois do fim do dia, mantém o resumo');
+});
+
 const entregue = (dir, slug, entrega) => { mkdirSync(join(dir, 'specs', slug), { recursive: true }); writeFileSync(join(dir, 'specs', slug, 'pipeline.json'), JSON.stringify({ slug, estado: 'concluido', base: 'dev', entrega: { quando: new Date(DIA - H).toISOString(), base: 'dev', por: 'plano aprovado', commit: `c-${slug}`, ...entrega } })); };
 
 test('amostragem: escolha estável pelo slug, perto da taxa; área protegida entra sempre; conferida sai', () => {
@@ -566,7 +582,8 @@ test('caixa (F3): itens do batedor registrados; rascunho do batedor não repete 
   writeFileSync(join(dir, '.agy-sdlc', 'batedor', 'rascunhos.json'), JSON.stringify({ itens: [{ slug: 'prop', chave: chaveDe('Proposta do batedor'), titulo: 'Proposta do batedor', area: 'bugs', criado: new Date().toISOString() }] }));
   entregue(dir, 'auto', { quando: new Date().toISOString() });
   mkdirSync(join(dir, '.agy-sdlc', 'resumos'), { recursive: true });
-  writeFileSync(join(dir, '.agy-sdlc', 'resumos', '2026-12-02.md'), '# Resumo do dia 2026-12-02\n\nEntregas: 1\n');
+  const diaResumo = diaLocal(new Date());
+  writeFileSync(join(dir, '.agy-sdlc', 'resumos', `${diaResumo}.md`), `# Resumo do dia ${diaResumo}\n\nEntregas: 1\n`);
   const itens = itensDoProjeto(dir, Date.now(), { projeto: 'teste' });
   const de = (tipo) => itens.filter((i) => i.tipo === tipo).map((i) => i.slug);
   assert.deepEqual(de('rascunho_batedor'), ['prop']);
@@ -575,7 +592,7 @@ test('caixa (F3): itens do batedor registrados; rascunho do batedor não repete 
   assert.equal(conf.slug, 'auto');
   assert.equal(conf.link, '?slug=auto&conferir=1');
   const res = itens.find((i) => i.tipo === 'resumo_dia');
-  assert.equal(res.link, '?resumo=2026-12-02');
+  assert.equal(res.link, `?resumo=${diaResumo}`);
   // As telas da caixa (Estúdio e portal) têm o nome dos tipos novos; o batedor abre o diálogo pelo link.
   for (const arq of ['mod/caixa.js', 'mod-portal/caixa.js']) {
     const src = readFileSync(join(AQUI, '..', 'plugin', 'estudio', 'public', arq), 'utf8');
@@ -818,11 +835,12 @@ test('caixa: título e detalhe dos itens do batedor no idioma de quem consulta',
   const dir = pasta({ ...ativo(), amostragem: 1 });
   entregue(dir, 'auto', { quando: new Date().toISOString() });
   mkdirSync(join(dir, '.agy-sdlc', 'resumos'), { recursive: true });
-  writeFileSync(join(dir, '.agy-sdlc', 'resumos', '2026-12-02.md'), '# Resumo do dia 2026-12-02\n\nEntregas: 1 · Reprovações: 2 · Lições novas: 0 · Rascunhos do batedor: 3 · Esperando você: 4\n');
+  const diaResumo = diaLocal(new Date());
+  writeFileSync(join(dir, '.agy-sdlc', 'resumos', `${diaResumo}.md`), `# Resumo do dia ${diaResumo}\n\nEntregas: 1 · Reprovações: 2 · Lições novas: 0 · Rascunhos do batedor: 3 · Esperando você: 4\n`);
   const de = (idioma, tipo) => itensDoProjeto(dir, Date.now(), { projeto: 'teste', idioma }).find((i) => i.tipo === tipo);
   assert.equal(de('en', 'conferir_entrega').titulo, 'Check the delivery of auto');
   assert.match(de('en', 'conferir_entrega').detalhe, /^sample of automatic deliveries \(100%\)$/);
-  assert.equal(de('es', 'resumo_dia').titulo, 'Resumen del día 2026-12-02');
+  assert.equal(de('es', 'resumo_dia').titulo, `Resumen del día ${diaResumo}`);
   assert.equal(de('en', 'resumo_dia').detalhe, 'Deliveries: 1 · Rejections: 2 · New lessons: 0 · Scout drafts: 3 · Waiting for you: 4');
   assert.equal(de('pt', 'conferir_entrega').titulo, 'Conferir a entrega de auto');
   mkdirSync(join(dir, '.agy-sdlc', 'batedor'), { recursive: true });

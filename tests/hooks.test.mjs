@@ -44,7 +44,7 @@ test('guard: fora de projeto adotado não interfere', () => {
   assert.equal(negou(rodar('guard-orquestrador.mjs', { cwd: dir, tool_input: { file_path: 'src/a.js' } })), false);
 });
 
-test('regras: sobe o Estúdio do projeto, entrega o link e reaproveita na sessão seguinte', { timeout: 60000 }, () => {
+test('regras: sobe o Estúdio do projeto, entrega o link e reaproveita na sessão seguinte [estúdio real]', { timeout: 60000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-hook-estudio-'));
   execFileSync('git', ['init', '-q', '-b', 'main'], { windowsHide: true, cwd: dir });
   mkdirSync(join(dir, '.agy-sdlc'), { recursive: true });

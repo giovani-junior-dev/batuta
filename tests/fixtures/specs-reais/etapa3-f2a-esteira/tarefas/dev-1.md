@@ -1,0 +1,1 @@
+Arquivos seus (só estes): plugin/hub/lib/convergencia.mjs (novo), plugin/hub/lib/base-remota.mjs (novo), plugin/hub/lib/pipeline.mjs, plugin/hub/lib/stages.mjs, plugin/hub/lib/verify-falhas.mjs, plugin/hub/lib/prompts.mjs (só promptTester e FORMATO.tester), tests/fabrica.test.mjs, tests/esteira-fix.test.mjs, tests/esteira-f2a.test.mjs (novo)

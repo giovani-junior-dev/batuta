@@ -1,0 +1,1 @@
+Arquivos seus (só estes): plugin/hub/lib/fases.mjs (novo), plugin/hub/lib/pipeline.mjs, plugin/estudio/rotas/plano.mjs (novo), plugin/estudio/public/estudio.js, plugin/estudio/public/i18n.js, tests/fases.test.mjs (novo)

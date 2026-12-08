@@ -67,7 +67,7 @@ test('ausente.json local (não versionado) num projeto confirmado continua valen
 
 test('Estúdio não reaproveita token de um registro versionado no git', { timeout: 60000 }, async () => {
   const dir = clonado();
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const e = await iniciarEstudio(dir, await portaLivre(42000 + Math.floor(Math.random() * 900), 200));
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(dir, 0);
   try { assert.notEqual(e.token, 'a'.repeat(48)); } finally { e.fechar(); }
 });

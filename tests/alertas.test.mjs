@@ -74,10 +74,9 @@ test('Estúdio: recebe o alerta e mostra na tela (SSE)', { timeout: 60000 }, asy
   const { repo, hub } = projeto({});
   hub('init', 'x');
   const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
-  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(48000 + Math.floor(Math.random() * 1000), 200);
-  const e = await iniciarEstudio(repo, porta);
+  const e = await iniciarEstudio(repo, 0);
   try {
-    const base = `http://127.0.0.1:${porta}`;
+    const base = `http://127.0.0.1:${e.porta}`;
     const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
     assert.equal((await fetch(`${base}/api/orq/alerta`, { method: 'POST', headers: H, body: JSON.stringify({ slug: 'x', agente: '../x', codigo: 'bloqueado' }) })).status, 400, 'agente inválido recusado');
     assert.equal((await fetch(`${base}/api/orq/alerta`, { method: 'POST', body: '{}' })).status, 403, 'sem token recusado');

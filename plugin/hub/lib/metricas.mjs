@@ -2,6 +2,9 @@
 // não cai). Tudo sai do que já está gravado: pipeline.json de cada demanda e o histórico de git da base.
 import { demandas } from './ausente.mjs';
 import { git } from './git.mjs';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { lerJsonl } from './util.mjs';
 
 const horas = (a, b) => (a && b ? Math.max(0, (Date.parse(b) - Date.parse(a)) / 3600000) : null);
 const mediana = (xs) => { const v = xs.filter((x) => x != null).sort((a, b) => a - b); if (!v.length) return null; const m = Math.floor(v.length / 2); return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
@@ -37,13 +40,52 @@ function corte(linhas, campo) {
   }));
 }
 
+/** Entregas por motor e via registradas nos eventos dos runs (até quatro níveis abaixo de runs/). */
+export function entregasPorVia(repo, slugs) {
+  const porMotor = {};
+  const vias = ['canal', 'resposta', 'arquivo'];
+  const ler = (dir, nivel) => {
+    let entradas;
+    try { entradas = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entrada of entradas) {
+      const caminho = join(dir, entrada.name);
+      if (entrada.isFile() && entrada.name === 'eventos.jsonl') {
+        for (const e of lerJsonl(caminho)) {
+          if (e.tipo !== 'entrega' || !vias.includes(e.via) || typeof e.motor !== 'string' || !e.motor) continue;
+          porMotor[e.motor] ||= { canal: 0, resposta: 0, arquivo: 0 };
+          porMotor[e.motor][e.via]++;
+        }
+      } else if (entrada.isDirectory() && nivel < 4) ler(caminho, nivel + 1);
+    }
+  };
+  for (const slug of slugs || []) {
+    const runs = join(repo, 'specs', slug, 'runs');
+    if (existsSync(runs)) ler(runs, 0);
+  }
+  return porMotor;
+}
+
+/** Tempo de verify por estágio (eventos `verify` de .agy-sdlc/eventos.jsonl): n, reaproveitados, soma e média em segundos. */
+export function verifyPorEstagio(repo) {
+  const out = Object.fromEntries(['build', 'aprovar', 'entrega', 'base'].map((e) => [e, { n: 0, reaproveitados: 0, total_s: 0, media_s: 0 }]));
+  for (const e of lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl'))) {
+    const o = e.tipo === 'verify' ? out[e.estagio] : null;
+    if (!o) continue;
+    o.n++;
+    if (e.reaproveitado) o.reaproveitados++;
+    o.total_s = r1(o.total_s + (Number(e.duracao_s) || 0));
+  }
+  for (const o of Object.values(out)) o.media_s = o.n ? r1(o.total_s / o.n) : 0;
+  return out;
+}
+
 /** Resumo e uma linha por demanda. */
 export function metricas(repo, team) {
   const ds = demandas(repo);
   const rev = reversoes(repo, team.pr_base, ds.map((d) => d.slug));
   const linhas = ds.map((d) => {
     const h = d.historico || [];
-    const reprovacoes = h.filter((x) => x.resultado === 'fail' && x.estagio !== 'build').length;
+    const reprovacoes = h.filter((x) => x.resultado === 'fail' && x.estagio !== 'build' && x.estagio !== 'reproduzir').length;
     const fim = d.entrega?.quando || (d.estado === 'concluido' ? h[h.length - 1]?.fim : null);
     return {
       slug: d.slug, estado: d.estado, criado: d.criado || null, fim: fim || null,
@@ -65,6 +107,8 @@ export function metricas(repo, team) {
       revertidas, taxa_reversao: entregues.length ? r1((revertidas / entregues.length) * 100) : null,
     },
     por_motor: { dev: corte(linhas, 'motor_dev'), reviewer: corte(linhas, 'motor_reviewer') },
+    verify_por_estagio: verifyPorEstagio(repo),
     demandas: linhas,
+    entregas_por_via: entregasPorVia(repo, ds.map((d) => d.slug)),
   };
 }

@@ -465,6 +465,10 @@ body::before { display: none; }
 .card.fixo .alca { display: none; }
 
 /* Indicador "ao vivo": a demanda que está rodando agora, quando a tela mostra outra. */
+.botao-plano { height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--borda, #30363d); background: transparent; color: inherit; font: 600 12px/1 "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; }
+.botao-plano:hover { background: rgba(255, 255, 255, .06); }
+.botao-plano:focus-visible { outline: 2px solid var(--destaque); outline-offset: 2px; }
+.botao-plano[hidden] { display: none; }
 .ao-vivo-demanda { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(63, 185, 80, .45); background: rgba(63, 185, 80, .1); color: #b7f0c1; font: 600 12px/1 "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; }
 .ao-vivo-demanda:hover { background: rgba(63, 185, 80, .18); }
 .ao-vivo-demanda:focus-visible { outline: 2px solid var(--destaque); outline-offset: 2px; }

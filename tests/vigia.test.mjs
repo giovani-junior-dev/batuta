@@ -467,14 +467,14 @@ test('ociosidade: demanda aberta só desliga depois do V4, e uma vez só', async
   const livre = projeto('livre'); assert.equal(await c.v.antesDeOciar(registrarProjeto(livre), livre), false);
 });
 
-test('rotas reais: acordar exige autorização e terminal livre; portal serve sw e manifesto em público e o resto com token', { timeout: 60000 }, async () => {
+test('rotas reais: acordar exige autorização e terminal livre; portal serve sw e manifesto em público e o resto com token [estúdio real]', { timeout: 60000 }, async () => {
   limparProjetos();
   process.env.AGY_SDLC_ESTUDIO_REGISTRAR = '0';
   const repo = projeto('rotas', { team: { autonomia: 'manual' }, estado: 'rodando' });
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
-  const e = await iniciarEstudio(repo, await portaLivre(48000 + Math.floor(Math.random() * 800), 200));
-  const p = await iniciarPortal(await portaLivre(e.porta + 1, 200));
+  const e = await iniciarEstudio(repo, 0);
+  const p = await iniciarPortal(0);
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
   const E = `http://127.0.0.1:${e.porta}`; const B = `http://127.0.0.1:${p.porta}`;
   try {
@@ -511,7 +511,7 @@ test('rotas reais: acordar exige autorização e terminal livre; portal serve sw
   } finally { e.fechar(); p.fechar(); delete process.env.AGY_SDLC_ESTUDIO_REGISTRAR; }
 });
 
-test('Estúdio real: acordar inicia o orquestrador e cola o resumo de estado; despertador vencido toca; teto e dono digitando', { timeout: 120000 }, async () => {
+test('Estúdio real: acordar inicia o orquestrador e cola o resumo de estado; despertador vencido toca; teto e dono digitando [estúdio real]', { timeout: 120000 }, async () => {
   // Casa temporária: iniciar o orquestrador marca a pasta como confiável no ~/.claude.json.
   const casa = mkdtempSync(join(tmpdir(), 'agy-casa-'));
   const antes = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
@@ -519,8 +519,8 @@ test('Estúdio real: acordar inicia o orquestrador e cola o resumo de estado; de
   const recebido = join(casa, 'recebido.txt');
   writeFileSync(join(casa, 'falso.mjs'), `import { appendFileSync } from 'node:fs'; process.stdin.setRawMode?.(true); process.stdout.write('\u276f '); process.stdin.on('data', (d) => appendFileSync(${JSON.stringify(recebido)}, d));`);
   const repo = projeto('acordar', { team: { estudio: { orquestrador_cmd: `node "${join(casa, 'falso.mjs')}"` } }, estado: 'rodando' });
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const e = await iniciarEstudio(repo, await portaLivre(46000 + Math.floor(Math.random() * 800), 200));
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
   const E = `http://127.0.0.1:${e.porta}`;
   const ler = () => (existsSync(recebido) ? readFileSync(recebido, 'utf8') : '');
@@ -553,7 +553,7 @@ test('Estúdio real: acordar inicia o orquestrador e cola o resumo de estado; de
   }
 });
 
-test('portal fechado: a volta em curso termina, nada mais é religado depois e o fechar espera por isso', async () => {
+test('portal fechado: a volta em curso termina, nada mais é religado depois e o fechar espera por isso [estúdio real]', async () => {
   limparProjetos();
   const a = projeto('fecha-a'); const b = projeto('fecha-b');
   for (const r of [a, b]) marcarLigado(registrarProjeto(r));
@@ -570,8 +570,7 @@ test('portal fechado: a volta em curso termina, nada mais é religado depois e o
   await v.passar({ subida: true });
   assert.equal(ligados.length, 1, 'vigia encerrado não começa volta nova');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
-  const { portaLivre } = await import('../plugin/estudio/server.mjs');
-  const p = await iniciarPortal(await portaLivre(43500 + Math.floor(Math.random() * 400), 200));
+  const p = await iniciarPortal(0);
   assert.ok(p.fechar() instanceof Promise, 'o fechar do portal devolve a espera do vigia');
 });
 
@@ -590,17 +589,18 @@ function matar(pids) {
   }
 }
 
-test('portal e Estúdio reais: ligar marca, queda religa, parar do dono desmarca e não volta', { timeout: 240000 }, async () => {
+test('portal e Estúdio reais: ligar marca, queda religa, parar do dono desmarca e não volta [estúdio real]', { timeout: 240000 }, async () => {
   limparProjetos();
   const repo = projeto('ciclo'); const nome = registrarProjeto(repo);
   const antes = processosCom('agy-vigia-').length;
   const marca = basename(dirname(repo)); // agy-vigia-XXXXXX: pasta única deste teste, em qualquer forma do caminho
-  const { estudioAtivo, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { estudioAtivo } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
   const { pararEstudio } = await import('../plugin/hub/lib/unidade.mjs');
-  const porta = await portaLivre(47000 + Math.floor(Math.random() * 800), 200);
+  const pInicial = await iniciarPortal(0);
+  const porta = pInicial.porta;
   process.env.AGY_SDLC_PORTAL_PORTA = String(porta);
-  let p = await iniciarPortal(porta);
+  let p = pInicial;
   const api = async (c) => (await fetch(`http://127.0.0.1:${porta}/api/projetos/${nome}/${c}`, { method: 'POST', headers: { 'x-portal-token': p.token, 'content-type': 'application/json' }, body: '{}' })).json();
   const esperarFora = async () => { for (let i = 0; i < 50 && await estudioAtivo(repo); i++) await new Promise((ok) => setTimeout(ok, 200)); assert.equal(await estudioAtivo(repo), null); };
   try {
@@ -663,7 +663,7 @@ test('A14: motivos e resultados guardam chave e parâmetros; tela e registro tra
 const ESTUDIO = join(dirname(HUB), '..', 'estudio');
 const orqEstadoMod = await import('../plugin/estudio/orq-estado.mjs');
 
-test('A1: Estúdio sem versão no registro é antigo: só /api/vez, nunca uma rota que conta como uso; o novo grava a versão', { timeout: 60000 }, async () => {
+test('A1: Estúdio sem versão no registro é antigo: só /api/vez, nunca uma rota que conta como uso; o novo grava a versão [estúdio real]', { timeout: 60000 }, async () => {
   limparProjetos();
   const repo = projeto('antigo', { estado: 'rodando' }); const nome = registrarProjeto(repo);
   const urls = [];
@@ -672,8 +672,8 @@ test('A1: Estúdio sem versão no registro é antigo: só /api/vez, nunca uma ro
   assert.deepEqual(urls, ['/api/vez']); assert.equal(s.orq, null); assert.equal(s.vez.vez, 'voce');
   urls.length = 0; await ler({ porta: 1, pid: 1, url: 'http://127.0.0.1:1/?t=x', versao: '0.36.0' });
   assert.equal(urls[0], '/api/vigia');
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const e = await iniciarEstudio(repo, await portaLivre(45000 + Math.floor(Math.random() * 800), 200));
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
   try { assert.match(JSON.parse(readFileSync(join(repo, '.agy-sdlc', 'estudio-servidor.json'), 'utf8')).versao, /^\d+\.\d+/); } finally { e.fechar(); }
 });
 
@@ -703,15 +703,15 @@ test('A3: concluída sem entrega: o plano segue pendencias (age); manual, escala
   assert.deepEqual(acoes(s({ orq: orqParado(0, { ocupado: true }) })), []);
 });
 
-test('A4 e A7: nada é colado num shell; alerta e envio manual logo após abrir também não; parado pelo dono não reabre', { timeout: 120000 }, async () => {
+test('A4 e A7: nada é colado num shell; alerta e envio manual logo após abrir também não; parado pelo dono não reabre [estúdio real]', { timeout: 120000 }, async () => {
   const casa = mkdtempSync(join(tmpdir(), 'agy-casa-'));
   const antes = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   Object.assign(process.env, { HOME: casa, USERPROFILE: casa, AGY_SDLC_ESTUDIO_REGISTRAR: '0' });
   // Fica mudo e depois sai, como uma falha de login: sobra o shell. O texto colado vai para a entrada dele.
   writeFileSync(join(casa, 'mudo.mjs'), 'setTimeout(() => process.exit(1), 8000);');
   const repo = projeto('mudo', { team: { estudio: { orquestrador_cmd: `node "${join(casa, 'mudo.mjs')}"` } }, estado: 'rodando' });
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const e = await iniciarEstudio(repo, await portaLivre(44500 + Math.floor(Math.random() * 400), 200));
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
   const E = `http://127.0.0.1:${e.porta}`;
   const post = (c, b) => fetch(E + c, { method: 'POST', headers: H, body: JSON.stringify(b) });
@@ -862,4 +862,19 @@ test('A12: despertador recusa arquivo versionado e se ignora sozinho em projeto 
 test('A13: respostas do terminal juntas ou de estado não são tecla', () => {
   for (const d of ['\x1b[0n', '\x1b[I\x1b[O', '\x1b[O\x1b[I', '\x1b[?1;2c\x1b[0n', '\x1b[<0;1;1M\x1b[<0;1;1m', '\x1b[8;30;120t', '\x1bP1+r\x1b\\', '\x1b]11;rgb:0/0/0\x1b\\']) assert.ok(!ehTecla(d), JSON.stringify(d));
   for (const d of ['\x1b[Ia', '\x1b[A', '\x1b']) assert.ok(ehTecla(d), JSON.stringify(d));
+});
+
+test('G3: aguardando_infra conta como demanda em andamento no dreno e na ociosidade do Estúdio', { timeout: 60000 }, async () => {
+  limparProjetos();
+  process.env.AGY_SDLC_ESTUDIO_REGISTRAR = '0';
+  const repo = projeto('infra-viva');
+  demanda(repo, 'x', 'aguardando_infra', 'approved', { infra: { tipo: 'ambiente', motivo: 'app fora', estagio: 'e2e', tentativas: 0, proxima: new Date(Date.now() + 60000).toISOString() } });
+  const { emAndamento } = await import('../plugin/hub/lib/freios.mjs');
+  assert.deepEqual(emAndamento(repo).map((d) => [d.slug, d.estado]), [['x', 'aguardando_infra']]);
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
+  try {
+    const o = await (await fetch(`http://127.0.0.1:${e.porta}/api/ocioso`, { headers: { 'x-estudio-token': e.token } })).json();
+    assert.equal(o.ocioso, false); assert.equal(o.motivo, 'demanda em andamento');
+  } finally { e.fechar(); delete process.env.AGY_SDLC_ESTUDIO_REGISTRAR; }
 });

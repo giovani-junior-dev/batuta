@@ -48,15 +48,14 @@ test('recusaNoTexto: pt, en e es, com o trecho mascarado; texto comum não é re
   assert.ok(recusaNoTexto('x'.repeat(5000) + ' não posso gravar o resultado').length <= 400, 'trecho curto');
 });
 
-test('prompt de todo papel: resultado.json é do hub, regras do projeto não valem, plano B em bloco json', () => {
+test('prompt de todo papel: entrega pela ferramenta, plano B em bloco json e sem caminho do resultado', () => {
   const base = { slug: 's', wt: '/w', spec: '/s', base: 'dev', tarefas: [{ n: 1, resumo: 'r' }], resultado: '/runs/x/resultado.json' };
   const prompts = [promptDev({ ...base, n: 1, tentativa: 1, tarefa: 't', gaps: [] }), promptReviewer(base), promptLente('testes', base), promptTester({ ...base, url: 'http://x', criterios: 'c' }), promptDocument({ ...base, runsDir: '/r' })];
   for (const p of prompts) {
-    assert.match(p, /pasta de execução do hub/);
-    assert.match(p, /não é arquivo do projeto/);
-    assert.match(p, /regras de escrita do projeto[^\n]*não valem/);
+    assert.match(p, /chame a ferramenta entregar_resultado com o JSON abaixo no campo "resultado"/);
     assert.match(p, /bloco ```json```/);
-    assert.match(p, /última mensagem/);
+    assert.match(p, /chame reportar_bloqueio com o motivo e o tipo/);
+    assert.doesNotMatch(p, /\/runs\/x\/resultado\.json/);
   }
 });
 
@@ -95,7 +94,7 @@ test('R1: sem resultado depois de terminar o trabalho repete só 1x; queda conti
   const t = projetoHub({ cenario: { sem_resultado_reviewer: true, sem_resultado_tudo: true }, time: { max_repeticoes_infra: 3 } });
   t.hub('stage', 'todo');
   const r = t.hub('stage', 'todo');
-  assert.equal(r.estado, 'bloqueado', JSON.stringify(r));
+  assert.equal(r.estado, 'aguardando_infra', JSON.stringify(r));
   const infra = t.eventos().filter((e) => e.tipo === 'infra');
   assert.equal(infra.length, 2, JSON.stringify(infra));
   assert.ok(infra.every((e) => e.fase === 'sem_resultado'));
@@ -161,7 +160,7 @@ async function tuiCom(respostas, papel = 'reviewer') {
   const antes = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
   process.env.USERPROFILE = casa; process.env.HOME = casa;
   try {
-    const r = await rodarAgenteTui({ papel, nome: papel, cwd, runDir, prompt: 'P', ptyId: `x.review-1.${papel}`, permissoes: {}, watchdog: { sem_evento_min: 5, max_min: 5 } }, { base: `http://127.0.0.1:${srv.address().port}`, token: 't' });
+    const r = await rodarAgenteTui({ papel, nome: papel, cwd, runDir, prompt: 'P', canal: false, ptyId: `x.review-1.${papel}`, permissoes: {}, watchdog: { sem_evento_min: 5, max_min: 5 } }, { base: `http://127.0.0.1:${srv.address().port}`, token: 't' });
     return { r, runDir };
   } finally { process.env.USERPROFILE = antes.USERPROFILE; process.env.HOME = antes.HOME; srv.close(); }
 }

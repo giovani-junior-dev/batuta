@@ -20,7 +20,7 @@
   .dh { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid var(--bd); }
   .dh h2 { font-size:18px; margin:0; font-weight:600; }
   .badge { font-size:12px; padding:2px 8px; border-radius:999px; background:var(--chip); color:var(--mut); font-weight:500; }
-  .b-rodando { color:var(--run); } .b-concluido { color:var(--ok); } .b-bloqueado, .b-esgotado { color:var(--fail); } .b-aguardando_aprovacao { color:var(--warn); }
+  .b-rodando { color:var(--run); } .b-concluido { color:var(--ok); } .b-bloqueado, .b-esgotado { color:var(--fail); } .b-aguardando_aprovacao, .b-aguardando_infra { color:var(--warn); }
   .trilha { display:flex; gap:6px; flex-wrap:wrap; padding:10px 16px; }
   .etapa { font-size:12px; padding:4px 10px; border-radius:6px; border:1px solid var(--bd); color:var(--mut); }
   .etapa.atual { border-color:var(--run); color:var(--run); font-weight:600; }
@@ -55,7 +55,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hora = (iso) => iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
 const dur = (a, b) => { if (!a) return ''; const s = Math.max(0, Math.round(((b ? new Date(b) : new Date()) - new Date(a)) / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}min ${s % 60}s`; };
-const ESTADO = { rodando: 'rodando', concluido: 'concluído', bloqueado: 'bloqueado', esgotado: 'esgotado', aguardando_aprovacao: 'aguardando aprovação' };
+const ESTADO = { rodando: 'rodando', concluido: 'concluído', bloqueado: 'bloqueado', esgotado: 'esgotado', aguardando_aprovacao: 'aguardando aprovação', aguardando_infra: 'aguardando ambiente' };
 
 function linhaEvento(e) {
   if (e.tipo === 'permissao') return `<li class="${e.decisao === 'negar' ? 'neg' : 'perm'}" title="${esc(e.alvo)}">${e.decisao === 'negar' ? 'negado' : 'permitido'} · ${esc(e.ferramenta)} · ${esc(e.alvo)}</li>`;

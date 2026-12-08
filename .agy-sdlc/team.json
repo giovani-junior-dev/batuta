@@ -1,0 +1,80 @@
+{
+  "versao": 1,
+  "pr_base": "main",
+  "verify": {
+    "cmd": "npm test",
+    "timeout_s": 3600
+  },
+  "run": {
+    "cmd": "node plugin/hub/agy-hub.mjs estudio --repo . --port {port}",
+    "health": "http://127.0.0.1:{port}/",
+    "port": 4790,
+    "timeout_s": 120
+  },
+  "max_paralelo": 3,
+  "max_tentativas_build": 3,
+  "max_repeticoes_infra": 2,
+  "watchdog": {
+    "sem_evento_min": 8,
+    "cutucadas": 2,
+    "relancamentos": 2,
+    "max_min": 90
+  },
+  "mcp": {
+    "tester": [
+      "playwright"
+    ],
+    "dev": [],
+    "reviewer": [],
+    "document": []
+  },
+  "rede_permitida": [
+    "127.0.0.1",
+    "localhost"
+  ],
+  "modelos": {
+    "agy": {
+      "padrao": "gemini-4-hydrogen-medium",
+      "reservas": [
+        "gemini-4-hydrogen-high",
+        "gemini-3.8-flash-high"
+      ]
+    },
+    "opencode": {
+      "padrao": "openai/gpt-6-astra",
+      "dev": "openai/gpt-6-luna",
+      "reviewer": "openai/gpt-5.6-sol",
+      "tester": "opencode-go/glm-5.3-flash",
+      "document": "opencode/deepseek-v4.1-flash-free"
+    }
+  },
+  "preparar": {
+    "cmd": "npm --prefix plugin/estudio ci",
+    "timeout_s": 600
+  },
+  "motores": {
+    "padrao": "opencode",
+    "dev": "opencode",
+    "reviewer": "opencode",
+    "tester": "opencode",
+    "document": "opencode"
+  },
+  "esforco": {
+    "padrao": "medium",
+    "dev": "high",
+    "reviewer": "medium",
+    "tester": "high",
+    "document": "high"
+  },
+  "revisao": {
+    "cruzada": true,
+    "enxame": "auto",
+    "lentes": [
+      "arquitetura",
+      "testes",
+      "seguranca"
+    ],
+    "limite_linhas": 400,
+    "limite_arquivos": 15
+  }
+}

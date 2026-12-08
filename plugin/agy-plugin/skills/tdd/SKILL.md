@@ -25,3 +25,14 @@ Correção pedida pelo reviewer ou pelo tester: primeiro um teste que reproduz o
 - Teste verifica comportamento observável (saída, estado, DOM), não detalhe interno.
 - Uma asserção que sempre passa não é teste.
 - No fim, rode a suíte completa, não só os testes novos. A saída real vai para `testes.saida` do `resultado.json`.
+
+## Referência: Matt Pocock (MIT)
+
+- Faça uma **fatia vertical** pela interface pública: comportamento observável de ponta a ponta na fronteira combinada, nunca detalhes internos.
+- Trabalhe com **um teste por vez**: teste → implementação mínima → próximo teste. Cada teste é um tracer bullet que incorpora o que o ciclo anterior ensinou; não escreva toda a suíte antes do código.
+- Confira `GLOSSARY.md` quando existir e respeite ADRs relevantes. Nomes de testes usam a linguagem do domínio.
+- Evite testes acoplados à implementação, tautológicos e horizontais. Esperados vêm de fonte independente (literal conhecido ou SPEC), não de recálculo igual ao código.
+- Faça mock apenas em fronteiras do sistema (API externa, banco quando apropriado, tempo/aleatoriedade); prefira dependências injetadas e interfaces específicas. Não simule módulos ou colaboradores internos controlados pelo projeto.
+- Refatoração fica para a revisão, fora do ciclo vermelho-verde.
+
+Adaptado de mattpocock/skills, por Matt Pocock, licença MIT.

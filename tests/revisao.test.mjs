@@ -230,8 +230,9 @@ test('lente que falha por infra repete; esgotada, a revisão é erro de infraest
   const q = projeto({ time: t, cenario: { mudo_lente: { testes: 99 } } });
   q.hub('stage', 'todo');
   const r = q.hub('stage', 'todo');
-  assert.deepEqual([r.resultado, r.estado, r.tentativa_build], ['erro', 'bloqueado', 1], JSON.stringify(r));
+  assert.deepEqual([r.resultado, r.estado, r.tentativa_build], ['erro', 'aguardando_infra', 1], JSON.stringify(r));
   assert.match(r.motivo_estado, /infraestrutura em review: .*reviewer-testes/);
+  assert.match(q.p().infra.motivo, /reviewer-testes/);
 
   const b = projeto({ time: t, cenario: { lentes: { testes: { status: 'bloqueado', bloqueio: 'SPEC ambígua' } } } });
   b.hub('stage', 'todo');
@@ -563,8 +564,9 @@ test('F7: lente que quebra no meio vira erro de infra; as outras terminam antes 
   const p = projeto({ time: { revisao: { enxame: 'sempre', lentes: ['testes', 'seguranca'] } }, cenario: { sabotar_lente: 'testes', demora_lente_ms: { seguranca: 4000 } } });
   p.hub('stage', 'todo');
   const r = p.hub('stage', 'todo');
-  assert.deepEqual([r.resultado, r.estado], ['erro', 'bloqueado'], JSON.stringify(r));
+  assert.deepEqual([r.resultado, r.estado], ['erro', 'aguardando_infra'], JSON.stringify(r));
   assert.match(r.motivo_estado, /reviewer-testes/);
+  assert.match(p.p().infra.motivo, /reviewer-testes/);
   const { statSync } = await import('node:fs');
   assert.ok(statSync(p.run('review-1', 'reviewer-seguranca', 'sessao.json')).mtimeMs <= statSync(join(p.repo, 'specs', 'todo', 'pipeline.json')).mtimeMs, 'a lente lenta terminou antes de o estágio fechar');
   const pids = readdirSync(join(p.repo, 'fake-estado.json.d')).filter((k) => k.startsWith('pid%3A')).map((k) => Number(decodeURIComponent(k).slice(4)));
@@ -785,8 +787,8 @@ test('Estúdio: rotas da revisão (token, validação, config, intent) e textos 
   mkdirSync(join(repo, 'specs', 'todo'), { recursive: true });
   writeFileSync(join(repo, 'specs', 'todo', 'pipeline.json'), JSON.stringify({ slug: 'todo' }));
   gravarSugestoes(repo, 'todo', 'review-1', [{ lente: 'testes', texto: '<b>x</b>', evidencia: 'a:1' }]);
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const e = await iniciarEstudio(repo, await portaLivre(49000 + Math.floor(Math.random() * 900), 200));
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
   try {
     const base = `http://127.0.0.1:${e.porta}`;
     const cab = { 'x-estudio-token': e.token, 'content-type': 'application/json' };

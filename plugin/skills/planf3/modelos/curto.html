@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{TITULO}} — plano</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.6 system-ui, sans-serif; color: #17212b; background: #f4f6f8; }
+    body { max-width: 900px; margin: 0 auto; padding: 2rem; }
+    main, header, .phase { background: white; border: 1px solid #dce3e9; border-radius: 12px; padding: 1.25rem; margin: 1rem 0; }
+    h1, h2 { line-height: 1.2; } code { background: #edf2f6; padding: .1rem .3rem; }
+    .status { font-weight: 700; margin-right: .4rem; } .evid { display: block; color: #526474; }
+  </style>
+</head>
+<body data-slug="{{SLUG}}" data-intent="intent/{{SLUG}}.md">
+  <header>
+    <h1>{{TITULO}}</h1>
+    <details><summary>Metadados</summary><p>created: {{DATA}} · modified: {{DATA}} · commits: · agent: · session: · referências:</p></details>
+    <p data-tipo-demanda="{{TIPO}}">Tipo: {{TIPO}} (feature, bug, docs ou hotfix) · Tela: {{TELA}} (sim ou não; só vale para bug)</p>
+  </header>
+  <main>
+    <section id="objetivo"><h2>Objetivo</h2><p>{{OBJETIVO}}</p></section>
+    <section><h2>Problema e solução</h2><p>{{PROBLEMA_E_SOLUCAO}}</p><!-- imagem: ilustração do problema e da solução --></section>
+    <section id="comportamento"><h2>Comportamento</h2><p>{{COMPORTAMENTO}}</p></section>
+    <section><h2>Arquivos</h2><ul><li><code>{{ARQUIVO}}</code> — {{JUSTIFICATIVA}}</li></ul></section>
+    <div class="phase" data-fase="1" data-status="draft">
+      <h2>Fase 1 — {{FASE}}</h2>
+      <ul>
+        <li data-id="T1.1" data-tipo="tarefa" data-dono="dev-1" data-arquivos="{{ARQUIVOS}}"><code class="status">[]</code><span class="evid" data-run="{{RUN_TAREFA}}">{{EVIDENCIA_TAREFA}}</span>{{TAREFA}}</li>
+        <li data-id="A1" data-tipo="aceite"><code class="status">[]</code><span class="evid" data-run="{{RUN_ACEITE}}">{{EVIDENCIA_ACEITE}}</span>{{ACAO}} → {{RESULTADO_OBSERVAVEL}}</li>
+        <li data-id="V1" data-tipo="validacao" data-por="verify"><code class="status">[]</code><span class="evid" data-run="{{RUN_VERIFY}}">{{EVIDENCIA_VERIFY}}</span><code>{{COMANDO_VERIFY}}</code> — {{O_QUE_PROVA}}</li>
+        <!-- A de tela: critério que só o navegador confirma leva data-por="e2e" no item de aceite (veja A3 em faseado.html). O e2e marca; o reviewer não. Sem o atributo, o reviewer marca com arquivo:linha. Apague este comentário. -->
+      </ul>
+    </div>
+    <section id="contrato"><h2>Contrato</h2><p>{{CONTRATO_LITERAL}}</p></section>
+    <section id="nao-fazer"><h2>Não fazer</h2><ul><li>{{FORA_DO_ESCOPO}}</li></ul></section>
+    <section><h2>Validação global</h2><p>{{VERIFY_REAL_DO_PROJETO}}</p></section>
+    <section><h2>Notas e histórico</h2><p>{{NOTAS_APPEND_ONLY}}</p></section>
+  </main>
+</body>
+</html>

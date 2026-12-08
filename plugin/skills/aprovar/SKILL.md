@@ -12,11 +12,11 @@ Não rode revisão de código extra (code-review alto, passada geral de qualidad
 `W` = `.agy-sdlc/wt/<slug>/integracao` (branch `feat/<slug>`). `base` = `pr_base` do pipeline.
 
 ## Checklist (tudo com evidência)
-1. **Rubrica do reviewer.** Leia `specs/<slug>/rubrica-revisao.md`. Todo critério da SPEC está ok com evidência, e todo item da checklist (K1..Kn) está `feito`.
+1. **Plano e rubrica.** Conferir no plano.html que cada [x] tem evidência que se sustenta. Leia `specs/<slug>/rubrica-revisao.md`; todo critério da SPEC está ok com evidência, e todo item da checklist (K1..Kn) está `feito`.
 2. **Diff contra os donos e segredos.** Rode `git -C W diff --stat <base>...HEAD` e confira:
    - arquivo fora da tabela de donos da SPEC → reprova;
    - segredo, `innerHTML`/`eval` com texto do usuário, teste apagado ou enfraquecido, dependência nova não listada → reprova (`git -C W diff <base>...HEAD` nos arquivos suspeitos).
-3. **Verify você mesmo.** Rode o `verify.cmd` do `team.json` dentro de W. Precisa passar agora, não só no relatório. Se for longo, use Bash em background.
+3. **Verify você mesmo.** Rode `HUB verify <slug>` (reaproveita o verify do build quando o commit é o mesmo e a árvore está limpa; commit novo roda a suíte completa). Precisa passar agora, não só no relatório. Se for longo, use Bash em background.
 4. **Critérios contra o relatório do tester.** Abra `specs/<slug>/runs/e2e-<n>/tester/resultado.json`. Cada critério A1..An da SPEC tem que estar ok, com um "observado" coerente.
 5. **Docs.** `docs/progress.md` tem a entrada desta demanda, `docs/cronograma.md` existe e `docs/bugs.md` registra as reprovações que houve.
 6. **Escopo.** Nada do "Não fazer" foi feito, e nada do intent ficou de fora.
@@ -29,7 +29,7 @@ Não rode revisão de código extra (code-review alto, passada geral de qualidad
 O `approve` grava a ponta da branch, e a entrega só sai dela. Depois da revisão só pode ter entrado texto e imagem em `docs/`. Se `HUB entregar` disser "há commit novo depois da revisão", a demanda já voltou ao `review`: rode `HUB stage <slug>` e aprove de novo.
 
 ## Decisão
-- **Tudo ok:** grave `specs/<slug>/aprovacao.md` com uma linha por item do checklist (ok + evidência) e rode `HUB approve <slug> --rubrica specs/<slug>/aprovacao.md`.
+ - **Tudo ok:** grave `specs/<slug>/aprovacao.md` com uma linha por item do checklist (ok + evidência). Demanda com plano: rode `HUB approve <slug>`; se fornecer `--rubrica`, ela é anexada como nota. Demanda sem plano: rode `HUB approve <slug> --rubrica specs/<slug>/aprovacao.md`.
 - **Algo falhou:** grave os gaps `[{ "dono": "dev-N", "descricao": "o que corrigir e o que a SPEC pede", "evidencia": "arquivo:linha" }]` e rode `HUB reject <slug> --gaps <arq>`. A demanda volta ao build, com só os donos refazendo.
   - **Lição (opcional):** se a falha mostra uma regra geral do projeto que vale para as próximas demandas, use `{ "gaps": [...], "licoes": ["Toda rota nova valida o corpo com o esquema do módulo"] }`. Até 3, uma frase de até 300 caracteres cada, sem segredo. Achado desta entrega fica só nos gaps.
 - **Falha que não é de dev** (SPEC errada, escopo novo): corrija a SPEC ou a tarefa dentro do intent e rejeite com um gap `dono: "*"`. Se for escopo novo, é da lista fechada: pergunte ao dono.

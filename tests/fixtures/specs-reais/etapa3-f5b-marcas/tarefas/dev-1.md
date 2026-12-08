@@ -1,0 +1,1 @@
+Arquivos seus (só estes): plugin/hub/lib/policy.mjs (só a regra `plano-protegido`), plugin/hub/lib/plano.mjs, plugin/hub/lib/stages.mjs, plugin/hub/lib/prompts.mjs, plugin/hub/lib/resultado.mjs, tests/plano-marcas.test.mjs (novo)

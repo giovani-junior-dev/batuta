@@ -9,7 +9,7 @@ allowed-tools: Read, Write, Edit, Glob, Grep, AskUserQuestion
 Argumentos: `$ARGUMENTS`. O slug é a primeira palavra: kebab-case, `a-z0-9-`, no máximo 40 caracteres.
 
 1. Leia o que já existe para não perguntar o óbvio: README, `docs/progress.md`, `intent/` anteriores, e o código principal se for pequeno.
-2. **Entrevista curta.** Use AskUserQuestion, com no máximo 4 perguntas por rodada e 2 rodadas. Pergunte só o que muda o plano:
+2. **Entrevista curta.** Use AskUserQuestion, com no máximo 4 perguntas por rodada e 2 rodadas; conduza o grilling com `grilling` para esclarecer o pedido antes de fixar escopo. Pergunte só o que muda o plano:
    - qual é o resultado visível;
    - o que fica fora;
    - restrições de stack e dados;

@@ -1,12 +1,14 @@
 // agy falso: fala ACP por stdio como o `agy acp`, para testar o hub sem cota.
 // Cenário em FAKE_AGY_CENARIO (JSON): { "review": ["reprovado","aprovado"], "e2e": ["aprovado"],
 //   "lentes": { "seguranca": { "veredito", "gaps", "sugestoes" } }, "mudo_lente": { "testes": 2 } (sessões sem resultado),
-//   "cair_dev": 1 (cai na 1a chamada de dev), "sem_resultado_reviewer": true, "dono_gap": "dev-2",
+//   "cair_dev": 1 (cai na 1a chamada de dev), "correcao_em": "tests/c-{n}.test.mjs" (a correção do dev edita só este arquivo), "sem_resultado_reviewer": true, "dono_gap": "dev-2",
 //   "batedor": { "<area>": [achados] }, "batedor_achados": [achados], "batedor_notas": ["..."] }
 // Estado entre processos em FAKE_AGY_ESTADO (arquivo JSON com contadores).
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { contarFake, lerEstadoFake } from './estado-fake.mjs';
 import { dirname, join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 
 const cenario = process.env.FAKE_AGY_CENARIO ? JSON.parse(readFileSync(process.env.FAKE_AGY_CENARIO, 'utf8')) : {};
 const estadoArq = process.env.FAKE_AGY_ESTADO;
@@ -19,6 +21,11 @@ const ehOpencode = !!process.env.OPENCODE_CONFIG_CONTENT;
 if (estadoArq) contar(`pid:${process.pid}`);
 const IDS_AGY = ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-3.8-flash-low', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-high', 'gpt-oss-120b-medium'];
 const sessoes = new Map();
+// Histórico por sessionId, em arquivo (cada rodada é outro processo): papel, dono e o marcador da rodada 1. O session/load
+// devolve a memória: a conversa reaberta responde "lembro <marcador>". cenario.load_falha: o session/load recusa.
+const histArq = estadoArq ? `${estadoArq}.historico.json` : null;
+const lerHist = () => { try { return histArq && existsSync(histArq) ? JSON.parse(readFileSync(histArq, 'utf8')) : {}; } catch { return {}; } };
+const gravarHist = (sid, s) => { if (!histArq) return; const h = lerHist(); h[sid] = { papel: s.papel, n: s.n, wt: s.wt, lente: s.lente, marcador: s.marcador }; writeFileSync(histArq, JSON.stringify(h)); };
 let nextReq = 1000;
 const esperando = new Map();
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
@@ -34,7 +41,12 @@ const extrair = (txt, re) => (txt.match(re) || [])[1]?.trim();
 
 async function prompt(sid, texto) {
   const s = sessoes.get(sid);
-  const resultado = extrair(texto, /grave o arquivo abaixo[^\n]*\n([^\n]+)/i) || extrair(texto, /grave (?:AGORA )?o (?:arquivo|resultado) (?:em )?([^\s]+resultado\.json)/i) || s.resultado;
+  if (!s.marcador) s.marcador = `r1:${sid}:${texto.split('\n')[0].slice(0, 60)}`; // o que a rodada 1 disse
+  if (s.carregada) { update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `lembro ${s.marcador}\n` } }); contar(`memoria:${sid}`); }
+  if (/^Falta o resultado/m.test(texto) && estadoArq) contar('cobranca_entrega');
+  const servidorBatuta = s.mcps?.find((m) => m.name === 'batuta');
+  const envBatuta = Object.fromEntries((servidorBatuta?.env || []).map((x) => [x.name, x.value]));
+  const resultado = envBatuta.BATUTA_RUN_DIR ? join(envBatuta.BATUTA_RUN_DIR, 'resultado.json') : extrair(texto, /grave o arquivo abaixo[^\n]*\n([^\n]+)/i) || extrair(texto, /grave (?:AGORA )?o (?:arquivo|resultado) (?:em )?([^\s]+resultado\.json)/i) || s.resultado;
   if (resultado) s.resultado = resultado;
   // Cota dos modelos de terceiros no agy (Claude, GPT...): o Gemini segue respondendo. "antes_da_cota" grava um arquivo
   // na hora da cota (o dono mudando o team.json no meio do estágio).
@@ -59,6 +71,7 @@ async function prompt(sid, texto) {
 
   let papel = s.papel;
   if (/^# Tarefa de dev-(\d+)/m.test(texto)) { papel = 'dev'; s.n = extrair(texto, /^# Tarefa de dev-(\d+)/m); s.wt = extrair(texto, /seu worktree git\): ([^\n]+)/); }
+  else if (/^# Reprodução do bug/m.test(texto)) { papel = 'dev'; s.reprod = true; s.wt = extrair(texto, /seu worktree git\): ([^\n]+)/); s.n = (s.wt || '').match(/dev-(\d+)$/)?.[1] || '1'; }
   else if (/^# Revisão/m.test(texto)) {
     papel = 'reviewer';
     const nome = extrair(texto, /^# Revisão [(]lente: ([^)]+)[)]/m);
@@ -68,17 +81,37 @@ async function prompt(sid, texto) {
     if (cenario.sabotar_lente && s.lente === cenario.sabotar_lente) s.sabotar = true;
     if (cenario.opencode_quebrado && ehOpencode) { setTimeout(() => process.exit(3), 30); return new Promise(() => {}); }
   }
-  else if (/^# Teste end-to-end/m.test(texto)) { papel = 'tester'; s.mudo = !!cenario.sem_resultado_tester && contar('tester_sessao') <= cenario.sem_resultado_tester; }
+  else if (/^# Teste end-to-end/m.test(texto)) {
+    papel = 'tester'; s.mudo = !!cenario.sem_resultado_tester && contar('tester_sessao') <= cenario.sem_resultado_tester;
+    if (estadoArq) appendFileSync(`${estadoArq}.prompts_tester`, `${JSON.stringify(texto)}
+`);
+    // Queda do app durante o tester (F2b): o app falso (tests/app-falso.mjs) devolve 502 enquanto o arquivo existir.
+    // 'permanente' mantém a queda; 'volta' derruba só na 1a chamada e restaura antes de entregar.
+    if (cenario.app_flag && cenario.app_queda && contar('tester_app') === 1) {
+      writeFileSync(cenario.app_flag, cenario.app_queda === 'morre' ? 'morrer' : 'fora');
+      await new Promise((r) => setTimeout(r, 900));
+      if (cenario.app_queda === 'volta') { rmSync(cenario.app_flag, { force: true }); await new Promise((r) => setTimeout(r, 600)); }
+    }
+  }
   else if (/^# Documentação/m.test(texto)) { papel = 'document'; s.wt = extrair(texto, /Pasta \(integração\): ([^\n]+)/); }
   else if (/^# Batedor/m.test(texto)) { papel = 'batedor'; s.area = extrair(texto, /^# Batedor \(área: ([^)]+)\)/m); contar(`batedor:${s.area}`); }
   s.papel = papel;
+  gravarHist(sid, s);
+  if (cenario.travar && servidorBatuta) {
+    s.canalParado = abrirCanalParado(servidorBatuta);
+    return new Promise((resolve) => { s.liberarTravado = () => { try { s.canalParado.stdin.end(); } catch { /* já encerrou */ } resolve({ stopReason: 'cancelled' }); }; });
+  }
   // Tester que cai sempre (queda real do processo, também na retomada): infra que repete até max_repeticoes_infra.
   if (cenario.cair_tester && (papel === 'tester' || /queda técnica/.test(texto))) { setTimeout(() => process.exit(3), 30); return new Promise(() => {}); }
 
-  if (papel === 'dev' && /^# Tarefa de dev/m.test(texto)) {
+  if (papel === 'dev' && (/^# Tarefa de dev/m.test(texto) || /^A revisão reprovou/m.test(texto))) {
     const vez = contar(`dev-${s.n}`);
     if (cenario.cair_dev && vez === cenario.cair_dev && s.n === '1') { setTimeout(() => process.exit(3), 50); return new Promise(() => {}); }
-    const alvo = join(s.wt, `arquivo-dev-${s.n}.txt`);
+    // cenario.correcao_em: nas rodadas de correção (vez > 1) o dev edita este arquivo ("{n}" = número do dev) em vez do arquivo dele.
+    // dev_em_docs (F7): o dev falso só escreve documento, como numa demanda docs.
+    const nomePadrao = cenario.dev_em_docs ? `docs/arquivo-dev-${s.n}.md` : `arquivo-dev-${s.n}.txt`;
+    const alvo = cenario.correcao_em && vez > 1 ? join(s.wt, cenario.correcao_em.replace('{n}', s.n)) : join(s.wt, nomePadrao);
+    if ((cenario.correcao_em && vez > 1) || cenario.dev_em_docs) mkdirSync(dirname(alvo), { recursive: true });
     update(sid, { sessionUpdate: 'tool_call', toolCallId: `t${vez}`, name: 'write_file', kind: 'edit', title: `Write ${alvo}`, status: 'pending' });
     const r = await pedirPermissao(sid, { name: 'write_file', kind: 'edit', title: `File ${alvo}`, locations: [{ path: alvo }], rawInput: { Path: alvo } });
     if (r?.outcome?.optionId === 'allow') writeFileSync(alvo, `dev-${s.n} vez ${vez}\n`);
@@ -103,18 +136,31 @@ async function prompt(sid, texto) {
       update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ Individual quota reached. Resets in 2h0m0s.' } });
       return { stopReason: 'end_turn' };
     }
+    // F7: dev que corrige o bug (cenario.corrigir = [{ arquivo, conteudo }] por vez do dev-1; a última vale para as seguintes).
+    if (cenario.corrigir && s.n === '1') { const l = cenario.corrigir; const c = l[vez - 1] ?? l[l.length - 1]; if (c) { mkdirSync(dirname(join(s.wt, c.arquivo)), { recursive: true }); writeFileSync(join(s.wt, c.arquivo), c.conteudo); } }
     // Dev que deixa "para depois" na 1a vez (o hub tem que reprovar o build).
     if (cenario.todo_dev) writeFileSync(join(s.wt, `codigo-dev-${s.n}.js`), vez === 1 ? 'export const x = 1; // TODO terminar depois\n' : 'export const x = 1;\n');
     // Tenta um comando proibido: o hub tem que negar.
     await pedirPermissao(sid, { name: 'run_command', kind: 'execute', title: 'git push', rawInput: { CommandLine: 'git push origin main' } });
   }
 
+  // F7: estágio reproduzir. cenario.reproduzir = [{ arquivo, conteudo, comando, sem_chamar }] por tentativa (a última vale para as seguintes).
+  if (s.reprod && /^# Reprodução do bug/m.test(texto)) {
+    const vez = contar('reproduzir');
+    const lista = cenario.reproduzir || [];
+    const c = lista[vez - 1] ?? lista[lista.length - 1];
+    if (c?.arquivo && c.conteudo !== undefined) { mkdirSync(dirname(join(s.wt, c.arquivo)), { recursive: true }); writeFileSync(join(s.wt, c.arquivo), c.conteudo); }
+    if (c?.corrompe) writeFileSync(join(s.wt, c.corrompe.arquivo), c.corrompe.conteudo); // dev que mexe no código sem querer
+    if (c && !c.sem_chamar && servidorBatuta) await entregarPeloCanal(sid, servidorBatuta, 'reportar_reproducao', cenario, null, { teste: c.teste ?? c.arquivo, comando: c.comando });
+  }
   if (cenario.demora_lente_ms?.[s.lente]) await new Promise((r) => setTimeout(r, cenario.demora_lente_ms[s.lente]));
   if (cenario.demora_dev_ms && papel === 'dev' && /^# Tarefa de dev/m.test(texto)) await new Promise((r) => setTimeout(r, cenario.demora_dev_ms));
   const pular = (papel === 'reviewer' && cenario.sem_resultado_reviewer && (cenario.sem_resultado_tudo || !/Falta o resultado/.test(texto))) || (['tester', 'dev'].includes(papel) && s.mudo) || (papel === 'reviewer' && s.lente && s.mudo) || (papel === 'dev' && cenario.mudo_dev);
-  if (resultado && !pular) {
+  if (!pular && (resultado || ['resposta', 'canal', 'bloqueio', 'nenhuma'].includes(cenario.entrega))) {
     let r = { papel, status: 'ok', resumo: `fake ${papel}` };
     if (papel === 'dev') r = { ...r, arquivos: [`arquivo-dev-${s.n}.txt`], testes: { comando: 'fake', passou: true, saida: 'ok' } };
+    // Rodada de correção (F4): o dev responde por item do prompt ("- K1 (arquivo:linha) — ...").
+    if (papel === 'dev' && /^A revisão reprovou/m.test(texto)) r.itens = [...texto.matchAll(/^- ([A-Z]\d+) \(/gm)].map((m) => ({ id: m[1], feito: true, onde: `arquivo-dev-${s.n}.txt:1` }));
     if (papel === 'dev' && cenario.bloquear_dev2_vezes && s.n === '2' && lerEstado()['dev-2'] <= cenario.bloquear_dev2_vezes) r = { papel, status: 'bloqueado', resumo: 'contradição', bloqueio: 'tarefa contradiz a SPEC' };
     if (papel === 'reviewer' && s.lente) r = { ...r, lente: s.lente, veredito: 'aprovado', gaps: [], sugestoes: [], ...(cenario.lentes?.[s.lente] || {}) };
     // Resultado da lente por rodada: o i-ésimo prompt daquela lente usa o i-ésimo (ou o último).
@@ -136,9 +182,21 @@ async function prompt(sid, texto) {
         writeFileSync(join(pw, 'video-1.webm'), 'webm-falso');
         writeFileSync(join(pw, 'traces', 'trace-1.trace'), '{"type":"context-options"}');
         writeFileSync(join(pw, 'traces', 'resources', 'a.png'), 'png');
+        // G6: o Playwright grava a URL aberta (com o token) em snapshot, trace, console e vídeo. cenario.pw_com_texto: o texto a gravar.
+        if (cenario.pw_com_texto) {
+          writeFileSync(join(pw, 'page.yml'), `- url: ${cenario.pw_com_texto}
+`);
+          writeFileSync(join(pw, 'console-1.log'), `[LOG] navegou para ${cenario.pw_com_texto}
+`);
+          writeFileSync(join(pw, 'traces', 'trace-1.trace'), JSON.stringify({ type: 'before', url: cenario.pw_com_texto }));
+          writeFileSync(join(pw, 'video-1.webm'), Buffer.concat([Buffer.from([0, 1, 2, 3]), Buffer.from(cenario.pw_com_texto)]));
+        }
       }
       const v = (cenario.e2e || ['aprovado'])[contar('e2e') - 1] || 'aprovado';
-      r = { ...r, veredito: v, placar: v === 'aprovado' ? '3/3' : '2/3', criterios: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', observado: 'fake' }], gaps: v === 'aprovado' ? [] : [{ dono: 'dev-1', descricao: 'A1 falhou', passos: 'abrir' }], console_erros: [], ...(cenario.licoes_tester ? { licoes: cenario.licoes_tester } : {}) };
+      // cenario.criterios_e2e: ids que o tester devolve (padrão só A1); cenario.falha_e2e: quais falham quando reprova (padrão o primeiro).
+      const ids = cenario.criterios_e2e || ['A1'];
+      const falham = v === 'aprovado' ? [] : (cenario.falha_e2e || ids.slice(0, 1));
+      r = { ...r, veredito: v, placar: v === 'aprovado' ? '3/3' : '2/3', criterios: ids.map((id) => ({ id, status: falham.includes(id) ? 'falha' : 'ok', observado: cenario.observado_tester || 'fake' })), gaps: v === 'aprovado' ? [] : [{ dono: 'dev-1', descricao: `${falham[0]} falhou`, passos: 'abrir' }], console_erros: [], ...(cenario.licoes_tester ? { licoes: cenario.licoes_tester } : {}) };
     }
     // Batedor: achados por área (cenario.batedor[area]) ou os mesmos em toda área (cenario.batedor_achados).
     if (papel === 'batedor') r = { ...r, area: s.area, achados: cenario.batedor?.[s.area] ?? cenario.batedor_achados ?? [], notas: cenario.batedor_notas || [] };
@@ -162,13 +220,68 @@ async function prompt(sid, texto) {
       update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: cenario.recusa_reviewer === 'bloco' ? `${fala}\n\n${cerca}json\n${JSON.stringify(r, null, 2)}\n${cerca}\n` : fala } });
       return { stopReason: 'end_turn' };
     }
-    mkdirSync(dirname(resultado), { recursive: true });
-    writeFileSync(resultado, JSON.stringify(r));
+    if (cenario.entrega === 'canal' || cenario.entrega === 'bloqueio') {
+      const bloqueioAmbiente = papel === 'tester' && (cenario.bloqueio_ambiente_tester || cenario.bloqueio_spec_tester);
+      await entregarPeloCanal(sid, servidorBatuta, cenario.entrega === 'bloqueio' || bloqueioAmbiente ? 'reportar_bloqueio' : 'entregar_resultado', cenario, r, bloqueioAmbiente ? (cenario.bloqueio_spec_tester ? { motivo: 'critério A1 contradiz a SPEC', tipo: 'spec' } : { motivo: 'app fora do ar: EADDRINUSE', tipo: 'ambiente' }) : null);
+    } else if (cenario.entrega === 'resposta') {
+      update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `\n\`\`\`json\n${JSON.stringify(r)}\n\`\`\`\n` } });
+    } else if (cenario.entrega !== 'nenhuma' && resultado) {
+      mkdirSync(dirname(resultado), { recursive: true });
+      writeFileSync(resultado, JSON.stringify(r));
+    }
     // Disco que falha no hub: o sessao.json vira pasta, e gravar o fim da sessão quebra.
-    if (s.sabotar) { rmSync(join(dirname(resultado), 'sessao.json'), { force: true }); mkdirSync(join(dirname(resultado), 'sessao.json', 'x'), { recursive: true }); setTimeout(() => {}, 600000); }
+    if (s.sabotar && resultado) { rmSync(join(dirname(resultado), 'sessao.json'), { force: true }); mkdirSync(join(dirname(resultado), 'sessao.json', 'x'), { recursive: true }); setTimeout(() => {}, 600000); }
   }
   update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'feito.' } });
   return { stopReason: 'end_turn' };
+}
+
+function abrirCanalParado(server) {
+  const env = Object.fromEntries((server.env || []).map((x) => [x.name, x.value]));
+  const proc = spawn(server.command, server.args || [], { cwd: env.BATUTA_CWD, env: { ...process.env, ...env }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+  const msg = (id, method, params = {}) => `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`;
+  proc.stdin.write(msg(1, 'initialize', { protocolVersion: '2025-06-18' }) + msg(2, 'tools/list'));
+  if (estadoArq) {
+    contar('canal_pid');
+    appendFileSync(`${estadoArq}.canal_pids`, `${proc.pid}\n`);
+  }
+  return proc;
+}
+
+async function entregarPeloCanal(sid, server, nome, config, resultado, argsBloqueio = null) {
+  if (!server) return;
+  const env = Object.fromEntries((server.env || []).map((x) => [x.name, x.value]));
+  const proc = spawn(server.command, server.args || [], { cwd: env.BATUTA_CWD, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  if (estadoArq) contar('canal_pid');
+  if (estadoArq) appendFileSync(`${estadoArq}.canal_pids`, `${proc.pid}\n`);
+  let id = 0;
+  const pendentes = new Map();
+  const rl = createInterface({ input: proc.stdout });
+  rl.on('line', (line) => { try { const m = JSON.parse(line); const resolve = pendentes.get(m.id); if (resolve) { pendentes.delete(m.id); resolve(m.result); } } catch { /* ignora */ } });
+  const call = (method, params) => new Promise((resolve, reject) => {
+    const n = ++id;
+    pendentes.set(n, resolve);
+    proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: n, method, params })}\n`);
+    setTimeout(() => { if (pendentes.delete(n)) reject(new Error(`timeout MCP ${method}`)); }, 5000).unref();
+  });
+  try {
+    await call('initialize', { protocolVersion: '2025-06-18' });
+    await call('tools/list', {});
+    update(sid, { sessionUpdate: 'tool_call', toolCallId: 'canal', name: nome, kind: 'other', title: nome, status: 'pending' });
+    let args = nome === 'reportar_bloqueio' ? (argsBloqueio || { motivo: 'falta X', tipo: 'spec' }) : nome === 'reportar_reproducao' ? argsBloqueio : { resultado };
+    if (config.entrega_invalida_primeiro && nome === 'entregar_resultado') {
+      const erro = await call('tools/call', { name: nome, arguments: { resultado: { papel: resultado.papel, resumo: resultado.resumo } } });
+      contar('erro_canal');
+      const t = erro.content?.[0]?.text || '';
+      writeFileSync(`${estadoArq}.ultimo_erro_canal`, t);
+    }
+    const retorno = await call('tools/call', { name: nome, arguments: args });
+    if (retorno.isError) throw new Error(retorno.content?.[0]?.text || 'erro do canal');
+    update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'canal', name: nome, status: 'completed' });
+  } finally {
+    rl.close(); proc.stdin.end();
+    setTimeout(() => { try { proc.kill(); } catch { /* já saiu */ } }, 200).unref();
+  }
 }
 
 let buf = '';
@@ -184,8 +297,9 @@ process.stdin.on('data', async (d) => {
     const responder = (result) => out({ jsonrpc: '2.0', id: m.id, result });
     if (m.method === 'initialize') responder({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
     else if (m.method === 'session/new' && cenario.demora_abrir_ms && !m.adiado) { m.adiado = true; setTimeout(() => process.stdin.emit('data', Buffer.from(JSON.stringify(m) + '\n')), cenario.demora_abrir_ms); }
-    else if (m.method === 'session/new') {
-      const sid = `fake-${Math.random().toString(36).slice(2, 10)}`; sessoes.set(sid, { cwd: m.params.cwd });
+      else if (m.method === 'session/new') {
+      const sid = `fake-${Math.random().toString(36).slice(2, 10)}`; sessoes.set(sid, { cwd: m.params.cwd, mcps: m.params.mcpServers || [] });
+      if (estadoArq && (m.params.mcpServers || []).some((x) => x.name === 'batuta')) contar('canal_na_sessao');
       // agy: o esforço vem no fim do id do modelo; OpenCode: a lista de modelos não traz níveis.
       // sem_modelo_padrao: o agy não diz o modelo padrão (sem models no session/new).
       responder(ehOpencode || cenario.sem_modelo_padrao ? { sessionId: sid } : { sessionId: sid, models: { currentModelId: 'gemini-4-neon-high', availableModels: IDS_AGY.map((modelId) => ({ modelId })) } });
@@ -194,9 +308,15 @@ process.stdin.on('data', async (d) => {
       contar(`${m.params.configId}:${m.params.value}`);
       responder({ configOptions: [{ id: m.params.configId, currentValue: m.params.value }] });
     }
-    else if (m.method === 'session/load') { sessoes.set(m.params.sessionId, { cwd: m.params.cwd, ...(sessoes.get(m.params.sessionId) || {}) }); responder({}); }
+    else if (m.method === 'session/load' && cenario.load_falha) { contar('load_falha'); out({ jsonrpc: '2.0', id: m.id, error: { code: -32002, message: 'sessao nao encontrada' } }); }
+    else if (m.method === 'session/load') {
+      const antiga = lerHist()[m.params.sessionId];
+      contar('load');
+      sessoes.set(m.params.sessionId, { cwd: m.params.cwd, mcps: m.params.mcpServers || [], ...(antiga || {}), ...(sessoes.get(m.params.sessionId) || {}), ...(antiga ? { carregada: true } : {}) });
+      responder({});
+    }
     else if (m.method === 'session/prompt') { prompt(m.params.sessionId, m.params.prompt.map((p) => p.text).join('\n')).then(responder); }
-    else if (m.method === 'session/cancel') { /* notificação */ }
+    else if (m.method === 'session/cancel') { sessoes.get(m.params.sessionId)?.liberarTravado?.(); }
     // set_model recusado (só o agy): a sessão segue no modelo padrão do ACP (currentModelId do session/new).
     else if (m.method === 'session/set_model' && cenario.set_model_falha && !ehOpencode) out({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `modelo desconhecido: ${m.params.modelId}` } });
     else if (m.method === 'session/set_model') {

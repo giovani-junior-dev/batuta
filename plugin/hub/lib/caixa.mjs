@@ -104,8 +104,16 @@ function pedidoNavegador(repo) {
 }
 
 function paradas(repo, agora, ctx) {
-  return ctx.demandas().filter((d) => (d.estado === 'bloqueado' && !d.revisao_teto) || d.estado === 'esgotado')
+  return ctx.demandas().filter((d) => (d.estado === 'bloqueado' && !d.revisao_teto && !/^infra esgotada:/.test(d.motivo || '')) || d.estado === 'esgotado')
     .map((d) => ({ tipo: d.estado === 'bloqueado' ? 'bloqueada' : 'esgotada', gravidade: 'alta', slug: d.slug, marca: d.atualizado || '', titulo: d.motivo || '', desde: d.atualizado }));
+}
+
+function infraEsgotada(repo, agora, ctx) {
+  const demandas = new Map(ctx.demandas().filter((d) => d.estado === 'bloqueado' && /^infra esgotada:/.test(d.motivo || '')).map((d) => [d.slug, d]));
+  if (!demandas.size) return [];
+  return cacheado(join(repo, '.agy-sdlc', 'alertas.jsonl'), (f) => lerJsonl(f).filter((a) => a.codigo === 'infra_esgotada'), []).filter((a) => demandas.has(a.slug)).map((a) => ({
+    tipo: 'vigia', gravidade: 'alta', slug: a.slug, marca: a.t || demandas.get(a.slug).atualizado || '', titulo: 'infra_esgotada', detalhe: a.detalhe || demandas.get(a.slug).motivo, desde: a.t || demandas.get(a.slug).atualizado, link: '',
+  }));
 }
 
 // Teto de rodadas de revisão: a demanda parou com a checklist aberta; o detalhe lista os itens para o dono decidir.
@@ -223,7 +231,7 @@ function demandasCacheadas(repo) {
   return lista;
 }
 
-const BASE = [pedidoNavegador, paradas, tetoRevisao, rodadasEmSerie, alertasAbertos, avisosDeMotor, doDono, vigia];
+const BASE = [pedidoNavegador, paradas, infraEsgotada, tetoRevisao, rodadasEmSerie, alertasAbertos, avisosDeMotor, doDono, vigia];
 const fontes = [];
 
 /** Soma uma fonte: fn(repo, agora, ctx) => [{ tipo, gravidade, slug?, marca, titulo, detalhe?, desde?, link? }]. Devolve quem tira. */

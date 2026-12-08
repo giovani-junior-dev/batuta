@@ -206,15 +206,16 @@ export function opencodeBin() {
  * OpenCode: sem --agent no ACP (a persona vai no prompt) e com permissões em "perguntar", para a política do hub decidir.
  */
 export function acpDe(motor, persona, servidor = null) {
+  const envAgente = { CI: 'true', npm_config_yes: 'true' };
   if (motor === 'opencode') {
     // A SPEC e o resultado.json ficam no repo principal, fora do worktree: a política do hub libera só o que é do papel.
-    const env = envOpencodeTime();
+    const env = { ...envOpencodeTime(), ...envAgente };
     const args = [];
     // Com servidor: a mesma sessão fica exposta em 127.0.0.1, com senha (sem ela o servidor responde 401).
     if (servidor) { args.push('--port', String(servidor.porta), '--hostname', '127.0.0.1'); env.OPENCODE_SERVER_PASSWORD = servidor.senha; }
     return { cmd: [...opencodeBin(), 'acp'], args, env };
   }
-  return { cmd: [...agyBin(), 'acp'], args: ['--agent', persona], env: {} };
+  return { cmd: [...agyBin(), 'acp'], args: ['--agent', persona], env: envAgente };
 }
 
 /**

@@ -5,11 +5,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { foraDeDocs, git, head } from './git.mjs';
+import { ehSpecAprovada, foraDeDocs, git, head } from './git.mjs';
 import { PROTEGIDAS } from './ausente.mjs';
 import { raizWorktrees } from './worktrees.mjs';
 import { mascarar } from './mascarar.mjs';
 import { arqRubrica } from './rodadas.mjs';
+import { traduzirErroGit } from './erros-git.mjs';
 
 export const SEM_REVISAO = 'há commit novo depois da revisão';
 /** A falha é de código que ninguém revisou? (a demanda volta ao review em vez de ficar presa) */
@@ -30,7 +31,9 @@ export function commitsDaBranch(repo, p) {
   const ponta = pontaDe(repo, p);
   const revisado = revisaoValida(p)?.commit_revisado || null;
   const aprovado = p.commit_aprovado || null;
-  return { ponta, fora: ponta && revisado ? foraDeDocs(repo, revisado, aprovado || ponta) : [] };
+  const permitidaSpec = ehSpecAprovada(repo, p.slug);
+  const fora = ponta && revisado ? foraDeDocs(repo, revisado, aprovado || ponta).filter((arquivo) => !permitidaSpec(arquivo)) : [];
+  return { ponta, fora };
 }
 
 export const TOCA_PROTEGIDO = 'toca área protegida: só o dono entrega';
@@ -92,23 +95,30 @@ export function abrirPr(repo, p, base) {
 export function mergear(repo, p, base, sha) {
   const remoto = git(repo, ['remote', 'get-url', 'origin'], { permitirFalha: true });
   if (remoto && /github\.com/i.test(remoto) && temGh()) {
-    if (!gh(['pr', 'merge', '--help'], repo).includes('--match-head-commit')) throw new Error('o gh instalado não tem "pr merge --match-head-commit": atualize o gh; sem isso a PR poderia levar um commit que ninguém conferiu');
-    git(repo, ['push', '-q', 'origin', `${sha}:refs/heads/${p.branch}`]);
-    let pr = null;
-    try { pr = JSON.parse(gh(['pr', 'view', p.branch, '--json', 'number,url,state,baseRefName'], repo)); } catch { pr = null; }
-    if (pr?.state === 'OPEN' && pr.baseRefName !== base) throw new Error(`a PR aberta ${pr.url} vai para ${pr.baseRefName}, e a entrega é em ${base}: feche-a ou troque a base dela`);
-    if (!pr || pr.state !== 'OPEN') pr = abrirPr(repo, p, base);
-    // O GitHub leva alguns segundos para mostrar o push: espera a cabeça certa, e nunca junta outra.
-    let estado;
-    for (let i = 0; i < 4; i++) {
-      estado = JSON.parse(gh(['pr', 'view', String(pr.number), '--json', 'mergeable,headRefOid'], repo));
-      if (estado.headRefOid === sha) break;
-      if (i < 3) dormir(1500);
+    try {
+      if (!gh(['pr', 'merge', '--help'], repo).includes('--match-head-commit')) throw new Error('o gh instalado não tem "pr merge --match-head-commit": atualize o gh; sem isso a PR poderia levar um commit que ninguém conferiu');
+      git(repo, ['push', '-q', 'origin', `${sha}:refs/heads/${p.branch}`]);
+      let pr = null;
+      try { pr = JSON.parse(gh(['pr', 'view', p.branch, '--json', 'number,url,state,baseRefName'], repo)); } catch { pr = null; }
+      if (pr?.state === 'OPEN' && pr.baseRefName !== base) throw new Error(`a PR aberta ${pr.url} vai para ${pr.baseRefName}, e a entrega é em ${base}: feche-a ou troque a base dela`);
+      if (!pr || pr.state !== 'OPEN') pr = abrirPr(repo, p, base);
+      // O GitHub leva alguns segundos para mostrar o push: espera a cabeça certa, e nunca junta outra.
+      let estado;
+      for (let i = 0; i < 4; i++) {
+        estado = JSON.parse(gh(['pr', 'view', String(pr.number), '--json', 'mergeable,headRefOid'], repo));
+        if (estado.headRefOid === sha) break;
+        if (i < 3) dormir(1500);
+      }
+      if (estado.headRefOid !== sha) throw new Error(`a cabeça da PR ${pr.url} (${String(estado.headRefOid).slice(0, 8)}) não é o commit conferido (${sha.slice(0, 8)}): não faço o merge`);
+      if (estado.mergeable === 'CONFLICTING') throw new Error(`a PR ${pr.url} tem conflito com ${base}: precisa de correção antes do merge`);
+      gh(['pr', 'merge', String(pr.number), '--merge', '--match-head-commit', sha], repo);
+      const atualizacao = atualizarBaseLocal(repo, base);
+      return { via: 'github', pr: pr.url, commit: null, ...atualizacao };
+    } catch (e) {
+      const traduzido = traduzirErroGit(e.stderr || e.message);
+      if (traduzido) throw new Error(traduzido);
+      throw e;
     }
-    if (estado.headRefOid !== sha) throw new Error(`a cabeça da PR ${pr.url} (${String(estado.headRefOid).slice(0, 8)}) não é o commit conferido (${sha.slice(0, 8)}): não faço o merge`);
-    if (estado.mergeable === 'CONFLICTING') throw new Error(`a PR ${pr.url} tem conflito com ${base}: precisa de correção antes do merge`);
-    gh(['pr', 'merge', String(pr.number), '--merge', '--match-head-commit', sha], repo);
-    return { via: 'github', pr: pr.url, commit: null };
   }
 
   // Sem GitHub: merge local. Se a base está aberta em algum worktree, faz lá (precisa estar limpo);
@@ -132,6 +142,24 @@ export function mergear(repo, p, base, sha) {
   } finally {
     if (temporario) git(repo, ['worktree', 'remove', '--force', temporario], { permitirFalha: true });
   }
+}
+
+/** Atualiza a referência local da base depois do merge remoto, sem interferir em alterações do usuário. */
+function atualizarBaseLocal(repo, base) {
+  const aviso = (motivo) => ({ base_local: 'nao_atualizada', aviso_base: motivo.slice(0, 240) });
+  try {
+    git(repo, ['fetch', '-q', 'origin', base]);
+    const linhas = (git(repo, ['worktree', 'list', '--porcelain']) || '').split(/\r?\n/);
+    let wt = null;
+    for (let i = 0; i < linhas.length; i++) if (linhas[i] === `branch refs/heads/${base}`) wt = linhas.slice(0, i).reverse().find((l) => l.startsWith('worktree '))?.slice(9);
+    if (wt) {
+      if (git(wt, ['status', '--porcelain', '--untracked-files=all'])) return aviso(`base ${base} aberta com alterações locais`);
+      git(wt, ['merge', '--ff-only', '-q', `origin/${base}`]);
+    } else {
+      git(repo, ['fetch', '-q', 'origin', `${base}:${base}`]);
+    }
+    return { base_local: 'atualizada' };
+  } catch (e) { return aviso(String(e.stderr || e.message || 'falha ao atualizar a base local').trim()); }
 }
 
 // Saída crua (o patch tem de voltar igual), sem depender da configuração de diff do usuário.
@@ -184,17 +212,18 @@ function desfazerMerge(wt, antes, copia) {
  * sozinhas podem quebrar juntas (cupom em item em promoção): só a integração com a base de agora mostra isso.
  * Devolve { status: 'em_dia'|'atualizado'|'conflito'|'falhou'|'timeout'|'sobra', conflitos?, saida?, motivo? }.
  * 'sobra': há mudança não commitada que não deu para guardar; nada foi descartado nem juntado.
+ * 'em_dia' traz `reaproveitado: true` quando `reaproveitavel(wt)` diz que a ponta é a que já passou no verify completo.
  * 'atualizado' traz `commit`, o merge que o hub criou (pais: a ponta conferida e a base). 'intruso': a ponta não era a
  * conferida (`esperado`) ou mudou durante o verify.
  */
-export function atualizarComBase(wt, base, verificar, copia = null, esperado = null) {
+export function atualizarComBase(wt, base, verificar, copia = null, esperado = null, reaproveitavel = null) {
   const antes = head(wt);
   if (esperado && antes !== esperado) return { status: 'intruso' };
   const temRemote = (git(wt, ['remote'], { permitirFalha: true }) || '').split('\n').includes('origin');
   if (temRemote) git(wt, ['fetch', '-q', 'origin', base], { permitirFalha: true });
   const ref = temRemote && git(wt, ['rev-parse', '--verify', '-q', `origin/${base}`], { permitirFalha: true }) ? `origin/${base}` : base;
   const commitBase = git(wt, ['rev-parse', '--verify', `${ref}^{commit}`]);
-  if (git(wt, ['merge-base', '--is-ancestor', commitBase, 'HEAD'], { permitirFalha: true }) !== null) return { status: 'em_dia' };
+  if (git(wt, ['merge-base', '--is-ancestor', commitBase, 'HEAD'], { permitirFalha: true }) !== null) return reaproveitavel?.(wt) ? { status: 'em_dia', reaproveitado: true } : { status: 'em_dia' };
   try { guardarSobra(wt, copia); } catch (e) { return { status: 'sobra', motivo: String(e.stderr || e.message).trim().slice(0, 400) }; }
   let recusa = null;
   try { execFileSync('git', ['-c', 'user.name=agy-sdlc', '-c', 'user.email=agy-sdlc@local', 'merge', '--no-ff', '--no-edit', '-q', '-m', `merge ${base} na demanda (agy-sdlc)`, commitBase], { cwd: wt, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); } catch (e) { recusa = String(e.stderr || e.message); }

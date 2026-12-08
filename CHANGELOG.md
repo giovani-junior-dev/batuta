@@ -2,6 +2,98 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.50.1] - 2026-12-08
+
+### Corrigido
+- Os testes que conferiam SPECs reais agora leem cópias mínimas em `tests/fixtures`. Com isso, a suíte fica verde também no repositório público.
+
+## [0.50.0] - 2026-12-08
+
+### Adicionado
+- **O dev corrige com memória (F4).** A rodada de correção reabre a conversa do dev e do reviewer da rodada anterior, cada um só com os próprios itens. Nenhum processo fica vivo entre a entrega e o veredito.
+- **Marcas no plano (F5b).**
+  - O hub marca cada caixa do `plano.html` com a evidência: arquivo:linha, run ou comando.
+  - Uma demanda grande anda fase por fase.
+  - O plano fica protegido: o `approve` recusa um plano alterado fora do hub.
+  - O Estúdio ganha um botão "Plano", que abre o plano isolado.
+- **Volta seletiva (F6).** Depois de uma correção, a esteira repete só os estágios que o diff pode ter afetado. Os outros ficam presos ao commit que aprovaram. Na dúvida, repete.
+- **Tipos de demanda (F7).**
+  - Um bug só passa com prova do hub de que o teste falhava antes e passa depois.
+  - Uma demanda de documentação não sobe o app.
+  - A opção `e2e.navegador_visivel` mostra o navegador do tester no desktop.
+  - O tester testa o próprio Estúdio com token, numa instância só de leitura.
+- **Laço no hub (F8).** Com `laco: hub`, o hub roda o próximo estágio sozinho e só acorda o orquestrador quando há uma decisão a tomar.
+- **Vagas (F9).** Várias demandas andam ao mesmo tempo quando os arquivos não se cruzam (`max_demandas`, `max_agentes`). Terminar tem prioridade sobre começar.
+
+### Corrigido
+- O hub espera o processo do agente sair de verdade ao encerrar, sem deixar processo órfão.
+- Um bloqueio de ambiente no review retoma sem sondar o app.
+- Erro de infraestrutura não conta mais como erro de ambiente.
+- Agentes não conseguem rodar o hub nem escrever nos arquivos de estado da demanda pelo shell.
+
+## [0.49.0] - 2026-12-07
+
+### Adicionado
+- **Ambiente não é defeito.** Falha de ambiente (app caiu, cota, rede) vira `aguardando_infra`: o hub retoma sozinho com teto (`infra.max_retomadas`, `infra.max_sondas`) e alerta ao esgotar, sem gastar rodada de código. O e2e vigia o app (sentinela), sobe de novo o app que morreu e avisa o tester com a hora da queda. Novo `agy-hub saude`.
+- **Plano vira rubrica (F5a).** `agy-hub plano` lê o plano HTML (fases, itens, evidência por item) e gera SPEC e tarefas; o plano fica protegido e o status das fases acompanha a esteira.
+- **Verify mais rápido sem perder garantia.** O verify do dev roda só os testes afetados (por import e por citação de caminho; na dúvida, roda mais); a suíte completa roda sempre na integração; aprovação, entrega e base reaproveitam o verify quando o commit é o mesmo e a árvore está limpa. Testes lentos marcados com `[estúdio real]`. Métrica `verify_por_estagio`.
+- `.gitattributes` com `merge=union` para os docs de histórico, sem conflito entre demandas em paralelo.
+
+### Corrigido
+- Reviewer que reprova com gaps e marca `bloqueado` vira reprovação com checklist, não agente bloqueado.
+- O dev só commita os arquivos da lista da tarefa (vale no índice, em renomeação e com anotação entre parênteses); falha em arquivo de outro dono não é bloqueio do dev.
+- Shell do tester por lista de permissão: escrita só na `tmp` do run, git só leitura, sem `~`, `cd`, expansões nem ferramentas que escrevem.
+- Checagem de saúde só em localhost e sem seguir redirect.
+
+## [0.48.0] - 2026-12-07
+
+### Adicionado
+- **Worktree livre para o dev.** Nova ferramenta `remover_arquivos` no canal do hub (só para o dev, dentro do próprio worktree, item a item com nova conferência); `curl`/`wget` liberados só para a rede local, sem gravar fora do worktree; `docker compose` só com `team.json → docker: true`; criar link (`mklink`, `ln -s`, junction) é negado a todo agente; sessões rodam com `CI=true` e `npm_config_yes=true`.
+
+### Corrigido
+- **Refazer não joga trabalho fora.** Só refaz com reprovações sem convergência (a checklist que encolhe nunca refaz) e volta à ponta atual da base, preservando o que a revisão aprovou e merges da base.
+- **Contador de ambiente** só conta falha (fail/erro) e zera quando o estágio passa.
+- **e2e por linha de comando:** o tester ganha a pasta `runDir/tmp`; critério não executado por ambiente não vira falha de código nem volta ao build.
+- **Revisão contra a base remota** (`origin/<base>`), e o `entregar` atualiza a base local depois do merge no GitHub.
+- **Botão "Entregar como dono"** do Estúdio funciona (sem `confirm()`), mostra o resultado e registra evento.
+- **Falta de credencial do git** no `entregar` vira instrução: `gh auth setup-git`.
+
+## [0.47.0] - 2026-12-07
+
+### Adicionado
+- **Canal de entrega do hub.** O agente entrega o resultado chamando a ferramenta `entregar_resultado` de um servidor MCP do hub (`batuta`), em vez de gravar um arquivo fora da pasta dele. O hub valida na hora e devolve o erro ao próprio agente, que corrige no mesmo turno; regra de projeto, hook ou .gitignore deixam de barrar a entrega. `reportar_bloqueio` registra o motivo e o tipo (spec, ambiente, acesso).
+- Vale para toda sessão ACP (agy e OpenCode) e para a TUI do agy. Ordem de leitura: canal → bloco json da resposta → arquivo. Chave `team.json → canal` (padrão ligado). Métricas contam entregas por via e motor.
+
+### Corrigido
+- Resumo do dia do batedor mede a idade pela data, não pela hora do arquivo (o teste quebrava sozinho com a virada do dia).
+
+## [0.46.1] - 2026-12-05
+
+### Corrigido
+- **Ambiente não gasta tentativa.** Verify cujas falhas passam isoladas vira "verify instável" e o build segue; repetição de infra, agente sem resultado e permissão negada pela política não contam para `max_tentativas_build` (limite próprio `max_tentativas_ambiente`, padrão 5, que bloqueia, nunca esgota). A primeira reprovação da revisão sempre volta aos devs com a checklist.
+- **Gap de verify com nome.** O gap e o motivo trazem até 5 testes que falharam (nome, primeira linha do erro e arquivo); o thrash compara esses nomes.
+- **Verify e app do e2e sem as variáveis do Estúdio** (`AGY_SDLC_DENTRO_ESTUDIO` e afins), que faziam testes de hook falharem só dentro da esteira.
+- **Entrega não volta ao build por teste instável:** reverifica isolados só os arquivos que falharam; passou, segue e registra.
+- **Orientação para todos:** `specs/<slug>/orientacao.md` chega também ao tester, ao reviewer e ao document; o tester sabe que curl/wget são negados e que deve usar o Playwright.
+- **Emenda da SPEC entra na branch:** o approve leva SPEC, tarefas e orientação atuais para o commit final.
+- **Testes sem corrida de porta:** servidores de teste escutam na porta 0 (nem corrida entre suítes nem faixa reservada do Windows).
+- `adopt` ignora `.agy-sdlc/team-origem.json` e `.agy-sdlc/autonomia.json`; `planejar-spec` exige listar os consumidores quando a SPEC muda um contrato de saída.
+
+## [0.46.0] - 2026-12-05
+
+### Adicionado
+- **planf3 no próprio plugin** (`agy-sdlc:planf3`, MIT, crédito a disler/planf3). Em projeto adotado, o plano vive em `docs/planos/<slug>/plano.html`; `agy-hub plano caminho <slug>` devolve o mesmo caminho. Imagens desligadas por padrão (`team.json → planos.imagens: false`); a skill nunca marca caixa, quem executa é o time.
+- **Skills do Matt Pocock obrigatórias.** O `doctor` exige `mattpocock-skills` e a planf3; `doctor --fix` instala o plugin oficial. Aviso quando há outra planf3 solta em `~/.claude/skills`.
+- **`adopt` prepara a documentação dos agentes:** `docs/planos/`, `docs/adr/`, `docs/agents/issue-tracker.md`, `docs/agents/domain.md` e o bloco `## Agent skills` no `CLAUDE.md` ou `AGENTS.md`, mostrando o rascunho antes. O "Novo projeto" do portal leva tudo no commit da adoção.
+- **Orquestrador engenheiro e arquiteto:** a persona ganhou "Como você decide" (menor mudança, fatias verticais, prova antes de opinião, parar no critério, bloqueio × melhoria, ADR curto) e "Gatilhos de skill" (grilling, domain-modeling, codebase-design, research, prototype, diagnosing-bugs, writing-for-agents, code-review, planf3).
+- **Lado agy:** `tdd` com um teste por vez e fatia vertical; nova `reproduzir-bug` (teste que falha antes da correção); `revisar-spec` com os eixos padrões do projeto e conformidade com a spec.
+
+## [0.45.2] - 2026-12-05
+
+### Corrigido
+- **Devs no OpenCode voltam a gravar arquivos.** O OpenCode 1.19 manda o caminho do arquivo relativo à pasta do agente; o hub o resolvia contra a raiz do repositório e negava toda escrita do dev ("escrita fora da área do papel"). Agora o caminho relativo resolve contra a pasta de trabalho da sessão; o que escapa dela continua negado.
+- **Bloqueio com o motivo certo.** Quando um agente termina bloqueado ou sem resultado, o motivo da demanda cita a última permissão que o hub negou (regra e caminho), em vez de só "nenhum arquivo foi alterado".
+
 ## [0.45.1] - 2026-12-04
 
 ### Corrigido

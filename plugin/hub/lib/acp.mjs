@@ -1,9 +1,18 @@
 // Cliente ACP (Agent Client Protocol) para `agy acp`: JSON-RPC 2.0, uma mensagem por linha no stdio.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { definicaoAcp } from './mcps.mjs';
+import { fileURLToPath } from 'node:url';
+
+export function mcpCanal({ runDir, papel, cwd, token }) {
+  const script = fileURLToPath(new URL('../mcp-batuta.mjs', import.meta.url));
+  return { name: 'batuta', command: process.execPath, args: [script, '--sessao', cwd], env: [
+    { name: 'BATUTA_RUN_DIR', value: runDir }, { name: 'BATUTA_PAPEL', value: papel },
+    { name: 'BATUTA_CWD', value: cwd }, { name: 'BATUTA_TOKEN', value: token },
+  ] };
+}
 
 export function agyBin() {
   // AGY_SDLC_AGY_BIN permite trocar o binário (testes usam o agy falso em Node).
@@ -94,11 +103,16 @@ export class AcpClient extends EventEmitter {
     });
   }
 
-  initialize() {
-    return this.call('initialize', {
+  /** agentCapabilities do último initialize (ex.: loadSession): o OpenCode só reabre sessão se anunciar. */
+  capacidades = {};
+
+  async initialize() {
+    const r = await this.call('initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     }, 90000);
+    this.capacidades = r?.agentCapabilities || {};
+    return r;
   }
 
   newSession(cwd, mcpServers = []) { return this.call('session/new', { cwd, mcpServers }, 120000); }
@@ -107,6 +121,28 @@ export class AcpClient extends EventEmitter {
   cancel(sessionId) { this._send({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } }); }
 
   kill() { try { this.proc.kill(); } catch { /* já morto */ } }
+
+  /**
+   * Encerra e ESPERA o processo sair: o kill() só pede (no Windows o processo some depois). Passado o teto, mata à força
+   * (com os filhos) e espera mais um pouco. Quando volta, o processo do agente não existe mais.
+   */
+  async encerrar(tetoMs = 5000) {
+    const saiu = () => this.proc.exitCode !== null || this.proc.signalCode !== null;
+    if (saiu()) return true;
+    const esperar = (ms) => new Promise((resolve) => {
+      const fim = () => { clearTimeout(t); this.proc.off('exit', fim); resolve(saiu()); };
+      const t = setTimeout(fim, ms);
+      this.proc.once('exit', fim);
+      if (saiu()) fim();
+    });
+    this.kill();
+    if (await esperar(tetoMs)) return true;
+    try {
+      if (process.platform === 'win32') execFileSync('taskkill', ['/PID', String(this.proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      else this.proc.kill('SIGKILL');
+    } catch { /* já saiu */ }
+    return esperar(2000);
+  }
 }
 
 /** Converte o nome de um servidor MCP conhecido na entrada `mcpServers` do ACP. */
@@ -138,13 +174,22 @@ export function argsNavegador({ temChrome = caminhosChrome().some((p) => existsS
   return temChrome ? [] : ['--browser', 'chromium'];
 }
 
-export function mcpServer(nome, { saida, origens } = {}) {
+/**
+ * Navegador visível do tester (team.json → e2e.navegador_visivel): só com tela, isto é, Windows, macOS ou Linux com DISPLAY.
+ * Na VPS (Linux sem tela) segue headless, com noVNC. Com um DISPLAY de Xvfb ela conta como tela: o navegador abre na tela virtual (aceito). Visível ou não, o perfil continua limpo (--isolated).
+ */
+export function navegadorSemJanela({ visivel = false, plat = process.platform, env = process.env } = {}) {
+  if (visivel !== true) return true;
+  return plat === 'win32' || plat === 'darwin' ? false : !(env.DISPLAY || env.WAYLAND_DISPLAY);
+}
+
+export function mcpServer(nome, { saida, origens, visivel = false, plat, env } = {}) {
   // `npx` puro: o agy resolve no Windows (provado no spike F0).
   // --output-dir: snapshots/logs do Playwright vão para a pasta do run, nunca para o código (achado do E2E A).
   // --caps devtools: browser_start_video/browser_start_tracing, para o tester gravar vídeo e trace do e2e.
   // --allowed-origins: o navegador do tester só chega ao app em teste (vale para qualquer motor; no OpenCode o pedido
   // de permissão do MCP vem sem a URL, então a trava fica no próprio MCP).
-  if (nome === 'playwright') return { name: 'playwright', command: 'npx', args: ['-y', '@playwright/mcp@latest', '--isolated', '--headless', '--caps', 'devtools', ...argsNavegador(), ...(saida ? ['--output-dir', saida] : []), ...(origens?.length ? ['--allowed-origins', origens.join(';')] : [])], env: [] };
+  if (nome === 'playwright') return { name: 'playwright', command: 'npx', args: ['-y', '@playwright/mcp@latest', '--isolated', ...(navegadorSemJanela({ visivel, plat, env }) ? ['--headless'] : []), '--caps', 'devtools', ...argsNavegador(), ...(saida ? ['--output-dir', saida] : []), ...(origens?.length ? ['--allowed-origins', origens.join(';')] : [])], env: [] };
   if (nome === 'agent-desktop') return { name: 'agent-desktop', command: 'agent-desktop', args: ['mcp'], env: [] };
   // Qualquer outro: a definição que um dos motores já tem (menu Apps → liberar para o papel).
   const d = definicaoAcp(nome);

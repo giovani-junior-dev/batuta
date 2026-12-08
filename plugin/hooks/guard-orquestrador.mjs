@@ -73,7 +73,7 @@ function demandaAtiva() {
     if (!existsSync(arq)) continue;
     try {
       const e = JSON.parse(readFileSync(arq, 'utf8')).estado;
-      if (['rodando', 'aguardando_aprovacao', 'bloqueado'].includes(e)) return true;
+      if (['rodando', 'aguardando_aprovacao', 'aguardando_infra', 'bloqueado'].includes(e)) return true;
     } catch { /* ignora */ }
   }
   return false;

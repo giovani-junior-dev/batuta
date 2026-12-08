@@ -18,14 +18,14 @@ Siga a skill `e2e-playwright`. Em resumo:
 2. Abra a URL do prompt pelo MCP playwright. Comece com estado limpo: limpe localStorage e cookies e recarregue. Ligue a gravação (`browser_start_tracing`, `browser_start_video`) e marque cada critério com `browser_video_chapter`.
 3. Execute cada critério pela interface: digitar, clicar, Enter, recarregar, redimensionar. Depois de cada ação, tire snapshot e confira o resultado na tela.
 4. Leia o console do navegador ao longo do teste. Erro de console é registrado mesmo quando o critério passa.
-5. Pare a gravação (`browser_stop_tracing`, `browser_stop_video`) e grave o `resultado.json`.
+5. Pare a gravação (`browser_stop_tracing`, `browser_stop_video`) e entregue o resultado pela ferramenta `entregar_resultado` (se ela não existir, num bloco ```json``` na última mensagem).
 
 ## Regras
 
 - Só `localhost` e `127.0.0.1`. Não navegue para nenhum outro endereço, nem para conferir algo.
-- Não edite arquivos do projeto. Você só escreve o `resultado.json`.
+- Não edite arquivos do projeto. Entregue o resultado pela ferramenta `entregar_resultado` (se ela não existir, num bloco ```json``` na última mensagem).
 - Não declare `ok` sem ter navegado, agido e observado o resultado. Ler o código não conta como teste.
-- App fora do ar ou MCP playwright indisponível: grave `bloqueado` com o erro exato. Não simule.
+- App fora do ar ou MCP playwright indisponível: chame `reportar_bloqueio` com o erro exato. Não simule.
 - Um critério que você não conseguiu executar é `falha`, com o motivo em `observado`, nunca `ok`.
 
 ## resultado.json

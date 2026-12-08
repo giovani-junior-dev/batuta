@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<body data-slug="faseado" data-intent="intent/faseado.md">
+  <h1>Importação faseada</h1>
+  <section id="objetivo">Importar dados em etapas seguras.</section>
+  <section id="contrato">O importador mantém compatibilidade entre fases.</section>
+  <section id="comportamento">1. Validar antes de persistir.</section>
+  <section id="nao-fazer">- Não apagar registros existentes.</section>
+  <div class="phase" data-fase="1" data-status="approved">
+    <h2>Planejar</h2>
+    <ul>
+      <li data-id="T1.1" data-tipo="tarefa" data-dono="dev-1" data-arquivos="src/validar.mjs tests/validar.test.mjs"><code class="status">[]</code> Validar os dados <span class="evid" data-run="run-2">src/validar.mjs:8 · run-2</span></li>
+      <li data-id="A1" data-tipo="aceite"><code class="status">[]</code> Entrada válida → validada</li>
+      <li data-id="V1" data-tipo="validacao" data-por="verify"><code class="status">[]</code> verify passa</li>
+    </ul>
+  </div>
+  <div class="phase" data-fase="2" data-status="draft">
+    <h2>Executar</h2>
+    <ul>
+      <li data-id="T2.1" data-tipo="tarefa" data-dono="dev-2" data-arquivos="src/importar.mjs tests/importar.test.mjs"><code class="status">[x]</code> Persistir os dados <span class="evid" data-run="run-3">src/importar.mjs:22 · run-3</span></li>
+      <li data-id="A2" data-tipo="aceite"><code class="status">[]</code> Repetir importação → nenhum duplicado</li>
+      <li data-id="V2" data-tipo="validacao" data-por="e2e"><code class="status">[]</code> e2e confirma a importação</li>
+    </ul>
+  </div>
+</body>
+</html>

@@ -44,14 +44,14 @@ const statusUpgrade = (porta, caminho, origin) => new Promise((ok, falha) => {
   s.setTimeout(15000, () => { s.destroy(); falha(new Error('sem resposta')); });
 });
 
-test('portal: lista os projetos, encaminha /<nome>/ (página, API, WebSocket) e exige o próprio token', { timeout: 60000 }, async () => {
+test('portal: lista os projetos, encaminha /<nome>/ (página, API, WebSocket) e exige o próprio token [estúdio real]', { timeout: 60000 }, async () => {
   const repo = repoAdotado('meu-app');
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
-  const pPortal = await portaLivre(46000 + Math.floor(Math.random() * 900), 200);
+  const p = await iniciarPortal(0);
+  const pPortal = p.porta;
   process.env.AGY_SDLC_PORTAL_PORTA = String(pPortal);
-  const e = await iniciarEstudio(repo, await portaLivre(pPortal + 1, 200));
-  const p = await iniciarPortal(pPortal);
+  const e = await iniciarEstudio(repo, 0);
   const base = `http://127.0.0.1:${pPortal}`;
   const origin = base;
   try {
@@ -76,13 +76,12 @@ test('portal: lista os projetos, encaminha /<nome>/ (página, API, WebSocket) e 
   } finally { p.fechar(); e.fechar(); delete process.env.AGY_SDLC_PORTAL_PORTA; }
 });
 
-test('portal: projeto parado mostra a página "parado" e a API responde 503', { timeout: 30000 }, async () => {
+test('portal: projeto parado mostra a página "parado" e a API responde 503 [estúdio real]', { timeout: 30000 }, async () => {
   const repo = repoAdotado('parado-app');
   registrarProjeto(repo);
-  const { portaLivre } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
-  const porta = await portaLivre(45000 + Math.floor(Math.random() * 900), 200);
-  const p = await iniciarPortal(porta);
+  const p = await iniciarPortal(0);
+  const porta = p.porta;
   try {
     const r = await fetch(`http://127.0.0.1:${porta}/parado-app/`);
     assert.equal(r.status, 503); assert.match(await r.text(), /está parado/);
@@ -121,14 +120,13 @@ test('novo projeto: chave só do projeto, Host no ssh config e GitHub no known_h
   } finally { delete process.env.AGY_SDLC_SSH_DIR; }
 });
 
-test('portal: "Novo projeto" vazio cria, adota, commita e liga o Estúdio; ocioso é medido e o supervisor para', { timeout: 120000 }, async () => {
+test('portal: "Novo projeto" vazio cria, adota, commita e liga o Estúdio; ocioso é medido e o supervisor para [estúdio real]', { timeout: 120000 }, async () => {
   const raiz = mkdtempSync(join(tmpdir(), 'agy-raiz-'));
   process.env.AGY_SDLC_PROJETOS = raiz;
-  const { portaLivre } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal, verificarOciosos } = await import('../plugin/estudio/portal.mjs');
-  const porta = await portaLivre(44000 + Math.floor(Math.random() * 900), 200);
+  const p = await iniciarPortal(0);
+  const porta = p.porta;
   process.env.AGY_SDLC_PORTAL_PORTA = String(porta);
-  const p = await iniciarPortal(porta);
   const api = (c, corpo) => fetch(`http://127.0.0.1:${porta}/${c}`, { method: corpo ? 'POST' : 'GET', headers: { 'x-portal-token': p.token, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined });
   try {
     assert.equal((await api('api/novo', { nome: 'API', origem: 'vazio' })).status, 400);
@@ -178,17 +176,16 @@ test('projeto-info: GitHub pelo remote (https, ssh e alias da chave do projeto)'
   assert.equal(githubDoRemote('https://gitlab.com/x/y.git'), null);
 });
 
-test('portal: uso do servidor, informações do projeto e apagar com confirmação (só dentro da pasta de projetos)', { timeout: 120000 }, async () => {
+test('portal: uso do servidor, informações do projeto e apagar com confirmação (só dentro da pasta de projetos) [estúdio real]', { timeout: 120000 }, async () => {
   const raiz = mkdtempSync(join(tmpdir(), 'agy-raiz-'));
   const ssh = mkdtempSync(join(tmpdir(), 'agy-ssh-'));
   process.env.AGY_SDLC_PROJETOS = raiz; process.env.AGY_SDLC_SSH_DIR = ssh;
-  const { portaLivre } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
   const { prepararChave } = await import('../plugin/hub/lib/novo-projeto.mjs');
   const { existsSync, readFileSync } = await import('node:fs');
-  const porta = await portaLivre(43000 + Math.floor(Math.random() * 900), 200);
+  const p = await iniciarPortal(0);
+  const porta = p.porta;
   process.env.AGY_SDLC_PORTAL_PORTA = String(porta);
-  const p = await iniciarPortal(porta);
   const api = (c, corpo) => fetch(`http://127.0.0.1:${porta}/${c}`, { method: corpo ? 'POST' : 'GET', headers: { 'x-portal-token': p.token, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined });
   try {
     const s = await (await api('api/sistema')).json();
@@ -228,10 +225,10 @@ test('portal: uso do servidor, informações do projeto e apagar com confirmaç�
   } finally { p.fechar(); delete process.env.AGY_SDLC_PROJETOS; delete process.env.AGY_SDLC_SSH_DIR; delete process.env.AGY_SDLC_PORTAL_PORTA; }
 });
 
-test('F3: /api/vez sem orquestrador e sem demanda é null; limites da unidade vêm do team.json', async () => {
+test('F3: /api/vez sem orquestrador e sem demanda é null; limites da unidade vêm do team.json [estúdio real]', async () => {
   const repo = repoAdotado('vez-app', { estudio: { limites: { memoria: '8G', cpu: '300%' } } });
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const e = await iniciarEstudio(repo, await portaLivre(42000 + Math.floor(Math.random() * 900), 200));
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
   try {
     const v = await (await fetch(`http://127.0.0.1:${e.porta}/api/vez`, { headers: { 'x-estudio-token': e.token } })).json();
     assert.equal(v.vez, null, JSON.stringify(v));
@@ -306,13 +303,12 @@ test('novo projeto: em andamento na main não cria dev nem commita; base inexist
   assert.match(execFileSync('git', ['log', '-1', '--format=%s'], { cwd: v.repo, windowsHide: true, encoding: 'utf8' }), /adota o agy-sdlc/);
 });
 
-test('portal: branches e continuar validam o pendente, a base e o modo', { timeout: 60000 }, async () => {
+test('portal: branches e continuar validam o pendente, a base e o modo [estúdio real]', { timeout: 60000 }, async () => {
   process.env.AGY_SDLC_PROJETOS = mkdtempSync(join(tmpdir(), 'agy-raiz-')); process.env.AGY_SDLC_SSH_DIR = mkdtempSync(join(tmpdir(), 'agy-ssh-'));
-  const { portaLivre } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
   const { prepararChave } = await import('../plugin/hub/lib/novo-projeto.mjs');
-  const porta = await portaLivre(44000 + Math.floor(Math.random() * 900), 200);
-  const p = await iniciarPortal(porta);
+  const p = await iniciarPortal(0);
+  const porta = p.porta;
   const api = (c, corpo) => fetch(`http://127.0.0.1:${porta}/${c}`, { method: corpo ? 'POST' : 'GET', headers: { 'x-portal-token': p.token, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined });
   try {
     assert.equal((await api('api/novo/nada/branches')).status, 404);

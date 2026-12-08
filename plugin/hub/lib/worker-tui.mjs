@@ -10,8 +10,14 @@ import { encerrarProcessosEm } from './processos.mjs';
 import { execFileSync } from 'node:child_process';
 import { agyBin } from './acp.mjs';
 import { mascarar } from './mascarar.mjs';
-import { recusaNoTexto, resultadoDaResposta, validarObjeto } from './resultado.mjs';
+import { idsPlanoDoRun, recusaNoTexto, validarObjeto } from './resultado.mjs';
 import { COTA, ajustarEsforco, avisoDeCota, niveisAgy, resetDaCota, separarSufixoAgy } from './motores.mjs';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { gravarArquivoDeSegredos, notaDeSegredos, semSegredos } from './segredos.mjs';
+import { registrarSessaoCanal, removerSessaoCanal, garantirCanalAgy } from './canal-sessao.mjs';
+import { cobrancaEntrega, LEMBRETE_ENTREGA } from './canal.mjs';
+import { entregaDoRun } from './resultado.mjs';
 
 /** Ids de modelo do `agy models` (o esforço vem no fim do id). Vazio se não deu para listar. */
 export function idsModelosAgy() {
@@ -103,16 +109,21 @@ export function confiarPasta(pasta) {
   }
 }
 
+/**
+ * Mesma interface do rodarAgente. `o.retomar = { sessionId }`: abre a TUI com `--conversation <sessionId>` e manda
+ * `o.prompt` (a correção); não abriu: evento `sessao_nao_retomada` e conversa nova com `o.promptNovo`. Devolve `retomada`.
+ */
 export async function rodarAgenteTui(o, estudio) {
   const ptyId = o.ptyId || `${o.nome}.${Date.now()}`;
-  try { return await rodarSessaoTui({ ...o, ptyId }, estudio); } catch (e) {
+  const info = { retomada: false };
+  try { return { ...(await rodarSessaoTui({ ...o, ptyId }, estudio, info)), retomada: info.retomada }; } catch (e) {
     // Erro no meio (disco cheio, EPERM) não deixa a TUI do agente aberta.
     await fetch(`${estudio.base}/api/pty/encerrar`, { method: 'POST', headers: { 'x-estudio-token': estudio.token, 'content-type': 'application/json' }, body: JSON.stringify({ id: ptyId }), signal: AbortSignal.timeout(15000) }).catch(() => {});
     throw e;
-  }
+  } finally { if (o.canal !== false) removerSessaoCanal({ cwd: o.cwd, runDir: o.runDir }); }
 }
 
-async function rodarSessaoTui(o, estudio) {
+async function rodarSessaoTui(o, estudio, info) {
   const { papel, nome, cwd, runDir } = o;
   const wd = { sem_evento_min: 8, cutucadas: 2, relancamentos: 2, max_min: 90, ...(o.watchdog || {}) };
   const persona = o.persona || PERSONA[papel];
@@ -120,6 +131,19 @@ async function rodarSessaoTui(o, estudio) {
   const resultadoArq = join(runDir, 'resultado.json');
   const logArq = join(runDir, 'agy-tui.log');
   const settingsArq = join(runDir, 'agy-settings.json');
+  const canalAtivo = o.canal !== false;
+  const token = canalAtivo ? randomBytes(16).toString('hex') : null;
+  const canalScript = fileURLToPath(new URL('../mcp-batuta.mjs', import.meta.url));
+  let canalRegistrado = false;
+  try { unlinkSync(join(runDir, 'entrega-canal.json')); } catch { /* sem entrega anterior */ }
+  if (canalAtivo) {
+    try {
+      garantirCanalAgy({ script: canalScript });
+      registrarSessaoCanal({ cwd, runDir, papel, token });
+      canalRegistrado = true;
+    } catch (e) { anexarJsonl(eventos, { tipo: 'erro', fase: 'canal', erro: e.message }); }
+  }
+  if (!canalRegistrado) { try { unlinkSync(join(runDir, 'entrega-canal.json')); } catch { /* sem entrega anterior */ } }
   const { ptyId } = o;
   const sessao = { papel, nome, persona, cwd, commitInicio: o.commitInicio || null, modo: 'tui', pty: ptyId, modelo: o.modelo || null, esforco: null, inicio: agora(), fim: null, sessionId: null, cutucadas: 0, relancamentos: 0 };
   const salvarSessao = () => gravarJson(join(runDir, 'sessao.json'), sessao);
@@ -129,7 +153,11 @@ async function rodarSessaoTui(o, estudio) {
   let anterior = null;
   try { anterior = lerJson(join(runDir, 'sessao.json'), null); } catch { anterior = {}; }
   sessao.controleLidos = !anterior ? 0 : Number.isInteger(anterior.controleLidos) ? anterior.controleLidos : lerJsonl(controleArq).length;
-  gravarTexto(join(runDir, 'prompt.md'), o.prompt);
+  // G7: o agente da TUI lê o prompt.md; o segredo (token do Estúdio) vai por um arquivo fora do runDir e o prompt só diz onde.
+  const comSegredos = o.segredos?.length && o.arquivoSegredos;
+  if (comSegredos) gravarArquivoDeSegredos(o.arquivoSegredos, o.segredos);
+  const paraArquivo = (t) => (comSegredos ? semSegredos(t, o.segredos) + notaDeSegredos(o.arquivoSegredos) : t);
+  gravarTexto(join(runDir, 'prompt.md'), paraArquivo(o.prompt));
   anexarJsonl(eventos, { tipo: 'inicio', papel, nome, persona, cwd, modo: 'tui' });
 
   const api = async (caminho, corpo) => {
@@ -149,14 +177,14 @@ async function rodarSessaoTui(o, estudio) {
 
   // Permissões da sessão: o que o papel precisa, e o resto negado (o agy aplica).
   // Leitura: o projeto inteiro (a SPEC fica no checkout principal, fora do worktree do agente).
-  const allow = [...(o.permissoes?.leitura || []).map((p) => `read_file(${p})`), `write_file(${cwd})`, `write_file(${runDir})`, ...(o.permissoes?.escrita || []).map((p) => `write_file(${p})`), ...(o.permissoes?.mcp || []).map((m) => `mcp(${m}/*)`)];
+  const allow = [...(o.permissoes?.leitura || []).map((p) => `read_file(${p})`), `write_file(${cwd})`, `write_file(${runDir})`, ...(o.permissoes?.escrita || []).map((p) => `write_file(${p})`), ...(o.permissoes?.mcp || []).map((m) => `mcp(${m}/*)`), ...(canalRegistrado ? ['mcp(batuta/*)'] : [])];
   const deny = NEGAR_CMD.map((c) => `command(${c})`);
   gravarJson(settingsArq, { permissions: { allow: [...new Set(allow)], deny } });
   confiarPasta(cwd);
 
   const transcript = () => (sessao.sessionId ? lerJsonl(join(BRAIN(), sessao.sessionId, '.system_generated', 'logs', 'transcript.jsonl')) : []);
   let modeloArgs = null;
-  const abrirTui = async (retomar) => {
+  const abrirTui = async (retomar, esperado = null) => {
     // Modelo e esforço por papel (team.json → modelos.<papel>, esforco.<papel>); sem isso o agy usaria o padrão global.
     if (!modeloArgs) {
       modeloArgs = argsModeloAgy(o.modelo, o.esforco, o.esforco ? idsModelosAgy() : []);
@@ -168,12 +196,13 @@ async function rodarSessaoTui(o, estudio) {
       }
     }
     const args = ['--agent', persona, '--settings', settingsArq, '--log-file', logArq, ...modeloArgs.args, ...(retomar && sessao.sessionId ? ['--conversation', sessao.sessionId] : [])];
-    await api('/api/pty', { id: ptyId, cwd, args, rotulo: `${nome} · ${persona}`, cols: 120, rows: 34 });
+    await api('/api/pty', { id: ptyId, cwd, args, rotulo: `${nome} · ${persona}`, cols: 120, rows: 34, env: { CI: 'true', npm_config_yes: 'true' } });
     const fim = Date.now() + 90000;
     while (Date.now() < fim) {
-      if (!sessao.sessionId && existsSync(logArq)) {
+      if ((!sessao.sessionId || esperado) && existsSync(logArq)) {
         const m = readFileSync(logArq, 'utf8').match(/Created conversation ([0-9a-f-]{36})/);
-        if (m) { sessao.sessionId = m[1]; salvarSessao(); }
+        if (m && esperado && m[1] !== esperado) throw new Error(`o agy abriu outra conversa (${m[1]}) em vez de ${esperado}`);
+        if (m && !sessao.sessionId) { sessao.sessionId = m[1]; salvarSessao(); }
       }
       const t = await tela();
       if (!t.vivo && t.fim) throw new Error(`a TUI do agy saiu ao abrir (código ${t.codigo})`);
@@ -186,13 +215,29 @@ async function rodarSessaoTui(o, estudio) {
   const fechar = async (extra) => {
     sessao.fim = agora(); Object.assign(sessao, extra); salvarSessao();
     try { await api('/api/pty/encerrar', { id: ptyId }); } catch { /* já saiu */ }
+    if (canalRegistrado) removerSessaoCanal({ cwd, token });
     // Servidores/smokes que o agente subiu em segundo plano e não encerrou seguram arquivos do worktree (EPERM depois).
     const sobra = o.pastaDividida ? [] : encerrarProcessosEm(cwd); // dividida: o estágio limpa no fim
     if (sobra.length) anexarJsonl(eventos, { tipo: 'limpeza', encerrados: sobra.length, exemplos: sobra.slice(0, 3).map((p) => p.cmd) });
   };
 
   try {
-    await abrirTui(false);
+    const retomar = o.retomar?.sessionId ? o.retomar : null;
+    if (retomar) {
+      sessao.sessionId = retomar.sessionId;
+      try {
+        await abrirTui(true, retomar.sessionId);
+        info.retomada = true; sessao.retomada = true; salvarSessao();
+        anexarJsonl(eventos, { tipo: 'sessao_retomada', sessionId: retomar.sessionId });
+      } catch (e) {
+        anexarJsonl(eventos, { tipo: 'sessao_nao_retomada', motivo: e.message });
+        await api('/api/pty/encerrar', { id: ptyId }).catch(() => {}); // a TUI que não reabriu sai antes da nova
+        sessao.sessionId = null; sessao.retomada = false;
+        gravarTexto(logArq, '');
+        gravarTexto(join(runDir, 'prompt.md'), paraArquivo(o.promptNovo || o.prompt));
+        await abrirTui(false);
+      }
+    } else await abrirTui(false);
   } catch (e) {
     anexarJsonl(eventos, { tipo: 'erro', fase: 'abrir', erro: e.message });
     await alertar(runDir, 'nao_abriu', e.message);
@@ -212,7 +257,7 @@ async function rodarSessaoTui(o, estudio) {
   };
 
   // A tarefa vai por arquivo (prompt.md): colar texto longo no terminal perde caracteres (ex.: "©") e polui a tela.
-  await enviar(`Sua tarefa completa está no arquivo ${join(runDir, 'prompt.md')} . Leia esse arquivo inteiro agora e execute exatamente o que ele pede, incluindo gravar o resultado.json no caminho indicado nele.`, 'tarefa enviada');
+  await enviar(`Sua tarefa completa está no arquivo ${join(runDir, 'prompt.md')} . Leia esse arquivo inteiro agora e execute exatamente o que ele pede, incluindo a entrega do resultado.`, 'tarefa enviada');
   let passosVistos = 0;
   let ultimaMudanca = Date.now();
   let ociosoDesde = null;
@@ -249,7 +294,7 @@ async function rodarSessaoTui(o, estudio) {
     for (const c of ctl.slice(sessao.controleLidos)) {
       sessao.controleLidos++;
       anexarJsonl(eventos, { tipo: 'controle', acao: c.acao, texto: c.texto || '' });
-      if (c.acao === 'mensagem' && c.texto) await enviar(`Orientação do orquestrador: ${String(c.texto).slice(0, 4000)}\nContinue a MESMA tarefa considerando isso. No fim, grave o resultado em ${resultadoArq}.`, 'orientação do orquestrador');
+      if (c.acao === 'mensagem' && c.texto) await enviar(`Orientação do orquestrador: ${String(c.texto).slice(0, 4000)}\nContinue a MESMA tarefa considerando isso. ${LEMBRETE_ENTREGA}`, 'orientação do orquestrador');
       if ((c.acao === 'assumir' && !assumido) || (c.acao === 'devolver' && assumido)) {
         assumido = c.acao === 'assumir';
         if (assumido) assumidoDesde = Date.now(); else { inicio += Date.now() - assumidoDesde; ultimaMudanca = Date.now(); ociosoDesde = null; cotaDesde = null; cobrou = false; }
@@ -261,7 +306,7 @@ async function rodarSessaoTui(o, estudio) {
         await fechar({ erro: 'trocado' });
         return { ok: false, erro: `trocado para ${c.motor}${c.modelo ? ` (${c.modelo})` : ''}`, trocar: { motor: c.motor, modelo: c.modelo || null }, sessionId: sessao.sessionId };
       }
-      if (c.acao === 'cutucar') await enviar(`Continue a tarefa agora, sem refazer o que já fez. No fim, grave o resultado em ${resultadoArq}.`, 'cutucada');
+      if (c.acao === 'cutucar') await enviar(`Continue a tarefa agora, sem refazer o que já fez. ${LEMBRETE_ENTREGA}`, 'cutucada');
     }
 
     const t = await tela();
@@ -271,7 +316,7 @@ async function rodarSessaoTui(o, estudio) {
       anexarJsonl(eventos, { tipo: 'relancado', motivo: `TUI encerrou (código ${t.codigo})`, n: sessao.relancamentos });
       await alertar(runDir, 'caiu', `TUI encerrou (código ${t.codigo}); relançada (${sessao.relancamentos})`);
       try { await abrirTui(true); } catch (e) { anexarJsonl(eventos, { tipo: 'erro', fase: 'retomar', erro: e.message }); await fechar({ erro: 'nao_retomou' }); return { ok: false, erro: `nao retomou sessao: ${e.message}`, sessionId: sessao.sessionId }; }
-      await enviar(`Você foi interrompido por uma queda técnica. Continue a MESMA tarefa de onde parou, sem refazer o que já está pronto. No fim, grave o resultado em ${resultadoArq}.`, 'retomada');
+      await enviar(`Você foi interrompido por uma queda técnica. Continue a MESMA tarefa de onde parou, sem refazer o que já está pronto. ${LEMBRETE_ENTREGA}`, 'retomada');
       ultimaMudanca = Date.now();
       continue;
     }
@@ -288,11 +333,14 @@ async function rodarSessaoTui(o, estudio) {
     if (assumido) {
       let r = null;
       try { r = lerJson(resultadoArq, null); } catch { r = null; }
-      const ok = validarObjeto(r, papel).ok;
+      const ok = validarObjeto(r, papel, { idsPlano: idsPlanoDoRun(runDir) }).ok;
       if (ok && ocioso) {
+        const aceita = entregaDoRun({ runDir, papel, token: canalRegistrado ? token : null, texto: [...passos].reverse().find((s) => s.type === 'PLANNER_RESPONSE')?.content || '' });
+        const via = aceita.ok ? aceita.via : 'arquivo';
+        anexarJsonl(eventos, { tipo: 'entrega', via, motor: o.motor || 'agy', modo: 'tui' });
         anexarJsonl(eventos, { tipo: 'fim', status: r.status, assumido: true });
         await fechar({});
-        return { ok: true, resultado: r, sessionId: sessao.sessionId };
+        return { ok: true, resultado: r, sessionId: sessao.sessionId, via };
       }
       ultimaMudanca = Date.now(); ociosoDesde = null; cotaDesde = null;
       continue;
@@ -304,25 +352,23 @@ async function rodarSessaoTui(o, estudio) {
       continue;
     }
 
-    let resultado = null;
-    try { resultado = lerJson(resultadoArq, null); } catch { resultado = null; }
-    let valido = validarObjeto(resultado, papel).ok;
+    const ultimoPlanner = [...passos].reverse().find((s) => s.type === 'PLANNER_RESPONSE');
+    const entrega = entregaDoRun({ runDir, papel, token: canalRegistrado ? token : null, texto: ultimoPlanner?.content || '' });
+    let resultado = entrega.ok ? entrega.resultado : null;
+    let valido = entrega.ok;
     // Sem arquivo (regra do projeto, sandbox), mas com o JSON no bloco da última resposta: o hub grava e segue.
     // Recusa: só as respostas do turno da cobrança e do turno antes dele (desde o penúltimo pedido).
     const respostas = () => { const ped = passos.map((s, i) => (s.type === 'USER_INPUT' ? i : -1)).filter((i) => i >= 0); return passos.slice(ped.length >= 2 ? ped[ped.length - 2] : 0).filter((s) => s.type === 'PLANNER_RESPONSE').map((s) => String(s.content || '')).join('\n'); };
     if (!valido && ocioso) {
-      const daResposta = ultimo?.type === 'PLANNER_RESPONSE' && resultadoDaResposta(String(ultimo.content || ''), papel, { exigirPapel: true });
-      if (daResposta) {
-        gravarJson(resultadoArq, daResposta);
-        anexarJsonl(eventos, { tipo: 'resultado_pela_resposta', motivo: 'resultado.json ausente ou inválido' });
-        resultado = daResposta; valido = true; sessao.pelaResposta = true;
-      }
+      if (entrega.via === 'resposta') { gravarJson(resultadoArq, resultado); anexarJsonl(eventos, { tipo: 'resultado_pela_resposta', motivo: 'resultado.json ausente ou inválido' }); sessao.pelaResposta = true; }
     }
     if (valido && ocioso) {
+      if (entrega.via === 'resposta') { gravarJson(resultadoArq, resultado); anexarJsonl(eventos, { tipo: 'resultado_pela_resposta', motivo: 'resultado.json ausente ou inválido' }); sessao.pelaResposta = true; }
+      anexarJsonl(eventos, { tipo: 'entrega', via: entrega.via, motor: o.motor || 'agy', modo: 'tui' });
       anexarJsonl(eventos, { tipo: 'fim', status: resultado.status });
       if (resultado.status === 'bloqueado') await alertar(runDir, 'bloqueado', resultado.bloqueio || resultado.resumo || 'sem motivo');
       await fechar({});
-      return { ok: true, resultado, sessionId: sessao.sessionId, ...(sessao.pelaResposta ? { pelaResposta: true } : {}) };
+      return { ok: true, resultado, sessionId: sessao.sessionId, via: entrega.via, ...(sessao.pelaResposta ? { pelaResposta: true } : {}) };
     }
 
     // Cota esgotada: cutucar só repete o erro. Encerra já, como falha de API, para o hub ir ao motor reserva
@@ -345,7 +391,7 @@ async function rodarSessaoTui(o, estudio) {
         const s = [10, 30, 60][tentativasApi++];
         anexarJsonl(eventos, { tipo: 'cutucada', motivo: `erro da api (${api404[1]} ${api404[2]}); nova tentativa em ${s}s` });
         await dormir(s * 1000);
-        await enviar(`Houve um erro técnico do modelo. Continue a MESMA tarefa de onde parou. No fim, grave o resultado em ${resultadoArq}.`, 'retentativa após erro da api');
+        await enviar(`Houve um erro técnico do modelo. Continue a MESMA tarefa de onde parou. ${LEMBRETE_ENTREGA}`, 'retentativa após erro da api');
         ociosoDesde = null;
         continue;
       }
@@ -354,7 +400,7 @@ async function rodarSessaoTui(o, estudio) {
       if (cobrou) { anexarJsonl(eventos, { tipo: 'erro', fase: 'resultado', erro: 'resultado.json ausente ou inválido' }); await alertar(runDir, 'sem_resultado', 'terminou sem resultado.json válido depois da cobrança'); await fechar({ erro: 'sem_resultado' }); return { ok: false, erro: 'agente terminou sem resultado valido', fase: 'sem_resultado', sessionId: sessao.sessionId }; }
       cobrou = true;
       anexarJsonl(eventos, { tipo: 'cutucada', motivo: 'resultado.json ausente ou inválido' });
-      await enviar(`Falta o resultado. Grave AGORA o arquivo ${resultadoArq} exatamente no formato JSON pedido na tarefa, com os campos obrigatórios. Não refaça o trabalho. O arquivo é da pasta de execução do hub, não do projeto: as regras de escrita do projeto não valem para ele. Se mesmo assim não puder gravar, responda só com o mesmo JSON num bloco ${'```'}json${'```'}.`, 'cobrança do resultado');
+      await enviar(cobrancaEntrega(entrega.motivo), 'cobrança do resultado');
       ociosoDesde = null;
       continue;
     }
@@ -363,7 +409,7 @@ async function rodarSessaoTui(o, estudio) {
       if (sessao.cutucadas >= wd.cutucadas) { await alertar(runDir, 'travado', `sem progresso há ${wd.sem_evento_min} min depois de ${sessao.cutucadas} cutucada(s)`); await fechar({ erro: 'travado' }); return { ok: false, erro: 'agente travado (passou do teto de cutucadas)', sessionId: sessao.sessionId }; }
       sessao.cutucadas++; salvarSessao();
       anexarJsonl(eventos, { tipo: 'cutucada', motivo: `sem progresso há ${wd.sem_evento_min} min` });
-      await enviar(`Continue a tarefa agora, sem refazer o que já fez. No fim, grave o resultado em ${resultadoArq}.`, 'cutucada do watchdog');
+       await enviar(`Continue a tarefa agora, sem refazer o que já fez. ${LEMBRETE_ENTREGA}`, 'cutucada do watchdog');
       ultimaMudanca = Date.now();
     }
   }

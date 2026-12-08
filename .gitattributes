@@ -1,3 +1,7 @@
 * text=auto eol=lf
 *.svg text eol=lf
 site/changelog.json linguist-generated
+docs/progress.md merge=union
+docs/decisions.md merge=union
+docs/cronograma.md merge=union
+docs/bugs.md merge=union

@@ -7,10 +7,10 @@ Fonte única dos formatos que ligam as peças: o orquestrador (Claude), o hub (N
 | Papel | Quem | Persona agy | Onde trabalha | Escreve |
 |---|---|---|---|---|
 | orquestrador | Claude | — | checkout principal (só `specs/`, `intent/`, `docs/` de plano) | intent, SPEC, tarefas, aprovação |
-| dev | agy | `sdlc-dev` | `.agy-sdlc/wt/<slug>/dev-<n>` (branch `feat/<slug>--dev-<n>`) | código + testes da sua tarefa, `resultado.json` |
-| reviewer | agy | `sdlc-reviewer` | `.agy-sdlc/wt/<slug>/integracao` (branch `feat/<slug>`), só leitura | `resultado.json`. No enxame, um agente `reviewer-<lente>` por lente, no mesmo papel |
-| tester | agy | `sdlc-tester` + MCP playwright (`--caps devtools`) | mesma integração, app rodando | `resultado.json`; vídeo (`.webm`) e `trace.zip` em `runs/e2e-N/tester/playwright-mcp/`, abertos pelo card do tester no Estúdio (aba Resultado) |
-| document | agy | `sdlc-document` | mesma integração | `docs/progress.md`, `docs/decisions.md`, `docs/bugs.md`, `resultado.json` |
+| dev | agy | `sdlc-dev` | `.agy-sdlc/wt/<slug>/dev-<n>` (branch `feat/<slug>--dev-<n>`) | código + testes da sua tarefa; resultado via `entregar_resultado` |
+| reviewer | agy | `sdlc-reviewer` | `.agy-sdlc/wt/<slug>/integracao` (branch `feat/<slug>`), só leitura | resultado via `entregar_resultado`. No enxame, um agente `reviewer-<lente>` por lente, no mesmo papel |
+| tester | agy | `sdlc-tester` + MCP playwright (`--caps devtools`) | mesma integração, app rodando | resultado via `entregar_resultado`; vídeo (`.webm`) e `trace.zip` em `runs/e2e-N/tester/playwright-mcp/`, abertos pelo card do tester no Estúdio (aba Resultado) |
+| document | agy | `sdlc-document` | mesma integração | `docs/progress.md`, `docs/decisions.md`, `docs/bugs.md`; resultado via `entregar_resultado` |
 | batedor | agy | `sdlc-batedor` (política do reviewer: só lê) | cópia solta da base em `<wt>/_batedor/base`, apagada no fim da rodada | `resultado.json` com `achados` (o hub cria os intents) |
 
 O hub, e não os agentes, faz: worktrees, commits, merges, verify, subir o app e o cronograma.
@@ -125,9 +125,17 @@ Mudança em `motores`, `modelos`, `esforco` ou `execucao` feita fora do painel d
 
 `verify.cmd` vazio = sem verify (o hub registra como `sem_verify`, não como pass).
 
-## `resultado.json` (escrito pelo agy no caminho que o prompt manda)
+## Canal batuta
 
-O arquivo é da pasta de execução do hub, não do projeto: regra de escrita do projeto não vale para ele. Se o agente não gravar, mas a última resposta trouxer o mesmo JSON num bloco ```json``` válido para o papel, o hub grava o arquivo e segue (evento `resultado_pela_resposta` no run e em `.agy-sdlc/eventos.jsonl`).
+Quando `team.json → canal` está ausente ou `true`, o hub oferece as ferramentas MCP `entregar_resultado({ resultado })` e `reportar_bloqueio({ motivo, tipo })`. A primeira recebe o objeto de resultado; a segunda recebe o motivo e o tipo (`spec`, `ambiente` ou `acesso`) e entrega um resultado `status: "bloqueado"`. Com `canal: false`, não há servidor `batuta` nem registro de sessão na TUI.
+
+O retorno de uma entrega aceita é `recebido (entrega <n>). Pode encerrar.`; uma recusa retorna `resultado recusado: <motivo>. Corrija e chame entregar_resultado de novo.`. A ausência de resultado é cobrada com uma instrução para chamar `entregar_resultado`; sem a ferramenta, a resposta termina com o JSON em bloco ```json```.
+
+O canal grava `resultado.json` e `entrega-canal.json` (`{ token, n, quando, ferramenta, resultado }`) na pasta do run. `eventos.jsonl` registra `entrega_canal` para a tentativa de chamada e, quando o resultado é aceito pelo worker, `entrega` com `via: "canal" | "resposta" | "arquivo"` e `motor: "agy" | "opencode"` (a TUI também inclui `modo: "tui"`). A via `resposta` mantém o evento `resultado_pela_resposta`.
+
+## `resultado.json` (gravado pelo hub no caminho do run)
+
+O arquivo é da pasta de execução do hub, não do projeto: regra de escrita do projeto não vale para ele. O canal o grava ao aceitar `entregar_resultado`; como alternativa, se a última resposta trouxer o JSON num bloco ```json``` válido para o papel, o hub grava o arquivo e segue (evento `resultado_pela_resposta` no run e em `.agy-sdlc/eventos.jsonl`).
 
 Comum: `{ "papel": "...", "status": "ok" | "bloqueado", "resumo": "...", "bloqueio": "motivo, se bloqueado" }`
 
@@ -179,6 +187,7 @@ Toda saída é uma linha JSON. Código de saída 0 = comando rodou (veja `ok`/`r
 | `status [slug]` | estado de uma ou de todas as demandas |
 | `painel [--port 4700]` | painel ao vivo |
 | `cronograma` | regera `docs/cronograma.md` |
+| `plano caminho <slug>` | devolve o caminho relativo e absoluto do plano: `docs/planos/<slug>/plano.html` |
 | `retomar <slug> [--mais-tentativas N] --motivo "..."` | tira a demanda de `bloqueado`/`esgotado` e volta a rodar |
 | `retomar` (sem slug) | o dono tira a pausa do hub e a parada geral (cancela o dreno) |
 | `freios [--limites '{...}'] [--protegidos '[...]']` | protegidos, limites e uso do dia, pausa, parada e o que está em andamento; com as opções, grava no `team.json` |
@@ -257,7 +266,9 @@ Aviso (contrato fixo, push e webhook): `{ "v": 1, "id", "projeto", "titulo", "te
 
 ## Eventos (`eventos.jsonl` do run)
 
-`{ "t": "ISO", "tipo": "inicio" | "passo" | "texto" | "permissao" | "cutucada" | "relancado" | "fim" | "erro", ... }`
+`{ "t": "ISO", "tipo": "inicio" | "passo" | "texto" | "permissao" | "cutucada" | "relancado" | "fim" | "erro" | "entrega" | "entrega_canal", ... }`
 - `passo`: `{ ferramenta, titulo, status }` (de `tool_call` / `tool_call_update`)
 - `texto`: `{ trecho }` (agrupado do `agent_message_chunk`)
 - `permissao`: `{ ferramenta, alvo, decisao: "permitir" | "negar", regra }`
+- `entrega`: `{ via: "canal" | "resposta" | "arquivo", motor: "agy" | "opencode" }` (a TUI inclui `modo: "tui"`)
+- `entrega_canal`: `{ ferramenta, n?, ok, motivo? }`, tentativa de chamada de uma ferramenta do canal

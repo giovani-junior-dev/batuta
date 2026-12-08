@@ -87,12 +87,13 @@ export function avaliar(s, memoria = {}, agora = Date.now(), t = TEMPOS) {
   // vivo (ele roda o próximo estágio) ou esperando a aprovação dele. O resto (demanda nova, bloqueada, esgotada) seria
   // começar trabalho, que o dreno recusa: abrir uma sessão só para ouvir "parada geral" gasta sessão à toa.
   const emDreno = s.parada?.modo === 'dreno';
-  const trabalho = (s.trabalho || []).filter((i) => !emDreno || ['rodando', 'aguardando_aprovacao'].includes(i.estado));
+  const trabalho = (s.trabalho || []).filter((i) => !emDreno || ['rodando', 'aguardando_aprovacao', 'aguardando_infra'].includes(i.estado));
+  const trabalhoDoOrq = trabalho.filter((i) => i.estado !== 'aguardando_infra');
   const podeAgir = !!orq && s.autorizado && !rodando && !parado && s.estudioVivo;
-  if (podeAgir && !orq.vivo && !orq.paradoPeloDono && trabalho.length && orq.paradoHaMin >= t.orq_morto_min) {
-    escada('V2', `V2:${p}`, 'iniciar', txt('v2.morto', { slugs: trabalho.map((i) => i.slug) }));
+  if (podeAgir && !orq.vivo && !orq.paradoPeloDono && trabalhoDoOrq.length && orq.paradoHaMin >= t.orq_morto_min) {
+    escada('V2', `V2:${p}`, 'iniciar', txt('v2.morto', { slugs: trabalhoDoOrq.map((i) => i.slug) }));
   } else if (podeAgir && orq.vivo && !orq.ocupado && !orq.pergunta && orq.paradoHaMin >= t.orq_parado_min) {
-    const meio = trabalho.filter((i) => !['bloqueado', 'esgotado'].includes(i.estado));
+    const meio = trabalhoDoOrq.filter((i) => !['bloqueado', 'esgotado'].includes(i.estado));
     if (meio.length && s.motorForaDoAr) aviso('V3', `V3:${p}:motor`, txt(s.motorForaDoAr.ate ? 'v3.motorAte' : 'v3.motor', { motor: s.motorForaDoAr.motor, ate: s.motorForaDoAr.ate }), { min: 0 });
     else if (meio.length) escada('V3', `V3:${p}`, 'acordar', txt('v3.parado', { min: Math.floor(orq.paradoHaMin), slugs: meio.map((i) => i.slug) }));
   }
@@ -114,7 +115,7 @@ export function avaliar(s, memoria = {}, agora = Date.now(), t = TEMPOS) {
   }
   // Orquestrador parado sem poder seguir: presente sem autonomia, autonomia escalada ao dono, ou pergunta na tela.
   if (orq && s.estudioVivo && !rodando && !orq.ocupado && !orq.paradoPeloDono) {
-    const viva = (s.demandas || []).find((d) => ['rodando', 'aguardando_aprovacao'].includes(d.estado));
+    const viva = (s.demandas || []).filter((d) => ['rodando', 'aguardando_aprovacao', 'aguardando_infra'].includes(d.estado)).find((d) => d.estado !== 'aguardando_infra');
     const desde = agora - (orq.paradoHaMin || 0) * MIN;
     if (orq.vivo && orq.pergunta && (viva || s.autorizado)) aviso('V4', `V4:${p}:orq`, txt('v4.pergunta'), { desde });
     else if (viva && !s.autorizado && !s.ausente?.parado) aviso('V4', `V4:${p}:orq`, txt(s.autonomia?.parado?.motivo ? 'v4.esperaMotivo' : 'v4.espera', { slug: viva.slug, motivo: s.autonomia?.parado?.motivo }), { desde });
@@ -122,7 +123,7 @@ export function avaliar(s, memoria = {}, agora = Date.now(), t = TEMPOS) {
 
   // Estúdio antigo não diz o estado do orquestrador: com a vez do dono e demanda em andamento, só avisa.
   if (!orq && s.estudioVivo && !s.estudioTravado && !rodando && s.vez?.vez === 'voce' && !s.ausente?.parado) {
-    const viva = (s.demandas || []).find((d) => ['rodando', 'aguardando_aprovacao'].includes(d.estado));
+    const viva = (s.demandas || []).filter((d) => ['rodando', 'aguardando_aprovacao', 'aguardando_infra'].includes(d.estado)).find((d) => d.estado !== 'aguardando_infra');
     if (viva) aviso('V4', `V4:${p}:orq`, txt('v4.espera', { slug: viva.slug }));
   }
 

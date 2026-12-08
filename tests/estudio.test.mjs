@@ -2,6 +2,7 @@ import './home-temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -20,6 +21,13 @@ process.env.AGY_SDLC_AGY_BIN ||= `${process.execPath}|${FAKE}`;
 // revisão não passaria do estágio. Aqui ele nunca existe.
 const SEM_OPENCODE = join(tmpdir(), 'nao-existe', 'opencode');
 process.env.AGY_SDLC_OPENCODE_BIN = SEM_OPENCODE;
+async function portaEfemera() {
+  const srv = createServer();
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  const porta = srv.address().port;
+  await new Promise((ok) => srv.close(ok));
+  return porta;
+}
 
 function projeto(cenario = {}) {
   const repo = mkdtempSync(join(tmpdir(), 'agy-estudio-'));
@@ -31,8 +39,8 @@ function projeto(cenario = {}) {
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ pr_base: 'main', verify: { cmd: '' }, run: { cmd: 'node -e "require(\'http\').createServer((q,s)=>s.end(\'ok\')).listen({port})"', health: 'http://127.0.0.1:{port}/', port: 18766, timeout_s: 20 } }));
   mkdirSync(join(repo, 'specs', 'todo', 'tarefas'), { recursive: true });
   writeFileSync(join(repo, 'specs', 'todo', 'SPEC.md'), '# SPEC\n');
-  writeFileSync(join(repo, 'specs', 'todo', 'tarefas', 'dev-1.md'), '# dev-1\nArquivos seus (só este): index.html\n');
-  writeFileSync(join(repo, 'specs', 'todo', 'tarefas', 'dev-2.md'), '# dev-2\nArquivos seus (só este): app.js\n');
+  writeFileSync(join(repo, 'specs', 'todo', 'tarefas', 'dev-1.md'), '# dev-1\nArquivos seus (só estes): index.html, arquivo-dev-1.txt\n');
+  writeFileSync(join(repo, 'specs', 'todo', 'tarefas', 'dev-2.md'), '# dev-2\nArquivos seus (só estes): app.js, arquivo-dev-2.txt\n');
   writeFileSync(join(repo, 'cenario.json'), JSON.stringify(cenario));
   const env = { AGY_SDLC_AGY_BIN: `${process.execPath}|${FAKE}`, AGY_SDLC_OPENCODE_BIN: SEM_OPENCODE, FAKE_AGY_CENARIO: join(repo, 'cenario.json'), FAKE_AGY_ESTADO: join(repo, 'estado.json') };
   const hub = (...a) => JSON.parse(execFileSync(process.execPath, [HUB, ...a], { windowsHide: true, cwd: repo, env: { ...process.env, ...env }, encoding: 'utf8' }).trim().split('\n').pop());
@@ -47,7 +55,7 @@ test('modelo: grafo com orquestrador, devs da tarefa, hub e papéis do adw; fios
   hub('stage', 'todo');
   g = grafoDemanda(repo, 'todo');
   assert.deepEqual(g.nos.map((n) => n.id), ['orq', 'dev-1', 'dev-2', 'hub'], 'cards nascem com as sessões');
-  assert.equal(g.nos.find((n) => n.id === 'dev-1').sub, 'index.html');
+  assert.equal(g.nos.find((n) => n.id === 'dev-1').sub, 'index.html, arquivo-dev-1.txt');
   assert.equal(g.nos.find((n) => n.id === 'orq').tipo, 'terminal');
   hub('stage', 'todo');
   g = grafoDemanda(repo, 'todo');
@@ -92,14 +100,13 @@ test('controle: mensagem do Estúdio chega ao agente como orientação', { timeo
   assert.ok(prompts >= 2, 'houve um turno extra com a orientação');
 });
 
-test('servidor: token, origem e caminhos são exigidos', { timeout: 60000 }, async () => {
+test('servidor: token, origem e caminhos são exigidos [estúdio real]', { timeout: 60000 }, async () => {
   const { repo, hub } = projeto();
   hub('init', 'todo');
   const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
-  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(47000 + Math.floor(Math.random() * 1000), 200);
-  const e = await iniciarEstudio(repo, porta);
+  const e = await iniciarEstudio(repo, 0);
   try {
-    const base = `http://127.0.0.1:${porta}`;
+    const base = `http://127.0.0.1:${e.porta}`;
     assert.equal((await fetch(`${base}/`)).status, 200, 'página abre sem token');
     assert.equal((await fetch(`${base}/api/demandas`)).status, 403, 'api sem token');
     assert.equal((await fetch(`${base}/api/demandas`, { headers: { 'x-estudio-token': 'errado' } })).status, 403);
@@ -170,16 +177,15 @@ test('servidor: token, origem e caminhos são exigidos', { timeout: 60000 }, asy
   }
 });
 
-test('servidor: origem do túnel declarada em AGY_SDLC_ESTUDIO_ORIGENS é aceita; outras não', { timeout: 60000 }, async () => {
+test('servidor: origem do túnel declarada em AGY_SDLC_ESTUDIO_ORIGENS é aceita; outras não [estúdio real]', { timeout: 60000 }, async () => {
   const { repo, hub } = projeto();
   hub('init', 'todo');
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const porta = await portaLivre(48000 + Math.floor(Math.random() * 1000), 200);
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
   process.env.AGY_SDLC_ESTUDIO_ORIGENS = 'https://estudio.exemplo.com/, http://inseguro.com';
-  const e = await iniciarEstudio(repo, porta);
+  const e = await iniciarEstudio(repo, 0);
   delete process.env.AGY_SDLC_ESTUDIO_ORIGENS;
   try {
-    const base = `http://127.0.0.1:${porta}`;
+    const base = `http://127.0.0.1:${e.porta}`;
     const com = (origin) => fetch(`${base}/api/demandas`, { headers: { 'x-estudio-token': e.token, origin } }).then((r) => r.status);
     assert.equal(await com('https://estudio.exemplo.com'), 200, 'origem do túnel');
     assert.equal(await com('http://inseguro.com'), 403, 'só https');
@@ -187,7 +193,7 @@ test('servidor: origem do túnel declarada em AGY_SDLC_ESTUDIO_ORIGENS é aceita
   } finally { e.fechar(); }
 });
 
-test('servidor: vídeo e trace do tester saem por /api/evidencia, com Range; caminho fora da lista é recusado', { timeout: 60000 }, async () => {
+test('servidor: vídeo e trace do tester saem por /api/evidencia, com Range; caminho fora da lista é recusado [estúdio real]', { timeout: 60000 }, async () => {
   const { repo, hub } = projeto();
   hub('init', 'todo');
   const pw = join(repo, 'specs', 'todo', 'runs', 'e2e-1', 'tester', 'playwright-mcp');
@@ -195,12 +201,11 @@ test('servidor: vídeo e trace do tester saem por /api/evidencia, com Range; cam
   writeFileSync(join(pw, 'video-1.webm'), '0123456789');
   writeFileSync(join(pw, 'trace.zip'), 'PK');
   writeFileSync(join(repo, 'specs', 'todo', 'SPEC.md'), '# segredo');
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const porta = await portaLivre(47000 + Math.floor(Math.random() * 900), 200);
-  const e = await iniciarEstudio(repo, porta);
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
   try {
-    const url = (arquivo, t = e.token) => `http://127.0.0.1:${porta}/api/evidencia?slug=todo&run=e2e-1&agente=tester&arquivo=${encodeURIComponent(arquivo)}&t=${t}`;
-    const det = await (await fetch(`http://127.0.0.1:${porta}/api/agente?slug=todo&run=e2e-1&agente=tester&t=${e.token}`)).json();
+    const url = (arquivo, t = e.token) => `http://127.0.0.1:${e.porta}/api/evidencia?slug=todo&run=e2e-1&agente=tester&arquivo=${encodeURIComponent(arquivo)}&t=${t}`;
+    const det = await (await fetch(`http://127.0.0.1:${e.porta}/api/agente?slug=todo&run=e2e-1&agente=tester&t=${e.token}`)).json();
     assert.deepEqual(det.evidencias.map((x) => x.arquivo), ['playwright-mcp/trace.zip', 'playwright-mcp/video-1.webm']);
     const v = await fetch(url('playwright-mcp/video-1.webm'));
     assert.equal(v.status, 200); assert.equal(v.headers.get('content-type'), 'video/webm'); assert.equal(await v.text(), '0123456789');
@@ -213,40 +218,37 @@ test('servidor: vídeo e trace do tester saem por /api/evidencia, com Range; cam
   } finally { e.fechar(); }
 });
 
-test('servidor: reiniciar mantém o mesmo link (token); --novo-token troca', { timeout: 60000 }, async () => {
+test('servidor: reiniciar mantém o mesmo link (token); --novo-token troca [estúdio real]', { timeout: 60000 }, async () => {
   const { repo } = projeto();
   const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
-  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(41000 + Math.floor(Math.random() * 500), 200);
-  const a = await iniciarEstudio(repo, porta); a.fechar();
-  const b = await iniciarEstudio(repo, porta + 1); b.fechar();
+  const a = await iniciarEstudio(repo, 0); a.fechar();
+  const b = await iniciarEstudio(repo, a.porta); b.fechar();
   assert.equal(b.token, a.token, 'a aba aberta reconecta sozinha depois de reiniciar');
-  const c = await iniciarEstudio(repo, porta + 2, { novoToken: true }); c.fechar();
+  const c = await iniciarEstudio(repo, a.porta, { novoToken: true }); c.fechar();
   assert.notEqual(c.token, a.token);
 });
 
-test('servidor: o card do orquestrador mostra o estado real do terminal, e a demanda diz se foi entregue', { timeout: 60000 }, async () => {
+test('servidor: o card do orquestrador mostra o estado real do terminal, e a demanda diz se foi entregue [estúdio real]', { timeout: 60000 }, async () => {
   const { repo, hub } = projeto();
   hub('init', 'todo');
   const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
-  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(41600 + Math.floor(Math.random() * 300), 200);
-  const e = await iniciarEstudio(repo, porta);
+  const e = await iniciarEstudio(repo, 0);
   try {
-    const g = await (await fetch(`http://127.0.0.1:${porta}/api/grafo?slug=todo&t=${e.token}`)).json();
+    const g = await (await fetch(`http://127.0.0.1:${e.porta}/api/grafo?slug=todo&t=${e.token}`)).json();
     const orq = g.nos.find((n) => n.id === 'orq');
     assert.equal(orq.statusChave, 'parado', 'terminal do orquestrador fechado aparece como parado, não como "entregou"');
-    const d = await (await fetch(`http://127.0.0.1:${porta}/api/demandas`, { headers: { 'x-estudio-token': e.token } })).json();
+    const d = await (await fetch(`http://127.0.0.1:${e.porta}/api/demandas`, { headers: { 'x-estudio-token': e.token } })).json();
     assert.equal(d.demandas[0].entregue, false);
     assert.equal(g.entrega, null);
   } finally { e.fechar(); }
 });
 
-test('servidor: imagem colada no terminal é salva no projeto e o caminho vai para o prompt', { timeout: 60000 }, async () => {
+test('servidor: imagem colada no terminal é salva no projeto e o caminho vai para o prompt [estúdio real]', { timeout: 60000 }, async () => {
   const { repo, hub } = projeto();
   hub('init', 'todo');
   const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
-  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(40900 + Math.floor(Math.random() * 80), 200);
-  const e = await iniciarEstudio(repo, porta);
-  const base = `http://127.0.0.1:${porta}`;
+  const e = await iniciarEstudio(repo, 0);
+  const base = `http://127.0.0.1:${e.porta}`;
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
   try {
     const ab = await fetch(`${base}/api/pty`, { method: 'POST', headers: H, body: JSON.stringify({ id: 'todo.build-1.dev-1', cwd: repo, args: ['--agent', 'sdlc-dev'] }) });
@@ -266,17 +268,16 @@ test('servidor: imagem colada no terminal é salva no projeto e o caminho vai pa
   } finally { e.fechar(); }
 });
 
-test('servidor: anexo da caixa aceita qualquer arquivo, fica fora do git e não escreve no terminal', { timeout: 60000 }, async () => {
+test('servidor: anexo da caixa aceita qualquer arquivo, fica fora do git e não escreve no terminal [estúdio real]', { timeout: 60000 }, async () => {
   const { repo, hub } = projeto();
   hub('init', 'todo');
-  const { iniciarEstudio, portaLivre, nomeAnexo } = await import('../plugin/estudio/server.mjs');
+  const { iniciarEstudio, nomeAnexo } = await import('../plugin/estudio/server.mjs');
   assert.equal(nomeAnexo('C:\\fotos\\Relatório de Março (final).pdf'), 'Relatorio-de-Marco-final-.pdf');
   assert.equal(nomeAnexo('../../.env'), 'env');
   assert.equal(nomeAnexo(''), 'arquivo');
   assert.ok(nomeAnexo(`${'a'.repeat(200)}.csv`).endsWith('.csv') && nomeAnexo(`${'a'.repeat(200)}.csv`).length <= 80);
-  const porta = await portaLivre(40700 + Math.floor(Math.random() * 80), 200);
-  const e = await iniciarEstudio(repo, porta);
-  const base = `http://127.0.0.1:${porta}`;
+  const e = await iniciarEstudio(repo, 0);
+  const base = `http://127.0.0.1:${e.porta}`;
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
   try {
     const ab = await fetch(`${base}/api/pty`, { method: 'POST', headers: H, body: JSON.stringify({ id: 'todo.build-1.dev-1', cwd: repo, args: ['--agent', 'sdlc-dev'] }) });
@@ -297,16 +298,15 @@ test('servidor: anexo da caixa aceita qualquer arquivo, fica fora do git e não 
   } finally { e.fechar(); }
 });
 
-test('servidor: painel Time lê e grava motor e modelo por papel no team.json, sem perder o resto', { timeout: 60000 }, async () => {
+test('servidor: painel Time lê e grava motor e modelo por papel no team.json, sem perder o resto [estúdio real]', { timeout: 60000 }, async () => {
   const { repo, hub } = projeto();
   hub('init', 'todo');
   // Formato antigo (modelos planos = agy) precisa continuar valendo.
   const arq = join(repo, '.agy-sdlc', 'team.json');
   writeFileSync(arq, JSON.stringify({ ...JSON.parse(readFileSync(arq, 'utf8')), modelos: { padrao: 'gemini-x', dev: 'gemini-y' } }));
   const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
-  const porta = await (await import('../plugin/estudio/server.mjs')).portaLivre(40500 + Math.floor(Math.random() * 15), 200);
-  const e = await iniciarEstudio(repo, porta);
-  const base = `http://127.0.0.1:${porta}`;
+  const e = await iniciarEstudio(repo, 0);
+  const base = `http://127.0.0.1:${e.porta}`;
   const H = { 'x-estudio-token': e.token, 'content-type': 'application/json' };
   try {
     assert.equal((await fetch(`${base}/api/time`)).status, 403, 'sem token recusado');
@@ -375,10 +375,10 @@ test('servidor: esforço por papel e do orquestrador no Time (níveis do modelo,
   assert.deepEqual(lerVariantesOpencode(saida), { 'opencode-go/glm-5.3-flash': ['low', 'high', 'max'], 'opencode/mimo': [] });
 });
 
-test('estudio --detach: ao reiniciar, volta à porta da última vez (mesmo link)', { timeout: 150000 }, async () => {
+test('estudio --detach: ao reiniciar, volta à porta da última vez (mesmo link) [estúdio real]', { timeout: 150000 }, async () => {
   const { repo, hub } = projeto();
-  const { estudioAtivo, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const porta = await portaLivre(18950);
+  const { estudioAtivo } = await import('../plugin/estudio/server.mjs');
+  const porta = await portaEfemera();
   // Registro de um Estúdio que já morreu, na porta P: o novo deve voltar para P, não para a primeira livre.
   writeFileSync(join(repo, '.agy-sdlc', 'estudio-servidor.json'), JSON.stringify({ url: `http://127.0.0.1:${porta}/?t=x`, porta, pid: 999999 }));
   // O --detach espera 20 s; com a máquina carregada o Estúdio pode subir depois. Então espera o registro novo
@@ -402,17 +402,17 @@ test('estudio --detach: ao reiniciar, volta à porta da última vez (mesmo link)
   }
 });
 
-test('estudio: sem conseguir gravar o registro, o servidor fecha a porta e falha (não fica vivo sem ninguém achar)', { timeout: 60000 }, async () => {
+test('portaLivre: servidor sem registro fecha a porta e falha; a porta continua livre [estúdio real]', { timeout: 60000 }, async () => {
   const { repo } = projeto();
   const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
   const { mkdirSync } = await import('node:fs');
   mkdirSync(join(repo, '.agy-sdlc', 'estudio-servidor.json')); // renomear por cima de uma pasta sempre falha
-  const porta = await portaLivre(18990);
+  const porta = await portaEfemera();
   await assert.rejects(iniciarEstudio(repo, porta, {}), /estudio-servidor\.json/);
   assert.equal(await portaLivre(porta, 1), porta, 'a porta foi liberada');
 });
 
-test('estudio --detach: Estúdio que não se registra em 20 s é encerrado, e o erro diz o pid', { timeout: 90000 }, () => {
+test('estudio --detach: Estúdio que não se registra em 20 s é encerrado, e o erro diz o pid [estúdio real]', { timeout: 90000 }, () => {
   const { repo, env } = projeto();
   let erro = '';
   try { execFileSync(process.execPath, [HUB, 'estudio', '--detach'], { windowsHide: true, cwd: repo, env: { ...process.env, ...env, AGY_SDLC_ESTUDIO_REGISTRAR: '0' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { erro = String(e.stdout); }

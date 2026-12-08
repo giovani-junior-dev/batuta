@@ -80,7 +80,11 @@ function adotarECommitar(dest, base) {
   let j = null;
   try { j = JSON.parse(a.saida.split('\n').pop()); } catch { /* sem json */ }
   if (!j?.ok) throw new Error(`adopt falhou: ${(j?.erro || a.saida).slice(-400)}`);
-  const caminhos = [...(j.criados || []), '.gitignore'].filter((p) => existsSync(join(dest, p)));
+  const docsAgentes = [
+    ...(j.docs_agentes?.criados || []),
+    ...(j.docs_agentes?.bloco?.acao === 'adicionado' && j.docs_agentes.bloco.arquivo ? [j.docs_agentes.bloco.arquivo] : []),
+  ];
+  const caminhos = [...new Set([...(j.criados || []), ...docsAgentes, '.gitignore'])].filter((p) => existsSync(join(dest, p)));
   if (caminhos.length) {
     git(dest, 'add', '--', ...caminhos);
     const c = git(dest, 'commit', '-q', '-m', 'chore: adota o agy-sdlc');

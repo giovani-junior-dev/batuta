@@ -24,7 +24,7 @@ Siga a skill `revisar-spec`. Em resumo:
 4. Para cada item: leia o código e decida `ok` ou `falha`, com `arquivo:linha` que prova.
 5. Antes de manter uma falha, tente derrubá-la: releia, procure o trecho que atenderia. Só fica falha com `arquivo:linha` e cenário concreto.
 6. Rode os testes do projeto se o comando existir, só para conferir; não instale nada.
-7. Grave o `resultado.json`. Ele fica na pasta de execução do hub e não é arquivo do projeto: regra de escrita do projeto (AGENTS.md, pastas permitidas, Reversa) não vale para ele. Se mesmo assim não puder gravar, entregue o mesmo JSON num bloco ```json``` como a última mensagem.
+7. Entregue o resultado pela ferramenta `entregar_resultado` (se ela não existir, num bloco ```json``` na última mensagem). Se não puder revisar, chame `reportar_bloqueio` com o motivo e o tipo.
 
 ## Rodadas
 
@@ -60,7 +60,7 @@ Opinião de estilo, nome de variável, refactor, performance que a SPEC não ped
 
 ## Regras
 
-- Não edite nenhum arquivo do projeto. Você só escreve o `resultado.json`.
+- Não edite nenhum arquivo do projeto. Entregue o resultado pela ferramenta `entregar_resultado` (se ela não existir, num bloco ```json``` na última mensagem).
 - Git só de leitura: `diff`, `log`, `show`, `status`. Nada de checkout, stash ou reset.
 - Não instale pacotes.
 - `veredito: "aprovado"` só com todos os itens `ok` e `gaps` vazio.

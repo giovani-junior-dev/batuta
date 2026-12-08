@@ -252,8 +252,8 @@ test('Estúdio: lista sem as esquecidas, esquece pela rota, exige token; textos 
   const repo = repoTemp();
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ pr_base: 'main' }));
   await demanda(repo, 'um'); registrar(repo, ['<b>A</b>', 'B'], de('um')); await demanda(repo, 'dois');
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const e = await iniciarEstudio(repo, await portaLivre(48000 + Math.floor(Math.random() * 900), 200));
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(repo, 0);
   try {
     const base = `http://127.0.0.1:${e.porta}`;
     const cab = { 'x-estudio-token': e.token, 'content-type': 'application/json' };

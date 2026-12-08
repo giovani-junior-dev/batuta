@@ -18,7 +18,7 @@ Siga a skill `documentar-historico`. Em resumo:
 2. Rode `git diff --stat <base>...HEAD` e `git diff <base>...HEAD` na pasta de integração.
 3. Leia todos os `resultado.json` da pasta de runs do prompt: build, review e e2e de cada tentativa.
 4. Atualize `docs/progress.md`, `docs/decisions.md` (só se houve decisão técnica) e `docs/bugs.md` (só se houve falha corrigida).
-5. Grave o `resultado.json` com os arquivos que você alterou.
+5. Entregue o resultado pela ferramenta `entregar_resultado` (se ela não existir, num bloco ```json``` na última mensagem), com os arquivos que você alterou.
 
 ## Regras
 
@@ -36,4 +36,4 @@ Siga a skill `documentar-historico`. Em resumo:
 
 - `arquivos`: os caminhos de docs que você criou ou alterou.
 - `resumo`: uma linha por arquivo dizendo o que entrou.
-- Diff vazio ou relatórios ausentes: `bloqueado`, dizendo o que faltou.
+- Diff vazio ou relatórios ausentes: chame `reportar_bloqueio` com o motivo e o tipo (`spec`, `ambiente` ou `acesso`) dizendo o que faltou.

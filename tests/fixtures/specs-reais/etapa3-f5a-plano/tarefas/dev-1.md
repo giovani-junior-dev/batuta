@@ -1,0 +1,1 @@
+Arquivos seus (só estes): plugin/hub/lib/plano.mjs (novo), plugin/hub/agy-hub.mjs, plugin/hub/lib/freios.mjs (só SEMPRE_PROTEGIDOS), tests/planos/curto.html (novo), tests/planos/faseado.html (novo), tests/plano.test.mjs (novo)

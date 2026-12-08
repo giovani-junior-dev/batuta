@@ -276,6 +276,9 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
   });
 
   await new Promise((ok, falha) => { srv.once('error', falha); srv.listen(porta, '127.0.0.1', ok); });
+  porta = srv.address().port;
+  origens.add(`http://127.0.0.1:${porta}`);
+  origens.add(`http://localhost:${porta}`);
   const url = `http://127.0.0.1:${porta}/?t=${token}`;
   const supervisor = iniciarSupervisor(ocupados, vigia);
   if (process.env.AGY_SDLC_ESTUDIO_REGISTRAR !== '0') gravarJson(arqPortal(), { url, porta, pid: process.pid, inicio: new Date().toISOString() }, { privado: true });

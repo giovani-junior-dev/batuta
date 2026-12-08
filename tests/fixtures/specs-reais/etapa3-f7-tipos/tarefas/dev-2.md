@@ -1,0 +1,1 @@
+Arquivos seus (só estes): plugin/hub/lib/pipeline.mjs, plugin/hub/agy-hub.mjs, plugin/hub/lib/prompts.mjs, plugin/hub/lib/policy.mjs, intent/TEMPLATE.md, plugin/skills/planf3/modelos/curto.html, plugin/skills/planf3/modelos/faseado.html, tests/tipos.test.mjs (novo)

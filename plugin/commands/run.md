@@ -23,6 +23,7 @@ Rode `echo "$AGY_SDLC_DENTRO_ESTUDIO"` (no PowerShell: `$env:AGY_SDLC_DENTRO_EST
 3. **Dentro do Estúdio** (variável `AGY_SDLC_DENTRO_ESTUDIO=1`): não suba o painel; o Estúdio já mostra tudo. **Fora dele:** suba o painel com Bash em background (`HUB painel`), se ainda não estiver no ar, e mande ao dono o link que ele imprimir no campo `url` (traz o token `?t=`).
 
 ## Laço (até `concluido`, ou até um caso da lista fechada)
+- **`laco: hub` no team.json:** o hub roda os estágios e te acorda com o resumo de estado só para decidir (`aguardando_aprovacao`, bloqueio de agente, thrash, `esgotado`). Não rode `HUB stage` à mão sem motivo (a trava do slug barra duplicata); trate o que ele trouxe pelos itens abaixo. Com `laco: orquestrador` (padrão), siga o laço normal.
 - **`rodando`:** `HUB stage <slug>` com Bash `run_in_background: true`. Espere a notificação; não faça polling. Leia a última linha JSON do arquivo de saída e mande ao dono uma linha de progresso. Depois siga a tabela da persona.
 - **Chegou um `[agy-sdlc · alerta …]` no meio do estágio:** trate na hora, pela seção "Alertas do time" da persona (`HUB controle`, `HUB parar` + `HUB retomar`). Não espere o estágio acabar para agir num agente bloqueado ou travado.
 - **`aguardando_aprovacao`:** carregue a skill `agy-sdlc:aprovar` e siga-a. O gate confere os critérios da SPEC, o verify, segredos e a rubrica do reviewer (`specs/<slug>/rubrica-revisao.md`); não rode revisão de código extra por cima do review do hub.

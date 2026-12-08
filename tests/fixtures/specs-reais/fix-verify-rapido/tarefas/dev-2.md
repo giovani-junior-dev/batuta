@@ -1,0 +1,1 @@
+Arquivos seus (só estes): plugin/hub/lib/verify-reuso.mjs (novo), plugin/hub/agy-hub.mjs, plugin/hub/lib/entrega.mjs, plugin/hub/lib/freios.mjs, plugin/hub/lib/metricas.mjs, plugin/skills/aprovar/SKILL.md, tests/verify-reuso.test.mjs (novo); e, só no nome do `test(...)`, os arquivos listados em C4

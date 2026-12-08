@@ -715,8 +715,8 @@ test('guard-bash, ..: segue os cd do comando; sair do worktree para a .agy-sdlc 
 test('Estúdio: o dono entrega como dono (o mesmo entregar --confirmado do terminal)', { timeout: 240000 }, async () => {
   const p = projeto({ time: { protegidos: ['arquivo-dev-1.txt'] } });
   p.concluir();
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
-  const e = await iniciarEstudio(p.repo, await portaLivre(45000 + Math.floor(Math.random() * 900), 200), { aoEncerrar: () => {} });
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
+  const e = await iniciarEstudio(p.repo, 0, { aoEncerrar: () => {} });
   try {
     const base = `http://127.0.0.1:${e.porta}`;
     const cab = { 'x-estudio-token': e.token, 'content-type': 'application/json', origin: base };
@@ -726,6 +726,11 @@ test('Estúdio: o dono entrega como dono (o mesmo entregar --confirmado do termi
     const r = await (await fetch(`${base}/api/freios/entregar`, { method: 'POST', headers: cab, body: '{"slug":"todo"}' })).json();
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(r.entrega.por, 'dono');
+    const eventosEntrega = lerJsonl(join(p.repo, '.agy-sdlc', 'eventos.jsonl')).filter((evento) => evento.tipo.startsWith('entrega_dono_'));
+    assert.deepEqual(eventosEntrega.map(({ tipo, slug, ok }) => ({ tipo, slug, ok })), [
+      { tipo: 'entrega_dono_pedido', slug: 'todo', ok: undefined },
+      { tipo: 'entrega_dono_resultado', slug: 'todo', ok: true },
+    ]);
     assert.deepEqual((await (await fetch(`${base}/api/freios`, { headers: cab })).json()).entregas, []);
   } finally { e.fechar(); }
 });
@@ -789,15 +794,13 @@ test('Estúdio e portal: painel Freios lê e grava; "Parar tudo" pede a parada e
     return r;
   };
   const repo = novo(); const outro = novo();
-  const { iniciarEstudio, portaLivre } = await import('../plugin/estudio/server.mjs');
+  const { iniciarEstudio } = await import('../plugin/estudio/server.mjs');
   const { iniciarPortal } = await import('../plugin/estudio/portal.mjs');
   const { registrarProjeto } = await import('../plugin/hub/lib/projetos.mjs');
   let encerrado = 0;
-  const pPortal = await portaLivre(47000 + Math.floor(Math.random() * 900), 200);
-  process.env.AGY_SDLC_PORTAL_PORTA = String(pPortal);
-  const e = await iniciarEstudio(repo, await portaLivre(pPortal + 1, 200), { aoEncerrar: () => { encerrado++; } });
+  const e = await iniciarEstudio(repo, 0, { aoEncerrar: () => { encerrado++; } });
   const nomeOutro = registrarProjeto(outro);
-  const p = await iniciarPortal(pPortal);
+  const p = await iniciarPortal(0);
   try {
     const base = `http://127.0.0.1:${e.porta}`;
     const cab = { 'x-estudio-token': e.token, 'content-type': 'application/json', origin: base };
@@ -832,7 +835,7 @@ test('Estúdio e portal: painel Freios lê e grava; "Parar tudo" pede a parada e
     assert.match(html, /mod\/freios\.css/); assert.match(html, /mod\/freios\.js/);
 
     // Portal: "Parar tudo" com dreno. O Estúdio no ar, sem nada em andamento, para sozinho; o outro fica com o dreno gravado.
-    const P = `http://127.0.0.1:${pPortal}`;
+    const P = `http://127.0.0.1:${p.porta}`;
     const pc = { 'x-portal-token': p.token, 'content-type': 'application/json', origin: P };
     assert.equal((await fetch(`${P}/api/freios/retomar-tudo`, { method: 'POST', headers: { 'x-portal-token': p.token }, body: '{}' })).status, 403, 'portal: sem Origin, recusa');
     assert.equal((await fetch(`${P}/api/freios/parar-tudo`, { method: 'POST', body: '{"modo":"dreno"}' })).status, 403);

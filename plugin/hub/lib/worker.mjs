@@ -1,15 +1,17 @@
 // Executa UM agente agy por ACP até ele gravar o resultado: política, eventos, watchdog, retomada.
-import { existsSync } from 'node:fs';
+import { existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { AcpClient, mcpServer } from './acp.mjs';
+import { AcpClient, mcpCanal, mcpServer } from './acp.mjs';
 import { decidir } from './policy.mjs';
 import { agora, anexarJsonl, gravarJson, gravarTexto, lerJson, lerJsonl } from './util.mjs';
 import { alertar } from './alertas.mjs';
 import { ARQ_SERVIDOR_OC, COTA, acpDe, avisoDeCota, resetDaCota, ajustarEsforco, niveisAgy, separarSufixoAgy, textoPersona } from './motores.mjs';
 import { randomBytes } from 'node:crypto';
 import { mascarar } from './mascarar.mjs';
+import { semSegredos as ocultar } from './segredos.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
-import { recusaNoTexto, resultadoDaResposta, validarResultado } from './resultado.mjs';
+import { entregaDoRun, recusaNoTexto, validarResultado } from './resultado.mjs';
+import { cobrancaEntrega, LEMBRETE_ENTREGA } from './canal.mjs';
 
 const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document', batedor: 'sdlc-batedor' };
 
@@ -23,24 +25,36 @@ const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-test
  * @param {string} o.runDir pasta do run (prompt.md, eventos.jsonl, sessao.json, resultado.json)
  * @param {object} o.permissoes { leitura[], escrita[], mcp[], rede[] }
  * @param {object} o.watchdog { sem_evento_min, cutucadas, relancamentos, max_min }
- * @returns {Promise<{ ok: boolean, resultado?: object, erro?: string, sessionId?: string }>}
+ * @param {{ sessionId: string }} [o.retomar] reabre essa conversa e manda `o.prompt` (a correção) em vez da tarefa;
+ *   se não abrir: evento `sessao_nao_retomada` e sessão nova com `o.promptNovo` (a tarefa + passagem)
+ * @param {string} [o.promptNovo]
+ * @returns {Promise<{ ok: boolean, resultado?: object, erro?: string, sessionId?: string, retomada: boolean }>}
  */
 export async function rodarAgente(o) {
   const abertos = [];
-  try { return await rodarSessao(o, abertos); } finally { for (const c of abertos) if (c.vivo) c.kill(); } // erro no meio (disco cheio, EPERM) não deixa o processo do agente vivo
+  const info = { retomada: false };
+  try { return { ...(await rodarSessao(o, abertos, info)), retomada: info.retomada }; } finally { await Promise.all(abertos.map((c) => c.encerrar())); } // erro no meio (disco cheio, EPERM) não deixa o processo do agente vivo; e quando o estágio segue, ele já saiu de fato
 }
 
-async function rodarSessao(o, abertos) {
+async function rodarSessao(o, abertos, info) {
   const { papel, nome, cwd, runDir } = o;
   const wd = { sem_evento_min: 8, cutucadas: 2, relancamentos: 2, max_min: 90, ...(o.watchdog || {}) };
   const eventos = join(runDir, 'eventos.jsonl');
   const resultadoArq = join(runDir, 'resultado.json');
   const persona = o.persona || PERSONA[papel];
   const motor = o.motor || 'agy';
-  // O OpenCode não carrega personas por nome no ACP: a persona do time vai no começo da tarefa.
-  if (motor === 'opencode') o = { ...o, prompt: `${textoPersona(persona)}\n\n---\n\n${o.prompt}` };
-  const mcp = (o.permissoes?.mcp || []).map((n) => mcpServer(n, { saida: join(runDir, n), origens: o.permissoes?.origens }));
-  const ctx = { papel, ...o.permissoes };
+  // O OpenCode não carrega personas por nome no ACP: a persona do time vai no começo da tarefa. A conversa reaberta já a
+  // tem no histórico: só o prompt de sessão nova leva a persona.
+  const comPersona = (t) => (motor === 'opencode' ? `${textoPersona(persona)}\n\n---\n\n${t}` : t);
+  // D-10: segredos que o agente precisa ver (token do Estúdio na URL do tester) não ficam no prompt.md gravado.
+  const semSegredos = (t) => ocultar(t, o.segredos);
+  const retomar = o.retomar?.sessionId ? o.retomar : null;
+  o = { ...o, prompt: retomar ? o.prompt : comPersona(o.prompt), promptNovo: o.promptNovo ? comPersona(o.promptNovo) : o.promptNovo };
+  const token = o.canal === false ? null : randomBytes(16).toString('hex');
+  if (token) { try { unlinkSync(join(runDir, 'entrega-canal.json')); } catch { /* sem entrega anterior */ } }
+  const mcp = [...(o.permissoes?.mcp || []).map((n) => mcpServer(n, { saida: join(runDir, n), origens: o.permissoes?.origens, visivel: o.permissoes?.navegador_visivel === true })), ...(token ? [mcpCanal({ runDir, papel, cwd, token })] : [])];
+  const ctx = { papel, cwd, ...o.permissoes }; // cwd: o pedido de permissão pode trazer caminho relativo à pasta da sessão
+  let carregando = false; // o session/load repete a conversa antiga em session/update: não é desta sessão
   const sessao = { papel, nome, persona, motor, cwd, commitInicio: o.commitInicio || null, inicio: agora(), fim: null, sessionId: null, pids: [], cutucadas: 0, relancamentos: 0, permissoes: { permitir: 0, negar: 0 } };
   // Pedidos do controle.jsonl já atendidos: os que a sessão anterior deste run leu (troca, mensagem). Run novo começa
   // do zero: o que o dono gravou enquanto a sessão abria vale para ela.
@@ -48,7 +62,7 @@ async function rodarSessao(o, abertos) {
   let anterior = null;
   try { anterior = lerJson(join(runDir, 'sessao.json'), null); } catch { anterior = {}; }
   sessao.controleLidos = !anterior ? 0 : Number.isInteger(anterior.controleLidos) ? anterior.controleLidos : lerJsonl(controleArq).length;
-  gravarTexto(join(runDir, 'prompt.md'), o.prompt);
+  gravarTexto(join(runDir, 'prompt.md'), semSegredos(o.prompt));
   anexarJsonl(eventos, { tipo: 'inicio', papel, nome, persona, motor, cwd });
 
   let ultimoEvento = Date.now();
@@ -85,6 +99,7 @@ async function rodarSessao(o, abertos) {
       },
     });
     c.on('update', (u) => {
+      if (carregando) return;
       ultimoEvento = Date.now();
       const tipo = u.sessionUpdate;
       if (tipo === 'config_option_update') { if (Array.isArray(u.configOptions)) opcoesConfig = u.configOptions; return; }
@@ -157,14 +172,37 @@ async function rodarSessao(o, abertos) {
     } catch (e) { anexarJsonl(eventos, { tipo: 'erro', fase: 'modelo', erro: `set_model ${alvo.id}: ${e.message}` }); }
   };
 
+  let proximoPrompt = o.prompt;
   try {
     await cliente.initialize();
-    const s = await cliente.newSession(cwd, mcp);
+    let s = null;
+    if (retomar) {
+      try {
+        // O OpenCode só reabre sessão se anunciar loadSession; o agy reabre sempre.
+        if (motor === 'opencode' && !cliente.capacidades?.loadSession) throw new Error('o motor não anuncia loadSession');
+        carregando = true;
+        const l = await cliente.loadSession(retomar.sessionId, cwd, mcp);
+        await new Promise((r) => setTimeout(r, 50)); // o replay da conversa pode chegar logo depois da resposta
+        carregando = false;
+        s = { sessionId: retomar.sessionId, models: l?.models, configOptions: l?.configOptions };
+        info.retomada = true;
+        sessao.retomada = true;
+        anexarJsonl(eventos, { tipo: 'sessao_retomada', sessionId: retomar.sessionId });
+      } catch (e) {
+        carregando = false;
+        anexarJsonl(eventos, { tipo: 'sessao_nao_retomada', motivo: e.message });
+        if (!cliente.vivo) { cliente.kill(); cliente = abrir(); await cliente.initialize(); } // o motor caiu junto: processo novo
+        proximoPrompt = o.promptNovo || o.prompt;
+        gravarTexto(join(runDir, 'prompt.md'), semSegredos(proximoPrompt));
+      }
+    }
+    if (!s) s = await cliente.newSession(cwd, mcp);
     sessao.sessionId = s.sessionId;
     sessao.modelo_padrao_acp = s.models?.currentModelId || null;
     idsModelos = (s.models?.availableModels || []).map((m) => m.modelId).filter(Boolean);
     if (Array.isArray(s.configOptions)) opcoesConfig = s.configOptions;
-    await aplicarModelo();
+    // Conversa reaberta sem a lista de modelos: segue no modelo em que estava (o id do agy leva o esforço no fim).
+    if (!info.retomada || idsModelos.length) await aplicarModelo(); else sessao.modelo = o.modelo || null;
     gravarJson(join(runDir, 'sessao.json'), sessao);
   } catch (e) {
     anexarJsonl(eventos, { tipo: 'erro', fase: 'abrir', erro: e.message, stderr: cliente.stderr.slice(-800) });
@@ -203,7 +241,6 @@ async function rodarSessao(o, abertos) {
     }
   };
 
-  let proximoPrompt = o.prompt;
   let cobrouResultado = false;
   while (true) {
     if (!assumido && Date.now() - inicioTotal > wd.max_min * 60000) {
@@ -261,7 +298,7 @@ async function rodarSessao(o, abertos) {
         fechar({ erro: 'nao_retomou' });
         return { ok: false, erro: `nao retomou sessao: ${e.message}`, sessionId: sessao.sessionId };
       }
-      proximoPrompt = `Você foi interrompido por uma queda técnica. Continue a MESMA tarefa de onde parou, sem refazer o que já está pronto. No fim, grave o resultado em ${resultadoArq} no formato pedido.`;
+      proximoPrompt = `Você foi interrompido por uma queda técnica. Continue a MESMA tarefa de onde parou, sem refazer o que já está pronto. ${LEMBRETE_ENTREGA}`;
       continue;
     }
 
@@ -279,8 +316,8 @@ async function rodarSessao(o, abertos) {
     if (fila.length || interrompidoPorControle) {
       const msgs = fila.splice(0);
       proximoPrompt = msgs.length
-        ? `Orientação do orquestrador (prioridade sobre o que você estava fazendo):\n${msgs.map((m) => `- ${m}`).join('\n')}\n\nContinue a MESMA tarefa considerando isso, sem refazer o que já está pronto. No fim, grave o resultado em ${resultadoArq}.`
-        : `Continue a tarefa agora, sem refazer o que já fez. No fim, grave o resultado em ${resultadoArq}.`;
+        ? `Orientação do orquestrador (prioridade sobre o que você estava fazendo):\n${msgs.map((m) => `- ${m}`).join('\n')}\n\nContinue a MESMA tarefa considerando isso, sem refazer o que já está pronto. ${LEMBRETE_ENTREGA}`
+        : `Continue a tarefa agora, sem refazer o que já fez. ${LEMBRETE_ENTREGA}`;
       continue;
     }
 
@@ -290,11 +327,12 @@ async function rodarSessao(o, abertos) {
         return { ok: false, erro: 'agente travado (passou do teto de cutucadas)', sessionId: sessao.sessionId };
       }
       sessao.cutucadas++;
-      proximoPrompt = `Você ficou parado. Continue a tarefa agora, sem refazer o que já fez. No fim, grave o resultado em ${resultadoArq}.`;
+      proximoPrompt = `Você ficou parado. Continue a tarefa agora, sem refazer o que já fez. ${LEMBRETE_ENTREGA}`;
       continue;
     }
 
-    let v = validarResultado(resultadoArq, papel);
+    let entrega = entregaDoRun({ runDir, papel, token, texto: textoFinal });
+    let v = entrega.ok ? { ok: true, resultado: entrega.resultado, pelaResposta: entrega.via === 'resposta' } : { ok: false, motivo: entrega.motivo };
     // Cota esgotada: repetir ou trocar de modelo no mesmo motor não adianta; o hub vai ao motor reserva.
     if (!v.ok && COTA.test(textoTurno.slice(-3000))) {
       const aviso = avisoDeCota(textoTurno) || 'cota esgotada';
@@ -322,17 +360,14 @@ async function rodarSessao(o, abertos) {
       continue; // mesmo prompt
     }
     // O agente não gravou (regra do projeto, sandbox), mas entregou o JSON na resposta: o hub grava e segue.
-    const daResposta = !v.ok && resultadoDaResposta(textoFinal, papel, { exigirPapel: true });
-    if (daResposta) {
-      gravarJson(resultadoArq, daResposta);
-      anexarJsonl(eventos, { tipo: 'resultado_pela_resposta', motivo: v.motivo });
-      v = { ok: true, resultado: daResposta, pelaResposta: true };
-    }
     if (v.ok) {
+      if (entrega.via === 'resposta') gravarJson(resultadoArq, v.resultado);
+      anexarJsonl(eventos, { tipo: 'entrega', via: entrega.via, motor });
+      if (entrega.via === 'resposta') anexarJsonl(eventos, { tipo: 'resultado_pela_resposta', motivo: 'resultado.json ausente ou inválido' });
       anexarJsonl(eventos, { tipo: 'fim', status: v.resultado.status, stop });
       if (v.resultado.status === 'bloqueado') await alertar(runDir, 'bloqueado', v.resultado.bloqueio || v.resultado.resumo || 'sem motivo');
       fechar({});
-      return { ok: true, resultado: v.resultado, sessionId: sessao.sessionId, ...(v.pelaResposta ? { pelaResposta: true } : {}) };
+      return { ok: true, resultado: v.resultado, sessionId: sessao.sessionId, via: entrega.via, ...(v.pelaResposta ? { pelaResposta: true } : {}) };
     }
     // Recusa explícita de gravar (regra do projeto) não é infra: repetir dá o mesmo. Vira agente bloqueado.
     const recusa = cobrouResultado && recusaNoTexto(`${textoAnterior}\n${textoTurno}`);
@@ -350,6 +385,6 @@ async function rodarSessao(o, abertos) {
     }
     cobrouResultado = true;
     anexarJsonl(eventos, { tipo: 'cutucada', motivo: `resultado: ${v.motivo}` });
-    proximoPrompt = `Falta o resultado (${v.motivo}). Grave AGORA o arquivo ${resultadoArq} exatamente no formato JSON pedido na tarefa, com os campos obrigatórios. Não refaça o trabalho. O arquivo é da pasta de execução do hub, não do projeto: as regras de escrita do projeto não valem para ele. Se mesmo assim não puder gravar, responda só com o mesmo JSON num bloco ${'```'}json${'```'}.`;
+    proximoPrompt = cobrancaEntrega(v.motivo);
   }
 }
