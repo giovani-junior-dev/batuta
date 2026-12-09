@@ -3,12 +3,16 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdirSync, readdirSync, copyFileSync, lstatSync } from 'node:fs';
 import { join, resolve, relative, sep } from 'node:path';
 import { doctor } from './lib/doctor.mjs';
+import { MOTORES } from './lib/motores.mjs';
 import { branchAtual, existeBranch, foraDaBranch, garantirWorktree, git, head, raizRepo, commitar, ehArquivoAprovacao } from './lib/git.mjs';
 import { retomarDemanda } from './lib/retomar.mjs';
 import { retomarInfra, saudeDe } from './lib/retomar-infra.mjs';
+import { comTravaDeVerify } from './lib/verify-trava.mjs';
 import { descricaoGapVerify, falhasDoLog, reverificarIsolado } from './lib/verify-falhas.mjs';
 import { ADW, adwDoIntent, arqPipeline, criarPipeline, evento, lerPipeline, lerTeam, transicionar } from './lib/pipeline.mjs';
 import { conferirOrigem } from './lib/config-origem.mjs';
+import { fasesDe, lerFases, tarefasDaFase, validarFases } from './lib/enxame.mjs';
+import { agirDoGerente, statusDaFase } from './lib/gerente-cmd.mjs';
 import { prepararDocsAgentes } from './lib/docs-agentes.mjs';
 import { caminhoPlano } from './lib/skills.mjs';
 import { gerarDoPlano, hashDoPlano, lerPlano, MSG_PLANO_ALTERADO, planoAlteradoForaDoHub, registrarHashDoPlano } from './lib/plano.mjs';
@@ -21,6 +25,7 @@ import { apagarAusente, assinatura, gravarAusente, horaDeRetomar, gravarAutonomi
 import { atualizarComBase, commitsDaBranch, faltaRevisar, gates, mergear, pontaDe, SEM_REVISAO, TOCA_PROTEGIDO } from './lib/entrega.mjs';
 import { conferirPulados } from './lib/rota.mjs';
 import { limparWorktrees, prepararWorktree } from './lib/worktrees.mjs';
+import { exigirDono } from './lib/dono-sessao.mjs';
 import { alertar, listarAlertas } from './lib/alertas.mjs';
 import { detectarProjeto } from './lib/detectar.mjs';
 import { confiar as confiarProjeto } from './lib/confiados.mjs';
@@ -140,7 +145,7 @@ const comandos = {
     const { mkdirSync: mk } = await import('node:fs');
     mk(dn(gi), { recursive: true });
     const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
-    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/segredos/', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', 'specs/*/revisao.json', 'specs/*/sessoes.json', 'specs/*/rubrica-revisao.md', '.agy-sdlc/despertadores.json', '.agy-sdlc/batedor/', '.agy-sdlc/resumos/', '.agy-sdlc/intents-aprovados.json', '.agy-sdlc/intents-de-fora.json', '.agy-sdlc/team-origem.json', '.agy-sdlc/autonomia.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md', '/VISION.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
+    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/segredos/', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', 'specs/*/revisao.json', 'specs/*/sessoes.json', 'specs/*/rubrica-revisao.md', '.agy-sdlc/despertadores.json', '.agy-sdlc/batedor/', '.agy-sdlc/resumos/', '.agy-sdlc/intents-aprovados.json', '.agy-sdlc/intents-de-fora.json', '.agy-sdlc/team-origem.json', '.agy-sdlc/autonomia.json', '.agy-sdlc/bloqueios-aviso.json', '.agy-sdlc/gerente/', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md', '/VISION.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
     if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
     saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, docs_agentes, evidencias: det.evidencias, avisos: det.avisos, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
@@ -189,12 +194,25 @@ const comandos = {
     if (reservaAbrindo?.vivo && reservaAbrindo.abrindo && process.env.AGY_SDLC_ABRIR_TOKEN !== reservaAbrindo.token) return saida({ ok: false, slug, erro: `o laço do hub está abrindo "${slug}" agora (reserva viva); espere ele terminar` }, 1);
     // F7: --adw vence; sem ele, o ADW vem do `Tipo:`/`Tela:` do intent (sem intent ou sem Tipo: feature).
     const intentDoTipo = join(repo, 'intent', `${slug}.md`);
-    const adw = flags.adw || adwDoIntent(existsSync(intentDoTipo) ? readFileSync(intentDoTipo, 'utf8') : '');
-    if (!ADW[adw]) throw new Error(`adw inválido: ${adw} (${Object.keys(ADW).join(', ')})`);
+    let adw = flags.adw || adwDoIntent(existsSync(intentDoTipo) ? readFileSync(intentDoTipo, 'utf8') : '');
+    if (!ADW[adw] || adw === 'fase') throw new Error(`adw inválido: ${adw} (${Object.keys(ADW).filter((k) => k !== 'fase').join(', ')})`);
     if (existsSync(arqPipeline(repo, slug))) return saida({ ok: false, erro: `demanda "${slug}" já iniciada`, pipeline: lerPipeline(repo, slug) }, 1);
     const c = caminhos(repo, slug);
     if (!existsSync(c.spec)) throw new Error(`falta a SPEC: ${c.spec}`);
     conferirHashPlano(repo, slug, c.spec);
+    // E4 enxame: a SPEC com "## Fases" (2+ fases) vira a demanda-mãe; as tarefas estão em specs/<mae>/fases/<fase>/tarefas.
+    const enx = lerFases(readFileSync(c.spec, 'utf8'));
+    if (enx.declarada) {
+      if (!['feature', 'enxame'].includes(adw)) throw new Error(`a SPEC declara fases (enxame): o tipo ${adw} não combina`);
+      const errosFases = validarFases(slug, enx.fases, { tarefas: (id) => tarefasDaFase(repo, slug, id).length });
+      if (errosFases.length) throw new Error(`fases inválidas: ${errosFases.join('; ')}`);
+      adw = 'enxame';
+      // A volta do review final da mãe precisa de um dev: a tarefa dele é só a correção.
+      if (!lerTarefas(repo, slug).length) {
+        (await import('node:fs')).mkdirSync(c.tarefasDir, { recursive: true }); // mkdirSync de init é local e vem depois
+        writeFileSync(join(c.tarefasDir, 'dev-1.md'), `# dev-1: correção final da demanda-mãe\n\nO hub chama este dev só quando a revisão final da demanda-mãe (depois de todas as fases entrarem) reprova. Corrija o que os gaps apontam, no código que as fases entregaram.\n`);
+      }
+    } else if (adw === 'enxame') throw new Error('adw enxame pede a seção "## Fases" com 2 ou mais fases na SPEC');
     const tarefas = lerTarefas(repo, slug);
     if (!tarefas.length) throw new Error(`falta ao menos uma tarefa em ${c.tarefasDir}\\dev-1.md`);
     // F8: intent que não nasceu do dono (Origem:/Sugestão:) só roda com a aprovação dele pelo Estúdio.
@@ -219,6 +237,7 @@ const comandos = {
     mkdirSync(destSpec, { recursive: true });
     cpSync(c.spec, join(destSpec, 'SPEC.md'));
     cpSync(c.tarefasDir, join(destSpec, 'tarefas'), { recursive: true });
+    if (adw === 'enxame') cpSync(join(repo, 'specs', slug, 'fases'), join(destSpec, 'fases'), { recursive: true }); // as tarefas de cada fase também ficam no histórico
     const intentArq = join(repo, 'intent', `${slug}.md`);
     if (existsSync(intentArq)) { mkdirSync(join(c.integracao, 'intent'), { recursive: true }); cpSync(intentArq, join(c.integracao, 'intent', `${slug}.md`)); }
     commitar(c.integracao, `docs(${slug}): intent, SPEC e tarefas aprovadas`);
@@ -277,6 +296,16 @@ const comandos = {
       solta();
     }
     saida({ ok: true, slug, ...(pausou ? { pausa: lerPausa(repo)?.motivo } : {}), estagio, resultado: r.resultado, motivo: r.motivo, gaps: r.gaps || [], run: r.run || null, detalhes: r.detalhes || null, proximo: p2.estagio, estado: p2.estado, tentativa_build: p2.tentativa_build, motivo_estado: p2.motivo || null });
+  },
+
+  // E4 enxame: os únicos comandos do agente gerente (lista fechada; a política só os deixa para a própria fase).
+  //   gerente <mae> <fase> status | cutucar dev-N | relancar dev-N
+  async gerente() {
+    const repo = repoAdotado();
+    const [mae, fase, acao, dev] = pos;
+    exigirSlug(mae); exigirSlug(fase);
+    const r = acao === 'status' ? statusDaFase(repo, mae, fase) : agirDoGerente(repo, mae, fase, acao, dev);
+    saida(r, r.ok ? 0 : 1);
   },
 
   async approve() {
@@ -360,9 +389,11 @@ const comandos = {
   async retomar() {
     const repo = repoAdotado();
     if (!pos[0]) {
+      exigirDono('`retomar` sem demanda (tira a pausa e a parada)');
       const tinha = retomarFreios(repo, String(flags.motivo || 'dono'));
       return saida({ ok: true, retomado: tinha.pausa || tinha.parada, ...tinha });
     }
+    if (flags.dono) exigirDono('`retomar --dono`');
     const slug = exigirSlug(pos[0]);
     saida({ ok: true, ...retomarDemanda(repo, slug, { maisTentativas: Number(flags['mais-tentativas']) || 0, motivo: flags.motivo || '', dono: !!flags.dono }) });
   },
@@ -372,6 +403,31 @@ const comandos = {
     const slug = exigirSlug(pos[0]);
     const r = await saudeDe(repo, slug);
     saida(r);
+  },
+
+  // E1: conta de teste do e2e. Grava em team.json → e2e.conta só NOMES de variável (o valor vem do ambiente ou do .env do projeto).
+  //   conta-e2e --usuario-env E2E_USUARIO --senha-env E2E_SENHA [--url-login /login] [--seed "npm run seed"] [--env-arquivo .env]
+  //   conta-e2e --status | --remover
+  async ['conta-e2e']() {
+    const { resolverConta, validarConta, gravarConta } = await import('./lib/e2e-conta.mjs');
+    const repo = repoAdotado();
+    const arqTeam = join(repo, '.agy-sdlc', 'team.json');
+    const team = lerJson(arqTeam);
+    const escrita = Object.keys(flags).filter((k) => /^(usuario-env|senha-env|seed|url-login|env-arquivo|remover)(=|$)/.test(k));
+    if (escrita.length && !flags.status) exigirDono('`conta-e2e` (gravar a conta de teste)');
+    if (flags.status && escrita.length) return saida({ ok: false, erro: `--status só lê: não combine com ${escrita.map((k) => '--' + k.split('=')[0]).join(', ')}` }, 1);
+    if (flags.remover) {
+      gravarConta(repo, team, null);
+      return saida({ ok: true, removida: true });
+    }
+    if (flags['usuario-env'] || flags['senha-env']) {
+      const conta = { usuario_env: flags['usuario-env'], senha_env: flags['senha-env'], ...(flags['url-login'] ? { url_login: flags['url-login'] } : {}), ...(flags.seed ? { seed: flags.seed } : {}), ...(flags['env-arquivo'] ? { env_arquivo: flags['env-arquivo'] } : {}) };
+      const v = validarConta(conta);
+      if (!v.ok) return saida({ ok: false, erro: v.erros.join('; ') }, 1);
+      gravarConta(repo, team, conta);
+    }
+    const r = resolverConta(repo, lerTeam(repo));
+    saida({ ok: true, configurada: r.configurada, pronta: r.ok, faltando: r.faltando, erros: r.erros, conta: r.configurada ? { usuario_env: lerTeam(repo).e2e.conta.usuario_env, senha_env: lerTeam(repo).e2e.conta.senha_env, url_login: r.url_login, seed: r.seed } : null });
   },
 
   async ['retomar-infra']() {
@@ -605,10 +661,8 @@ const comandos = {
     const arqTeam = join(repo, '.agy-sdlc', 'team.json');
     const team = lerJson(arqTeam);
     if (flags.modo) {
-      if (!['plano', 'manual'].includes(flags.modo)) throw new Error('use: autonomia --modo plano|manual');
-      team.autonomia = flags.modo;
-      writeFileSync(arqTeam, JSON.stringify(team, null, 2) + '\n');
-      return saida({ ok: true, autonomia: flags.modo });
+      const { gravarModoAutonomia } = await import('./lib/autonomia.mjs');
+      return saida({ ok: true, autonomia: gravarModoAutonomia(repo, flags.modo, team) });
     }
     const a = lerAutonomia(repo);
     if (flags.parar) {
@@ -635,6 +689,7 @@ const comandos = {
   // Merge da demanda concluída na base, depois dos gates (estágios aprovados, revisão depois do último build,
   // autorização). Com GitHub: PR + merge da PR; sem remote: merge local --no-ff.
   async entregar() {
+    if (flags.confirmado) exigirDono('`entregar --confirmado`');
     const repo = repoAdotado();
     const slug = exigirSlug(pos[0]);
     const team = lerTeam(repo);
@@ -645,7 +700,7 @@ const comandos = {
     try {
       const p = lerPipeline(repo, slug);
       const base = p.base || team.pr_base;
-      const plano = modoAutonomia(team) === 'plano' && specAprovada(repo, slug);
+      const plano = modoAutonomia(team) !== 'manual' && specAprovada(repo, slug);
       // Código que ninguém revisou: volta ao review, para a demanda não ficar presa nem sair sem olhar. Duas voltas por
       // demanda: daí em diante a causa é outra (hook, processo) e repetir review, e2e e document não resolve.
       const devolver = async (falhas) => {
@@ -712,7 +767,7 @@ const comandos = {
         }
         if (s.status === 'falhou') {
           const falhasVerify = falhasDoLog(s.saida, 5, c.integracao);
-          const isolado = reverificarIsolado(c.integracao, falhasVerify, team, join(c.runs, 'verify-entrega-isolado.log'));
+          const isolado = comTravaDeVerify(() => reverificarIsolado(c.integracao, falhasVerify, team, join(c.runs, 'verify-entrega-isolado.log')), { desligada: team.verify?.trava === false, esperaMaxS: team.verify?.espera_s, tetoS: team.verify?.timeout_s || 600 }).valor;
           if (isolado.status === 'instavel') {
             conferido = head(c.integracao);
             p.commit_entrega = conferido;
@@ -869,19 +924,21 @@ const comandos = {
     const p = lerPipeline(repo, slug);
     if (!p.entrega && !flags.forcar) throw new Error(`"${slug}" ainda não foi entregue (estado: ${p.estado}); use --forcar para limpar mesmo assim`);
     const r = limparWorktrees(repo, slug, lerTeam(repo));
+    // E4: as fases do enxame têm worktrees próprios (`<mae>--<fase>`); saem junto com os da mãe.
+    for (const f of fasesDe(repo, slug)) r.removidos.push(...limparWorktrees(repo, f.slug, lerTeam(repo)).removidos.map((n) => `${f.slug}/${n}`));
     evento(repo, { slug, tipo: 'limpo', removidos: r.removidos });
     saida({ ok: true, slug, ...r });
   },
 
   // Agir num agente no meio do estágio (o orquestrador usa ao receber um alerta).
-  //   controle <slug> <agente> tela | mensagem --texto "..." | cutucar | relancar | trocar --motor agy|opencode [--modelo X]
+  //   controle <slug> <agente> tela | mensagem --texto "..." | cutucar | relancar | trocar --motor <motor> [--modelo X]
   async controle() {
     const repo = repoAdotado();
     const slug = exigirSlug(pos[0]);
     const agente = pos[1];
     const acao = pos[2];
-    if (!/^[\w.-]+$/.test(agente || '') || !['tela', 'mensagem', 'cutucar', 'relancar', 'trocar'].includes(acao)) throw new Error('use: controle <slug> <agente> tela|mensagem|cutucar|relancar|trocar [--texto "..."] [--motor agy|opencode --modelo X]');
-    if (acao === 'trocar' && !['agy', 'opencode'].includes(flags.motor)) throw new Error('trocar: --motor agy|opencode');
+    if (!/^[\w.-]+$/.test(agente || '') || !['tela', 'mensagem', 'cutucar', 'relancar', 'trocar'].includes(acao)) throw new Error(`use: controle <slug> <agente> tela|mensagem|cutucar|relancar|trocar [--texto "..."] [--motor ${MOTORES.join("|")} --modelo X]`);
+    if (acao === 'trocar' && !MOTORES.includes(flags.motor)) throw new Error(`trocar: --motor ${MOTORES.join('|')}`);
     const { readdirSync, statSync } = await import('node:fs');
     const runs = join(repo, 'specs', slug, 'runs');
     const candidatos = (existsSync(runs) ? readdirSync(runs) : []).map((r) => join(runs, r, agente)).filter((d) => existsSync(join(d, 'sessao.json'))).sort((a, b) => statSync(join(b, 'sessao.json')).mtimeMs - statSync(join(a, 'sessao.json')).mtimeMs);
@@ -975,6 +1032,7 @@ const comandos = {
   async freios() {
     const repo = repoAdotado();
     if (flags.limites || flags.protegidos) {
+      exigirDono('`freios --limites/--protegidos`');
       const { salvarFreios } = await import('./lib/freios.mjs');
       let lim; let prot;
       try { lim = flags.limites ? JSON.parse(String(flags.limites)) : undefined; prot = flags.protegidos ? JSON.parse(String(flags.protegidos)) : undefined; } catch { throw new Error('--limites e --protegidos esperam JSON'); }
@@ -1004,6 +1062,7 @@ const comandos = {
     const t = flags.agora ? Date.parse(String(flags.agora)) : Date.now(); // relógio falso nos testes
     if (!Number.isFinite(t)) throw new Error('--agora: data ISO inválida');
     if (flags.rodar) {
+      if (!flags.agendado) exigirDono('`batedor --rodar` à mão');
       const r = await b.rodar(repo, team, { agora: t, manual: !flags.agendado });
       return saida(r, r.ok || flags.agendado ? 0 : 1);
     }
@@ -1023,6 +1082,7 @@ const comandos = {
     const repo = repoAdotado();
     const { aprovarIntent, esperandoAprovacao, exigeDono } = await import('./lib/aprovacao.mjs');
     if (flags.aprovar) {
+      exigirDono('`intent --aprovar`');
       const slug = exigirSlug(String(flags.aprovar));
       if (!exigeDono(repo, slug) || !aprovarIntent(repo, slug, 'dono')) throw new Error(`intent/${slug}.md não é um intent de fora do dono esperando aprovação`);
       return saida({ ok: true, slug, aprovado: true });

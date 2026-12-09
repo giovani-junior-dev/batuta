@@ -10,12 +10,13 @@ import { lerParada, lerPausa, protegidosDaBranch } from './freios.mjs';
 import { lerTeam } from './pipeline.mjs';
 import { git } from './git.mjs';
 import { aprovadoPeloDono, exigeDono } from './aprovacao.mjs';
+import { ehEscura, modoAutonomia } from './autonomia.mjs';
 
 export const arqAusente = (repo) => join(repo, '.agy-sdlc', 'ausente.json');
 // Autonomia do plano (dono presente): SPEC aprovada autoriza conduzir o plano inteiro sem pedir licença.
 // team.json → "autonomia": "plano" (padrão) | "manual". Estado do hook Stop em .agy-sdlc/autonomia.json.
 export const arqAutonomia = (repo) => join(repo, '.agy-sdlc', 'autonomia.json');
-export const modoAutonomia = (team) => (team?.autonomia === 'manual' ? 'manual' : 'plano');
+export { modoAutonomia };
 export const lerAutonomia = (repo) => lerJson(arqAutonomia(repo), null) || { voltas: 0, assinatura: '', parado: null };
 export const gravarAutonomia = (repo, a) => gravarJson(arqAutonomia(repo), a);
 /** A SPEC da demanda está aprovada? (com o dono presente, é a autorização do plano) */
@@ -35,7 +36,11 @@ export function demandas(repo) {
   for (const slug of readdirSync(dir)) {
     const arq = join(dir, slug, 'pipeline.json');
     if (!existsSync(arq)) continue;
-    try { lista.push({ slug, ...JSON.parse(readFileSync(arq, 'utf8')) }); } catch { /* ignora pipeline corrompido */ }
+    try {
+      const p = JSON.parse(readFileSync(arq, 'utf8'));
+      if (p.fase_de) continue; // E4: fase do enxame é sub-demanda da mãe (enxame.mjs/fasesDe); o laço, as vagas e a caixa só veem a mãe
+      lista.push({ slug, ...p });
+    } catch { /* ignora pipeline corrompido */ }
   }
   return lista;
 }
@@ -120,6 +125,7 @@ export function pendencias(repo, ausente, { plano = false, comDono = false } = {
   // O gate já barrou por área protegida/git (espera_dono) e a branch não mudou: é do dono, não insiste.
   const esperaDono = (d) => { if (!d.espera_dono) return false; try { return (git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${d.branch || `feat/${d.slug}`}^{commit}`], { permitirFalha: true }) || null) === (d.espera_dono.ponta ?? null); } catch { return true; } };
   const podeEntregar = (d) => !d.entrega && !pausa && !parada && !esperaDono(d) && (plano ? !PROTEGIDAS.includes(d.base) : !!ausente?.merge) && !tocaProtegido(d);
+  const escura = plano && (() => { try { return ehEscura(lerTeam(repo)); } catch { return false; } })();
   let ativa = false; // alguma demanda em andamento: não inicia outra (uma por vez; planejar pode)
   for (const d of demandas(repo)) {
     const rodando = estagioRodando(repo, d.slug);
@@ -136,12 +142,31 @@ export function pendencias(repo, ausente, { plano = false, comDono = false } = {
   }
   // Intents aprovados pelo dono: com ele ausente, o gate do plano é do orquestrador.
   for (const i of semPipeline(repo)) {
-    if (plano && i.spec !== 'approved') continue; // com o dono presente, o gate do plano é dele
+    if (plano && !escura && i.spec !== 'approved') continue; // com o dono presente, o gate do plano é dele (na fábrica escura é do orquestrador)
     if (i.spec === 'falta') itens.push({ slug: i.slug, situacao: 'intent aprovado, sem SPEC', instrucao: `escreva specs/${i.slug}/SPEC.md e as tarefas pela skill planejar-spec, revise contra o intent e grave "Status: approved (modo ausente, orquestrador)"; registre em docs/decisions.md` });
     else if (i.spec === 'draft') itens.push({ slug: i.slug, situacao: 'SPEC em rascunho', instrucao: `revise specs/${i.slug}/SPEC.md contra o intent pela skill planejar-spec, corrija o que faltar e grave "Status: approved (modo ausente, orquestrador)"; registre em docs/decisions.md` });
     else if (!ativa && !pausa?.tudo && !parada) itens.push({ slug: i.slug, situacao: 'SPEC aprovada, falta iniciar', instrucao: `se o intent depende de demanda ainda não entregue, comece por ela; senão rode HUB init ${i.slug} e conduza como em /agy-sdlc:run ${i.slug}` });
   }
+  // Fábrica escura: intent em rascunho de autor confiável (sem Origem/Sugestão) também é do orquestrador aprovar.
+  if (escura) {
+    for (const slug of rascunhosDoDono(repo)) itens.push({ slug, situacao: 'intent em rascunho', instrucao: `leia intent/${slug}.md; se o problema, o resultado e o critério de pronto estão claros e cabem na VISION.md, grave "Status: approved (fábrica escura, orquestrador)" e siga para a SPEC; se faltar algo, complete o intent com o que o repositório responde e só pergunte ao dono o que ele só sabe` });
+  }
   return itens;
+}
+
+/** Intents em rascunho (Status diferente de approved) que não vieram de fora do dono e ainda não viraram pipeline. */
+export function rascunhosDoDono(repo) {
+  const dir = join(repo, 'intent');
+  if (!existsSync(dir)) return [];
+  const lista = [];
+  for (const nome of readdirSync(dir)) {
+    if (!nome.endsWith('.md') || /^template/i.test(nome)) continue;
+    const slug = nome.slice(0, -3);
+    if (existsSync(join(repo, 'specs', slug, 'pipeline.json'))) continue;
+    if (aprovado(ler(join(dir, nome))) || exigeDono(repo, slug)) continue;
+    lista.push(slug);
+  }
+  return lista;
 }
 
 /** Assinatura do progresso: se não muda entre duas paradas, o orquestrador está girando em falso. */

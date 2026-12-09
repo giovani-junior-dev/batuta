@@ -13,7 +13,8 @@ import { criarIntentRascunho } from './gatilhos.mjs';
 import { git } from './git.mjs';
 import { origemExterna } from './licoes.mjs';
 import { mascarar } from './mascarar.mjs';
-import { MOTORES, modeloDe, motorDe, motorForaDoAr, opencodeBin } from './motores.mjs';
+import { MOTORES, MOTORES_ADAPTADOR, modeloDe, motorDe, motorForaDoAr, motorReserva, opencodeBin } from './motores.mjs';
+import { adaptadorInstalado } from './adaptadores.mjs';
 import { evento } from './pipeline.mjs';
 import { agora, gravarJson, lerJson } from './util.mjs';
 
@@ -30,6 +31,7 @@ const executavel = (arq) => {
 
 /** O binário do motor existe nesta máquina? (no Windows, sem shell, só o .exe abre) */
 export function motorInstalado(motor, plataforma = process.platform) {
+  if (MOTORES_ADAPTADOR.includes(motor)) return adaptadorInstalado(motor); // claude e codex: o adaptador ACP (node + dist/index.js)
   const [cmd] = motor === 'opencode' ? opencodeBin() : agyBin();
   if (/[\\/]/.test(cmd)) return executavel(cmd);
   const nome = plataforma === 'win32' && !/\.exe$/i.test(cmd) ? `${cmd}.exe` : cmd;
@@ -38,7 +40,10 @@ export function motorInstalado(motor, plataforma = process.platform) {
 
 /** Motores instalados e fora da pausa de cota (com o team, a pausa da família do modelo do reviewer naquele motor). */
 const modeloDoReviewer = (team, m) => (team ? modeloDe({ ...team, motores: { ...(team.motores || {}), reviewer: m } }, 'reviewer').modelo : null);
-export const motoresDisponiveis = (repo, team = null) => MOTORES.filter((m) => motorInstalado(m) && !motorForaDoAr(repo, m, modeloDoReviewer(team, m), team));
+// Claude e Codex gastam a assinatura do dono: só entram na escolha automática do reviewer quando o team.json os usa
+// (motor padrão, de algum papel ou reserva). agy e OpenCode seguem como antes.
+const optouPeloMotor = (team, m) => !MOTORES_ADAPTADOR.includes(m) || (!!team && (motorReserva(team) === m || Object.values(team.motores || {}).includes(m)));
+export const motoresDisponiveis = (repo, team = null) => MOTORES.filter((m) => optouPeloMotor(team, m) && motorInstalado(m) && !motorForaDoAr(repo, m, modeloDoReviewer(team, m), team));
 
 /** Motor que de fato rodou a sessão (reserva e troca pelo dono regravam o sessao.json), ou null. A TUI é sempre agy. */
 export function motorUsado(runDir) {
@@ -80,7 +85,7 @@ const LOCKFILE = /(^|[/}"])(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|p
 
 /** Tamanho da mudança da demanda, sem a SPEC e o intent que o hub versiona na branch e sem os lockfiles. */
 export function tamanhoDoDiff(wt, base, slug) {
-  const saida = git(wt, ['diff', '--numstat', `${base}...HEAD`, '--', '.', `:(exclude)specs/${slug}`, `:(exclude)intent/${slug}.md`], { permitirFalha: true }) || '';
+  const saida = git(wt, ['diff', '--numstat', `${base}...HEAD`, '--', '.', `:(exclude)specs/${slug}`, `:(exclude,glob)specs/${slug}--*/**`, `:(exclude)intent/${slug}.md`], { permitirFalha: true }) || '';
   const linhas = saida.split('\n').filter(Boolean).map((l) => l.split('\t')).filter(([, , f]) => !LOCKFILE.test(f));
   return { arquivos: linhas.length, linhas: linhas.reduce((s, [a, r]) => s + (Number(a) || 0) + (Number(r) || 0), 0) };
 }

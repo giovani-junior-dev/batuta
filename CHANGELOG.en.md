@@ -2,6 +2,34 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.52.0] - 2026-12-08
+
+### Added
+- **Swarm with a manager (E4).** A large demand splits into phases in the SPEC (`## Fases`, with dependencies and files). Each phase gets a branch, worktrees and a team of up to 5 devs (`enxame.devs_por_fase`), and independent phases run at the same time (`enxame.max_fases`, default 3), within the agent and per-engine caps.
+- **Manager role.** One per phase: nudges and relaunches whoever stalled, resolves merge conflicts only in the conflicted files and reviews the team's code before the demand's review. It doesn't edit the SPEC, tasks or another phase's tests, doesn't approve and doesn't deliver.
+- A finished phase merges into the parent demand with verify; once all are in, the parent goes through review with lenses, e2e, document, approval and delivery.
+
+### Fixed
+- The owner-only command guard can no longer be bypassed with shell tricks (quotes inside a word, variables, `eval`, piping into a shell) and doesn't block the orchestrator's normal commands. Owner operations are also checked inside the hub, and the orchestrator can't write or run a script that tries to pass as the owner.
+
+## [0.51.0] - 2026-12-08
+
+### Added
+- **Dark factory (E1).** With `autonomia: "escura"`, the orchestrator approves intent and SPEC, the pipeline resumes blocks, exhaustion and lack of progress on its own (capped per demand) and delivers into `dev` when checks, reviewer and approval pass. `main` and protected areas stay with the owner. External requests (scout, trigger, webhook) only get in with `autonomia.externos`, which belongs to the owner.
+- **Reliable verify.** A per-machine lock stops suites from fighting for CPU. A test that fails by timeout runs again alone once. A failure only in a test the dev didn't touch that passes alone is infra, not a rejection. No test is skipped.
+- **An agent without `resultado.json` no longer blocks the demand.** The hub nudges the session and relaunches it with the conversation resumed before counting it as infra.
+- **E2E test account.** The owner sets `e2e.conta` (variable names `E2E_`/`TEST_`, never the secret in git); a tester without login becomes a request to the owner, not a block.
+- **Claude Code and Codex as engines (E2).** Any role can use `claude` or `codex` through the official ACP adapters, with the owner's subscription. The hub forces the permission-asking mode, isolates personal settings (`settingSources: []`, `CODEX_HOME` with only the login), picks model and effort per role and caps agents per engine (`limites.agentes_por_motor`). Exhausted quota moves to the reserve engine.
+- **Rotate token from the panel (E3).** Portal and Studio get "Rotate token": the old one stops working at once, including open connections.
+- **Reason Network as a default app.** The doctor shows the agent network (daemon, MCP, team) and setup explains the install, including a self-hosted relay. Batuta never installs or signs in on its own.
+
+### Changed
+- The "3 blocked demands" brake now warns instead of stopping the factory (`freios.bloqueios: "pausa"` keeps the old behavior).
+
+### Fixed
+- The command policy checks commands given as a list (`argv`) and scripts inside `bash -lc`, `cmd /c` and `powershell -Command`.
+- The doctor only runs absolute-path binaries, without a shell, configured in the hub folder.
+
 ## [0.50.1] - 2026-12-08
 
 ### Fixed

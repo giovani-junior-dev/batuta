@@ -5,6 +5,7 @@
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { anexarJsonl, lerJson, lerJsonl } from './util.mjs';
+import { MOTORES } from './motores.mjs';
 
 /** Códigos e o que o orquestrador deve fazer. A ação vai junto no texto do alerta. */
 export const ALERTAS = {
@@ -31,6 +32,8 @@ export const ALERTAS = {
   pausa: { nivel: 'erro', acao: 'o hub pausou (freios): nada novo começa e o que roda termina; não tente contornar. Pausa por limite some na virada do dia; as outras só o dono retoma (agy-hub retomar). Avise o dono com o motivo e pare' },
   parada: { nivel: 'erro', acao: 'a parada geral venceu com demanda no meio; nada novo começa até o dono retomar (agy-hub retomar). Avise o dono do que ficou no meio' },
   verify_base: { nivel: 'erro', acao: 'depois do merge, o verify falhou na base: as entregas automáticas estão pausadas e há um intent de correção em rascunho. Reverter o merge é decisão do dono; avise-o e não entregue mais nada' },
+  bloqueios: { nivel: 'atencao', acao: 'várias demandas seguidas bloqueadas ou esgotadas; a fábrica não parou (freios.bloqueios: aviso). Veja o que trava em comum (verify, motor, ambiente) e corrija a causa; a retomada automática cuida do que couber nela' },
+  pedido_conta: { nivel: 'atencao', acao: 'o tester não passou do login: falta a conta de teste do projeto. O dono configura no terminal dele com agy-hub conta-e2e --usuario-env E2E_<NOME> --senha-env E2E_<NOME> (só nomes de variável com prefixo E2E_ ou TEST_, nunca o valor) ou pelo painel, e a demanda retoma sozinha' },
   protegido: { nivel: 'atencao', acao: 'a demanda toca área protegida: só o dono entrega (Estúdio → Freios → Entregar como dono, ou o terminal dele); deixe a pendência e siga' },
 };
 
@@ -85,5 +88,5 @@ export function listarAlertas(repo, { slug, desde } = {}) {
 /** Texto curto que vai para o terminal do orquestrador. */
 export function textoAlerta(a, hub) {
   const h = hub ? `node "${hub}"` : 'agy-hub';
-  return `[agy-sdlc · alerta ${a.nivel}] ${a.agente} (${a.slug}, ${a.run}) — ${a.codigo}: ${a.detalhe || 'sem detalhe'}\nO que fazer: ${a.acao}.\nComandos: ${h} controle ${a.slug} ${a.agente} tela | mensagem --texto "..." | cutucar | relancar | trocar --motor agy|opencode [--modelo X] · ${h} parar ${a.slug} --motivo "..." (encerra o estágio para corrigir e depois retomar) · ${h} alertas ${a.slug}`;
+  return `[agy-sdlc · alerta ${a.nivel}] ${a.agente} (${a.slug}, ${a.run}) — ${a.codigo}: ${a.detalhe || 'sem detalhe'}\nO que fazer: ${a.acao}.\nComandos: ${h} controle ${a.slug} ${a.agente} tela | mensagem --texto "..." | cutucar | relancar | trocar --motor ${MOTORES.join('|')} [--modelo X] · ${h} parar ${a.slug} --motivo "..." (encerra o estágio para corrigir e depois retomar) · ${h} alertas ${a.slug}`;
 }

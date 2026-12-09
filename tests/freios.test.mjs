@@ -337,8 +337,8 @@ test('limite 0 é sem limite; o dono edita; inválido é recusado', () => {
   assert.throws(() => salvarFreios(dir, { protegidos: ['**/{auth,pag/**'] }), /chave aberta sem fechar/, 'aviso ao salvar');
 });
 
-test('3 demandas seguidas bloqueadas ou esgotadas pausam até o dono retomar; entrega no meio zera', () => {
-  const dir = pasta();
+test('3 demandas seguidas bloqueadas ou esgotadas pausam até o dono retomar (freios.bloqueios: "pausa"); entrega no meio zera', () => {
+  const dir = pasta({ freios: { bloqueios: 'pausa' } });
   const e = (slug, estado, t = 0) => ({ t: new Date(DIA + t).toISOString(), tipo: 'estado', slug, estado });
   ev(dir, e('a', 'bloqueado'), { tipo: 'entregue', slug: 'b' }, e('c', 'esgotado'), e('d', 'bloqueado'), e('c', 'bloqueado'));
   assert.equal(bloqueiosSeguidos(dir), 2, 'c e d; a ficou antes da entrega de b');

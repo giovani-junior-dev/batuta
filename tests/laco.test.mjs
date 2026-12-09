@@ -218,6 +218,16 @@ test('G2: trava mais velha que o teto vira matar_stage; o laço mata, solta a tr
   assert.equal(r[0].executado, true);
 });
 
+test('E4: trava do enxame passa do teto de idade mas bate: não é morta; sem bater, é', () => {
+  const repo = repoNovo({ laco_teto_min: 30 }); demanda(repo, 'm', { estagio: 'enxame', adw: 'enxame' });
+  const viva = { pid: process.pid, inicio: AGORA - 300 * 60000, batida: AGORA - 20000, laco: true, vivo: true };
+  assert.equal(passo(repo, AGORA, { freios: livre, lerTrava: () => viva })[0].acao, 'nada', 'enxame longo que bate segue');
+  const parada = { ...viva, batida: AGORA - 31 * 60000 };
+  assert.equal(passo(repo, AGORA, { freios: livre, lerTrava: () => parada })[0].acao, 'matar_stage', 'sem bater além do teto');
+  const outro = repoNovo({ laco_teto_min: 30 }); demanda(outro, 'a', { estagio: 'build' });
+  assert.equal(passo(outro, AGORA, { freios: livre, lerTrava: () => viva })[0].acao, 'matar_stage', 'os outros estágios seguem pela idade');
+});
+
 test('G2: matarArvore derruba um processo preso de verdade', { timeout: 30000 }, async () => {
   const { matarArvore } = await import('../plugin/hub/lib/laco.mjs');
   const f = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore', windowsHide: true }); f.unref();

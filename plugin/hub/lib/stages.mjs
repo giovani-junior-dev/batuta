@@ -7,12 +7,13 @@ import { estudioDoProjeto, rodarAgenteTui } from './worker-tui.mjs';
 import { adiamentos, commitar, ehDocumento, foraDaBranch, garantirWorktree, git, head, integrar, sincronizar, voltarPara } from './git.mjs';
 import { itensDaCorrecao, promptCorrecao, promptDev, promptDocument, promptLente, promptReproduzir, promptReviewer, promptTester } from './prompts.mjs';
 import { esquecer, guardar, lerSessoes, retomavel } from './sessoes.mjs';
+import { pedidoDeResultado } from './canal.mjs';
 import { agora, anexarJsonl, gravarJson, lerJson, lerJsonl } from './util.mjs';
 import { gerarCronograma } from './cronograma.mjs';
 import { prepararWorktree, raizWorktrees } from './worktrees.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
 import { origensPermitidas } from './acp.mjs';
-import { familiaDaFalha, limparForaDoAr, marcarForaDoAr, modeloDe, motorDe, motorForaDoAr, motorReserva } from './motores.mjs';
+import { familiaDaFalha, limparForaDoAr, loteDoPapel, marcarForaDoAr, modeloDe, motorDe, motorForaDoAr, motorReserva } from './motores.mjs';
 import { alertar } from './alertas.mjs';
 import { arqPipeline, evento, lerTeam, marcarTarefas } from './pipeline.mjs';
 import { abrirTroca, avisarTroca, avisarVolta, esforcoAjustado } from './troca-motor.mjs';
@@ -33,6 +34,10 @@ import { gravarIdsPlano } from './resultado.mjs';
 import { devolverReprovados, marcasDoBuild, marcasDoE2e, marcasDoReview, marcasDoVerify } from './plano.mjs';
 import { comandoValido, marcarProva, provarCorrecao, provarReproducao, soDocs } from './reproducao.mjs';
 import { removerArquivoDeSegredos, varrerSegredos } from './segredos.mjs';
+import { comTravaDeVerify, comTravaDeVerifyAsync } from './verify-trava.mjs';
+import { ehPedidoDeLogin, resolverConta } from './e2e-conta.mjs';
+import { estagiosDoEnxame } from './enxame-estagios.mjs';
+import { gapsDaMae, lerFases } from './enxame.mjs';
 
 export { reprovacoesSeguidas } from './convergencia.mjs';
 
@@ -133,12 +138,42 @@ export function rodarVerify(cwd, verify, log, opts) {
   // opts.arquivos: só esses testes (verify.isolado); opts.pularLentos: sem os testes marcados com MARCA_LENTO.
   const cmd = opts?.arquivos ? comandoDev({ verify }, opts.arquivos, !!opts.pularLentos, cwd) : verify.cmd;
   const t0 = Date.now();
-  const r = spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', timeout: (verify.timeout_s || 600) * 1000, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: envSemEstudio() });
-  const completa = `${r.stdout || ''}\n${r.stderr || ''}`;
+  // E1: uma suíte por vez na máquina (verify-trava.mjs); o verify que roda dentro dele não trava de novo.
+  const avisos = [];
+  const { valor: r, esperouMs } = comTravaDeVerify(
+    () => spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', timeout: (verify.timeout_s || 600) * 1000, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: { ...envSemEstudio(), AGY_SDLC_VERIFY_COM_TRAVA: '1' } }),
+    { desligada: verify.trava === false, esperaMaxS: verify.espera_s, tetoS: verify.timeout_s || 600, log: (x) => avisos.push(x) },
+  );
+  return resultadoDoVerify(r, avisos, log, t0, esperouMs);
+}
+
+function resultadoDoVerify(r, avisos, log, t0, esperouMs) {
+  const completa = [...avisos, r.stdout || '', r.stderr || ''].join('\n');
   const saida = resumirSaida(completa, log);
-  const duracao_s = Math.round((Date.now() - t0) / 100) / 10;
-  if (r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM') return { status: 'timeout', saida, duracao_s };
-  return { status: r.status === 0 ? 'pass' : 'fail', codigo: r.status, saida, completa, duracao_s };
+  const duracao_s = Math.round((Date.now() - t0 - (esperouMs || 0)) / 100) / 10; // a espera pela trava não é duração do verify
+  const espera_s = Math.round((esperouMs || 0) / 100) / 10;
+  if (r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM') return { status: 'timeout', saida, duracao_s, espera_s };
+  return { status: r.status === 0 ? 'pass' : 'fail', codigo: r.status, saida, completa, duracao_s, espera_s };
+}
+
+/**
+ * O mesmo verify, sem segurar o event loop do processo (spawn e espera da trava assíncronos). Para o estágio do enxame, que tem
+ * outras fases e a batida da trava da mãe rodando no mesmo processo. Devolve o mesmo formato do rodarVerify.
+ */
+export async function rodarVerifyAsync(cwd, verify, log) {
+  if (!verify?.cmd) return { status: 'sem_verify' };
+  const t0 = Date.now();
+  const avisos = [];
+  const { valor: r, esperouMs } = await comTravaDeVerifyAsync(() => new Promise((resolver) => {
+    const saida = []; let erro = null; let estourou = false;
+    const f = spawn(verify.cmd, { cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', env: { ...envSemEstudio(), AGY_SDLC_VERIFY_COM_TRAVA: '1' } });
+    const relogio = setTimeout(() => { estourou = true; matarArvore(f); }, (verify.timeout_s || 600) * 1000);
+    const junta = (b) => saida.push(b);
+    f.stdout.on('data', junta); f.stderr.on('data', junta);
+    f.on('error', (e) => { erro = e; });
+    f.on('close', (status, signal) => { clearTimeout(relogio); resolver({ status, signal: estourou ? 'SIGTERM' : signal, error: erro, stdout: Buffer.concat(saida).toString('utf8'), stderr: '' }); });
+  }), { desligada: verify.trava === false, esperaMaxS: verify.espera_s, tetoS: verify.timeout_s || 600, log: (x) => avisos.push(x) });
+  return resultadoDoVerify(r, avisos, log, t0, esperouMs);
 }
 
 /**
@@ -158,6 +193,18 @@ function verifyDoDev(wt, p, team, log) {
   }
   return rodarVerify(wt, team.verify, log, { arquivos: a.arquivos, pularLentos: pularLentosPara(mudados) });
 }
+
+// E1: o texto do verify diz que algo estourou o tempo (teste de 5 s com a máquina ocupada, suíte inteira).
+// Marcas de timeout dos corredores: node:test ("test timed out after Nms", "Promise resolution is still pending",
+// ERR_TEST_FAILURE com timed out/cancelledByParent), vitest ("Test timed out in Nms", "Hook timed out in"), jest
+// ("Exceeded timeout of N ms", "thrown: \"Exceeded timeout"), mocha ("Timeout of Nms exceeded") e ETIMEDOUT. A palavra solta
+// "timeout" (nome de teste, opção de config) não conta.
+const TEXTO_TIMEOUT = /\b(?:test|hook|suite|teste)\s+timed\s+out\b|timed out after \d+|timed out in \d+|\bETIMEDOUT\b|exceeded timeout of \d+|timeout of \d+\s*m?s exceeded|ERR_TEST_FAILURE[^\n]*(?:timed out|cancelledByParent)|cancelledByParent[^\n]*timed out/i;
+export const falhouPorTimeout = (texto) => TEXTO_TIMEOUT.test(String(texto || ''));
+/** Há falhas lidas e todas apontam um arquivo (dá para rodar cada uma sozinha). Sem falhas lidas, não. */
+const falhasIsolaveis = (falhas) => falhas.length > 0 && falhas.every((f) => f.arquivo);
+/** Arquivos que a demanda mudou em relação à base (vazio se o git não responder). */
+const arquivosMudados = (wt, base) => { try { return (git(wt, ['diff', '--name-only', '--no-renames', `${base}...HEAD`]) || '').split(/\r?\n/).map((l) => l.trim().replace(/\\/g, '/')).filter(Boolean); } catch { return []; } };
 
 /** Registra o tempo de um verify (metricas.mjs soma por estágio). */
 export function eventoVerify(repo, slug, estagio, v, extra = {}) {
@@ -210,10 +257,10 @@ async function rodarNoReserva(repo, team, o, alvo, motivo, familia, passagem) {
 /** Sem conversa para reabrir: a sessão nova leva a tarefa inteira (promptNovo), com a passagem de bastão por cima. */
 const semRetomar = (o) => (o.retomar ? { ...o, retomar: undefined, prompt: o.promptNovo || o.prompt, promptNovo: undefined } : o);
 
-async function executar(repo, team, o) {
+export async function executar(repo, team, o) {
   o = marcarInicio(o);
   // A conversa guardada é do motor e da tentativa em que ela fechou: depois de uma queda neste estágio, a sessão nova leva a passagem.
-  if (o.anteriores?.length) o = semRetomar(o);
+  if (o.anteriores?.length && !o.manterSessao) o = semRetomar(o);
   // Sem queda neste estágio, valem os runs que ficaram interrompidos antes da retomada.
   const anteriores = o.anteriores?.length ? o.anteriores : runsInterrompidos(o.runDir);
   const reserva = motorReserva(team);
@@ -225,7 +272,10 @@ async function executar(repo, team, o) {
     o = semRetomar(o);
     r = await rodarNoReserva(repo, team, o, noReserva(teamAtual(repo, team), o, reserva), motivo, fora.familia, { runs: anteriores, motivo: o.motivoAnterior || `${motor} fora do ar (cota ou API)` });
   } else {
-    r = await executarNoMotor(repo, team, aplicarPassagem(o, { runs: o.anteriores, motivo: o.motivoAnterior }));
+    let comPassagem = aplicarPassagem(o, { runs: o.anteriores, motivo: o.motivoAnterior });
+    // Sessão retomada por falta de resultado.json: se ela não abrir, a sessão nova leva a tarefa inteira e a mesma passagem.
+    if (o.manterSessao && o.promptNovo && comPassagem.prompt.startsWith(o.prompt)) comPassagem = { ...comPassagem, promptNovo: o.promptNovo + comPassagem.prompt.slice(o.prompt.length) };
+    r = await executarNoMotor(repo, team, comPassagem);
     if (r.ok) {
       limparForaDoAr(repo, motor, o.modelo);
       await avisarVolta(repo, o, teamAtual(repo, team));
@@ -259,8 +309,9 @@ async function executar(repo, team, o) {
 async function executarNoMotor(repo, team, o) {
   o = { ...o, canal: team.canal !== false };
   const modo = team.execucao || 'auto';
-  // OpenCode roda por ACP; a TUI dele aparece no card pelo attach (Estúdio).
-  if (modo !== 'acp' && o.motor !== 'opencode') {
+  // Só o agy tem TUI do hub. OpenCode, Claude Code e Codex rodam por ACP (a TUI do OpenCode aparece no card pelo attach).
+  // soAcp (E4): a vigia do gerente precisa do `parar` do worker ACP; a TUI não o tem.
+  if (modo !== 'acp' && !o.soAcp && (o.motor || 'agy') === 'agy') {
     const est = await estudioDoProjeto(repo);
     if (est) return rodarAgenteTui(o, est);
     if (modo === 'tui') return { ok: false, erro: 'nao abriu sessao: execucao=tui mas o Estúdio não está no ar (agy-hub estudio --detach)' };
@@ -301,15 +352,18 @@ async function executarComRepeticao(repo, team, p, c, estagio, nome, runInicial,
   const anteriores = [];
   let motivoAnterior = null;
   let semResultado = 0;
+  let reabrir = null; // E1: sessão do agente que terminou sem resultado.json; a relançada a retoma e só pede o que falta
   for (let k = 0; ; k++) {
-    const o = { ...montar(run), base: p.branch, anteriores: [...anteriores], motivoAnterior };
+    let o = { ...montar(run), base: p.branch, anteriores: [...anteriores], motivoAnterior };
+    if (reabrir) o = { ...o, retomar: reabrir, promptNovo: o.prompt, prompt: pedidoDeResultado(join(o.runDir, 'resultado.json')), manterSessao: true };
+    reabrir = null;
     const r = await executar(repo, team, o);
     if (o.aoTerminar) o.aoTerminar(o.runDir);
     if (r.pelaResposta) evento(repo, { slug: p.slug, tipo: 'resultado_pela_resposta', estagio, agente: nome, tentativa: p.tentativa_build, run });
     if (r.ok || r.fase === 'recusa' || !INFRA_REPETIVEL.test(r.erro || '')) return { ...r, run, runDir: o.runDir };
     const info = { slug: p.slug, tipo: 'infra', estagio, agente: nome, tentativa: p.tentativa_build, repeticao: k + 1, run, motivo: r.erro, ...(r.fase ? { fase: r.fase } : {}) };
     evento(repo, info);
-    if (r.fase === 'sem_resultado') semResultado++;
+    if (r.fase === 'sem_resultado') { semResultado++; if (r.sessionId && team.sessoes?.retomar !== false) reabrir = { sessionId: r.sessionId }; }
     if (k >= max || semResultado > MAX_SEM_RESULTADO) {
       await alertar(o.runDir, 'infra_esgotado', `${nome} falhou por infra ${k + 1}x (${r.erro}); estágio parado sem gastar tentativa de build`);
       return { ...r, ok: false, erro: `infra: ${nome} sem resultado depois de ${k + 1} execuções (${r.erro})`, run, runDir: o.runDir };
@@ -343,7 +397,7 @@ function guardarSessaoDoRun(repo, slug, team, agente, r, { cwd, rodada, extra = 
 /** A sessão guardada do agente serve para esta rodada? { retomar: { sessionId } | null, anterior }. Registra por que não. */
 async function executorPrevisto(repo, team, motor) {
   const modo = team.execucao || 'auto';
-  if (modo === 'acp' || motor === 'opencode') return 'acp';
+  if (modo === 'acp' || (motor || 'agy') !== 'agy') return 'acp';
   if (modo === 'tui') return 'tui';
   return (await estudioDoProjeto(repo)) ? 'tui' : 'acp';
 }
@@ -375,12 +429,12 @@ async function construir(repo, p, team, estadoTarefas) {
   const tarefas = tarefasDaFase(todasTarefas, plano, fase);
   const run = novoRun(c, 'build', t);
   const orientacao = existsSync(c.orientacao) ? readFileSync(c.orientacao, 'utf8') : '';
-  const gaps = p.gaps_pendentes || [];
+  const gaps = p.adw === 'enxame' ? gapsDaMae(lerFases(existsSync(c.spec) ? readFileSync(c.spec, 'utf8') : '').fases, p.gaps_pendentes || []) : (p.gaps_pendentes || []);
   const licoes = licoesDaDemanda(repo, p.slug, team);
   const comGap = new Set(gaps.map((g) => g.dono));
   // Na 1a tentativa (ou gap sem dono certo) todos rodam; depois, só os devs com correção pedida.
   // Jogar fora: reprovações seguidas desde o último recomeço → todos recomeçam do commit inicial da demanda.
-  const refazer = !!p.commit_inicial && team.refazer_apos > 0 && reprovacoesSeguidas(p) >= team.refazer_apos;
+  const refazer = !!p.commit_inicial && team.refazer_apos > 0 && p.adw !== 'enxame' && reprovacoesSeguidas(p) >= team.refazer_apos; // a mãe não recomeça do zero: perderia as fases
   let headRefazer;
   if (refazer) {
     const reset = refazerIntegracao(c.integracao, p, p.base);
@@ -394,7 +448,7 @@ async function construir(repo, p, team, estadoTarefas) {
     ? tarefas : tarefas.filter((x) => comGap.has(`dev-${x.n}`));
 
   marcarTarefas(repo, p, Object.fromEntries(rodar.map((x) => [`dev-${x.n}`, { estado: 'trabalhando', rodada: t }])));
-  const res = await emLotes(rodar, team.max_paralelo, async (tar) => {
+  const res = await emLotes(rodar, loteDoPapel(team, 'dev'), async (tar) => {
     const wt = c.dev(tar.n);
     const { criado } = garantirWorktree(repo, wt, c.branchDev(tar.n), p.branch);
     if (refazer && !criado) voltarPara(wt, headRefazer);
@@ -470,20 +524,34 @@ async function construir(repo, p, team, estadoTarefas) {
   const integracaoLimpa = (git(c.integracao, ['status', '--porcelain'], { permitirFalha: true }) ?? 'x').split(/\r?\n/).filter((l) => l.trim() && !/docs\/planos\/[^/]+\/plano\.html$/.test(l)).length === 0;
   const vi = rodarVerify(c.integracao, team.verify, join(runDirDe(c, run, 'integracao'), 'verify.log'));
   eventoVerify(repo, p.slug, 'build', vi, { onde: 'integracao', commit: head(c.integracao) });
-  if (vi.status === 'timeout') return { resultado: 'erro', ambiente: true, motivo: 'verify da integração estourou o tempo', inicio, run, detalhes };
-  if (vi.status === 'fail') {
-    const falhas = falhasDoLog(vi.completa || vi.saida, 5, c.integracao);
-    if (falhas.length && falhas.every((f) => f.arquivo)) {
-      const isolado = reverificarIsolado(c.integracao, falhas, team, join(runDirDe(c, run, 'integracao'), 'verify-isolado.log'));
+  let vf = vi;
+  // E1: timeout sem arquivo isolável (a suíte inteira disputou CPU): roda a suíte de novo, inteira e sozinha, uma vez.
+  if (vf.status === 'fail' && falhouPorTimeout(vf.completa || vf.saida) && !falhasIsolaveis(falhasDoLog(vf.completa || vf.saida, 5, c.integracao))) {
+    const v2 = rodarVerify(c.integracao, team.verify, join(runDirDe(c, run, 'integracao'), 'verify-reexec.log'));
+    eventoVerify(repo, p.slug, 'build', v2, { onde: 'integracao', commit: head(c.integracao), reexecucao: true });
+    if (v2.status === 'pass') {
+      evento(repo, { slug: p.slug, tipo: 'verify_instavel', estagio: 'build', falhas: ['timeout reexecutado'], run, classe: 'infra', motivo: 'timeout; a suíte passou rodando sozinha' });
+      return { resultado: 'pass', motivo: 'verify instável (infra): timeout; a suíte passou rodando sozinha', inicio, run, detalhes, motores: motoresDoBuild(c.runs, tarefas.map((x) => `dev-${x.n}`), team) };
+    }
+    vf = v2;
+  }
+  if (vf.status === 'timeout') return { resultado: 'erro', ambiente: true, motivo: 'verify da integração estourou o tempo', inicio, run, detalhes };
+  if (vf.status === 'fail') {
+    const falhas = falhasDoLog(vf.completa || vf.saida, 5, c.integracao);
+    if (falhasIsolaveis(falhas)) {
+      const isolado = comTravaDeVerify(() => reverificarIsolado(c.integracao, falhas, team, join(runDirDe(c, run, 'integracao'), 'verify-isolado.log')), { desligada: team.verify?.trava === false, esperaMaxS: team.verify?.espera_s, tetoS: team.verify?.timeout_s || 600 }).valor;
       if (isolado.status === 'timeout') return { resultado: 'erro', ambiente: true, motivo: 'verify isolado estourou o tempo', inicio, run, detalhes };
       if (isolado.status === 'instavel') {
         const nomes = falhas.map((f) => f.nome);
-        evento(repo, { slug: p.slug, tipo: 'verify_instavel', estagio: 'build', falhas: nomes, run });
-        return { resultado: 'pass', motivo: `verify instável: ${nomes.join('; ')}`, inicio, run, detalhes, motores: motoresDoBuild(c.runs, tarefas.map((x) => `dev-${x.n}`), team) };
+        // E1: falha só em teste que o dev não tocou e que passa sozinho é infra, não reprovação do código.
+        const classe = arquivosMudados(c.integracao, p.base).length && falhas.every((f) => !arquivosMudados(c.integracao, p.base).includes(f.arquivo)) ? 'infra' : 'instavel';
+        evento(repo, { slug: p.slug, tipo: 'verify_instavel', estagio: 'build', falhas: nomes, run, classe });
+        if (classe === 'infra') evento(repo, { slug: p.slug, tipo: 'verify_infra', estagio: 'build', falhas: nomes, arquivos: falhas.map((f) => f.arquivo), run });
+        return { resultado: 'pass', motivo: `verify instável${classe === 'infra' ? ' (infra, teste que o dev não tocou)' : ''}: ${nomes.join('; ')}`, inicio, run, detalhes, motores: motoresDoBuild(c.runs, tarefas.map((x) => `dev-${x.n}`), team) };
       }
     }
     const donos = suspeitos.length ? suspeitos : ['*'];
-    const gap = descricaoGapVerify(falhas, team.verify.cmd, vi.saida);
+    const gap = descricaoGapVerify(falhas, team.verify.cmd, vf.saida);
     return { resultado: 'fail', motivo: gap.motivo, gaps: donos.map((dono) => ({ dono, descricao: gap.descricao, ...(falhas.length ? { falhas: gap.falhas } : {}) })), inicio, run, detalhes };
   }
   // Suíte completa verde neste commit: aprovação e entrega reaproveitam (verify-reuso.mjs).
@@ -498,11 +566,11 @@ async function construir(repo, p, team, estadoTarefas) {
 
 // ---------------------------------------------------------------- review / e2e / document
 /** Reviewer ou tester que reprovou e apontou gaps: o resultado vale como reprovação, mesmo com status "bloqueado". */
-const reprovouComGaps = (papel, r) => ['reviewer', 'tester'].includes(papel) && r?.veredito === 'reprovado' && Array.isArray(r.gaps) && r.gaps.length > 0;
+const reprovouComGaps = (papel, r) => ['reviewer', 'tester', 'gerente'].includes(papel) && r?.veredito === 'reprovado' && Array.isArray(r.gaps) && r.gaps.length > 0;
 
 // extra.nome: agente com id próprio no mesmo papel (lente); extra.run: run já escolhido; extra.pastaDividida: outros
 // agentes usam a integração agora, e o fim desta sessão não encerra os processos deles.
-async function agenteUnico(repo, p, team, papel, montarPrompt, extra = {}) {
+export async function agenteUnico(repo, p, team, papel, montarPrompt, extra = {}) {
   const c = caminhos(repo, p.slug);
   const inicio = agora();
   const t = p.tentativa_build;
@@ -515,7 +583,7 @@ async function agenteUnico(repo, p, team, papel, montarPrompt, extra = {}) {
       prompt: complemento ? `${basePrompt}\n\n${complemento}` : basePrompt,
       // Conversa reaberta: o prompt é o mesmo (a re-revisão se basta); se ela não abrir, a sessão nova o recebe igual.
       ...(extra.retomar ? { retomar: extra.retomar, promptNovo: complemento ? `${basePrompt}\n\n${complemento}` : basePrompt } : {}),
-      permissoes: { ...permBase(repo, team), escrita: [runDir, ...(extra.escrita || [])], mcp: team.mcp[papel] || [], ...(extra.rede ? { rede: extra.rede } : {}), ...(extra.origens ? { origens: extra.origens } : {}), ...(papel === 'tester' && team.e2e?.navegador_visivel === true ? { navegador_visivel: true } : {}) },
+      permissoes: { ...permBase(repo, team), escrita: [runDir, ...(extra.escrita || [])], mcp: team.mcp[papel] || [], ...(extra.rede ? { rede: extra.rede } : {}), ...(extra.origens ? { origens: extra.origens } : {}), ...(extra.permissoes || {}), ...(papel === 'tester' && team.e2e?.navegador_visivel === true ? { navegador_visivel: true } : {}) },
       watchdog: team.watchdog, ...modeloDe(team, papel), aoTerminar: extra.aoTerminar, ...(extra.segredos?.length ? { segredos: extra.segredos, arquivoSegredos: extra.arquivoSegredos } : {}),
     };
   });
@@ -606,7 +674,7 @@ export async function review(repo, p, team) {
   const checklist = estadoRev.checklist.filter((k) => k.estado !== 'feito');
   const orientacao = existsSync(c.orientacao) ? readFileSync(c.orientacao, 'utf8') : '';
   // Erro numa lente (disco, EPERM) vira resultado de infra dela: as outras são aguardadas antes de o estágio soltar a trava.
-  const res = await emLotes([null, ...lentes].map((lente, i) => ({ lente, i })), Math.max(1, team.max_paralelo || 1), async ({ lente, i }) => {
+  const res = await emLotes([null, ...lentes].map((lente, i) => ({ lente, i })), Math.max(1, loteDoPapel(team, 'reviewer') || 1), async ({ lente, i }) => {
     const nome = lente ? `reviewer-${lente}` : 'reviewer';
     const ficha = { nome, lente: lente || 'conformidade' };
     try {
@@ -761,6 +829,13 @@ export async function e2e(repo, p, team) {
   const port = team.run.port || 8765;
   const cmd = team.run.cmd.replaceAll('{port}', String(port));
   const url = (team.run.health || `http://127.0.0.1:${port}/`).replaceAll('{port}', String(port));
+  // E1: conta de teste (e2e.conta, só nomes de variável). Configurada e sem valor: pedido ao orquestrador, não bloqueio do agente.
+  const conta = resolverConta(repo, team);
+  if (conta.configurada && !conta.ok) return { resultado: 'erro', pedido_conta: true, motivo: `e2e.conta do team.json não está pronta: ${conta.erros.concat(conta.faltando.length ? [`faltam as variáveis ${conta.faltando.join(', ')} (ambiente ou ${team.e2e?.conta?.env_arquivo || '.env'})`] : []).join('; ')}`, inicio };
+  if (conta.ok && conta.seed) {
+    const s = spawnSync(conta.seed, { cwd: c.integracao, shell: true, encoding: 'utf8', timeout: (team.e2e?.seed_timeout_s || 300) * 1000, windowsHide: true, env: envSemEstudio() });
+    evento(repo, { slug: p.slug, tipo: 'e2e_seed', status: s.status === 0 ? 'ok' : 'falhou', codigo: s.status });
+  }
   const run = novoRun(c, 'e2e', p.tentativa_build);
   const appDir = runDirDe(c, run, 'app');
   mkdirSync(appDir, { recursive: true });
@@ -787,10 +862,11 @@ export async function e2e(repo, p, team) {
     const tmp = join(runDirDe(c, run, 'tester'), 'tmp');
     mkdirSync(tmp, { recursive: true });
     const delta = deltaDoE2e(p, team, plano, fase);
-    const montarPrompt = ({ c: cc, runDir, resultado }, notaQueda = '') => promptTester({ slug: p.slug, wt: cc.integracao, spec: cc.spec, url: estudio?.url || url, criterios: criteriosDoPrompt, tarefas, licoes: licoesDaDemanda(repo, p.slug, team), resultado, orientacao, tmp: join(runDir, 'tmp'), notaQueda, delta });
+    const montarPrompt = ({ c: cc, runDir, resultado }, notaQueda = '') => promptTester({ slug: p.slug, wt: cc.integracao, spec: cc.spec, url: estudio?.url || url, criterios: criteriosDoPrompt, tarefas, licoes: licoesDaDemanda(repo, p.slug, team), resultado, orientacao, tmp: join(runDir, 'tmp'), notaQueda, delta, conta: conta.ok ? conta : null });
     let a = await agenteUnico(repo, p, team, 'tester', (o) => montarPrompt(o),
-      { run, escrita: [tmp], origens: origensPermitidas([url]), segredos: estudio ? [estudio.token] : [], arquivoSegredos, aoTerminar: (runDir) => guardarPlaywright(c.integracao, runDir, estudio?.token) });
+      { run, escrita: [tmp], origens: origensPermitidas([url]), segredos: [...(estudio ? [estudio.token] : []), ...(conta.ok ? [conta.senha] : [])], arquivoSegredos, aoTerminar: (runDir) => guardarPlaywright(c.integracao, runDir, estudio?.token) });
     a = ocultarToken(a, estudio?.token, join(runDirDe(c, a.run, 'tester'), 'resultado.json'));
+    if (!a.r && a.resultado === 'erro' && a.resultado_agente?.status === 'bloqueado' && ehPedidoDeLogin(`${a.resultado_agente.bloqueio || ''} ${a.resultado_agente.resumo || ''} ${a.motivo || ''}`)) return { ...a, pedido_conta: true };
     if (!a.r) return a;
     let voltou = sentinela.quedas() > 0 && await esperarHealth(url, 1);
     // App que morreu de vez: sobe de novo uma vez antes de avisar o tester (SPEC C3).
@@ -984,4 +1060,6 @@ function barraDoTipo(repo, p, team, c, run, inicio, detalhes) {
   return null;
 }
 
-export const ESTAGIOS = { reproduzir, build, review, e2e, document: documentar };
+// E4 enxame: o estágio da mãe (`enxame`) e o da fase (`gerente`) recebem de cá o que é daqui (enxame-estagios.mjs não importa este arquivo).
+const { enxame, gerente } = estagiosDoEnxame({ caminhos, build, agenteUnico, executar, novoRun, lerTarefas, permBase, rodarVerify: rodarVerifyAsync, eventoVerify });
+export const ESTAGIOS = { reproduzir, build, review, e2e, document: documentar, enxame, gerente };

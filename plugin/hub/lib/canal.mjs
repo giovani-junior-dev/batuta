@@ -49,8 +49,13 @@ export function ferramentasDoPapel(papel, ctx = null) {
 }
 
 export const LEMBRETE_ENTREGA = 'No fim, entregue o resultado pela ferramenta entregar_resultado (se ela não existir nesta sessão, num bloco ```json``` na sua última mensagem).';
-export function cobrancaEntrega(motivo) {
-  return `Falta o resultado (${motivo}). Chame AGORA entregar_resultado com o JSON no formato pedido na tarefa, sem refazer o trabalho; se ela não existir, responda só com o JSON num bloco \`\`\`json\`\`.`;
+export function cobrancaEntrega(motivo, arquivo = null) {
+  return `Falta o resultado (${motivo}). Chame AGORA entregar_resultado com o JSON no formato pedido na tarefa, sem refazer o trabalho; se ela não existir, responda só com o JSON num bloco \`\`\`json\`\`.${arquivo ? `\nSe puder escrever arquivos, grave o arquivo abaixo (resultado.json):\n${arquivo}` : ''}`;
+}
+
+/** Sessão retomada porque o agente terminou sem resultado.json: só pede o que falta (E1). */
+export function pedidoDeResultado(arquivo) {
+  return `Você terminou o trabalho sem entregar o resultado. Grave o resultado.json agora, sem refazer o que já fez, com o JSON no formato pedido na tarefa. ${LEMBRETE_ENTREGA}\nGrave o arquivo abaixo (resultado.json):\n${arquivo}`;
 }
 
 export function sessaoDoCanal({ env = process.env, cwd = process.cwd(), home = homedir() } = {}) {

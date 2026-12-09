@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const raiz = mkdtempSync(join(tmpdir(), 'agy-testes-'));
 // A revisão cruzada usa o OpenCode quando ele está instalado: a suíte nunca chama o de verdade (o teste que precisa passa o falso).
-const env = { ...process.env, TMPDIR: raiz, TEMP: raiz, TMP: raiz, AGY_SDLC_OPENCODE_BIN: join(raiz, 'sem-opencode') };
+const env = { ...process.env, TMPDIR: raiz, TEMP: raiz, TMP: raiz, AGY_SDLC_OPENCODE_BIN: join(raiz, 'sem-opencode'), AGY_SDLC_CLAUDE_ACP_BIN: join(raiz, 'sem-claude'), AGY_SDLC_CODEX_ACP_BIN: join(raiz, 'sem-codex') };
 // Sem argumentos, roda todos os tests/*.test.mjs (arquivo novo entra sozinho).
 const aqui = dirname(fileURLToPath(import.meta.url));
 const pedidos = process.argv.slice(2);

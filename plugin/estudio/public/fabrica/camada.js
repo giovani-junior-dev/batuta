@@ -74,7 +74,7 @@ export function alvoPerto(palco, chaves, x, y, folga = 0) {
 
 const CLIQUE_PX = 5;
 const FOLGA_TOQUE = 28;
-const MARCAS = { Claude: 'claude', agy: 'antigravity', OpenCode: 'opencode' };
+const MARCAS = { Claude: 'claude', agy: 'antigravity', OpenCode: 'opencode', Codex: 'codex' };
 
 /**
  * @param {object} o { raiz, chao, palco, el, t, lembrar, lembrado, aoEscolher(agente), inspetorAberto() }

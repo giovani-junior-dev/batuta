@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { agyBin, argsNavegador } from './acp.mjs';
 import { gravarJson, lerJson } from './util.mjs';
 import { lerTeam } from './pipeline.mjs';
-import { PAPEIS, modeloDe, motorDe, motorReserva, opencodeBin } from './motores.mjs';
+import { INFO_MOTORES, MOTORES_ADAPTADOR, PAPEIS, modeloDe, motorDe, motorReserva, opencodeBin } from './motores.mjs';
+import { ADAPTADORES, authDoCodex, pacoteInstalado, pastaAdaptadores, prepararCodexHome, versaoInstalada } from './adaptadores.mjs';
 import { raizRepo } from './git.mjs';
 import { conferirSkills } from './skills.mjs';
+import { conferirReason } from './reason-network.mjs';
 
 const raizOuPasta = (p) => { try { return raizRepo(p); } catch { return p; } };
 
@@ -135,6 +137,37 @@ export function doctor({ fix = false } = {}) {
     add('modelos do OpenCode disponíveis', !faltam.length, faltam.length ? `não aparecem em \`opencode models\`: ${faltam.join(', ')}` : 'ok', true, faltam.length ? 'opencode providers login (ou escolha outro modelo no painel Time)' : null);
   }
 
+  // Claude Code e Codex (E2): adaptador ACP na versão fixada, login do CLI e CODEX_HOME do time. Obrigatórios só quando o
+  // team.json põe algum papel (ou a reserva) no motor; --fix instala o adaptador na pasta do time (não toca o npm global).
+  for (const motor of MOTORES_ADAPTADOR) {
+    const a = ADAPTADORES[motor];
+    const nome = INFO_MOTORES[motor].nome;
+    const usa = motorReserva(team) === motor || PAPEIS.some((p) => motorDe(team, p) === motor);
+    if (process.env[a.env]) { add(`${nome} (motor opcional)`, true, `adaptador de teste (${a.env})`, false); continue; }
+    let instalado = pacoteInstalado(motor);
+    let versao = instalado ? versaoInstalada(motor) : null;
+    if ((!instalado || versao !== a.versao) && fix && (usa || instalado)) {
+      mkdirSync(pastaAdaptadores(), { recursive: true });
+      const r = roda('npm', ['install', '--prefix', pastaAdaptadores(), '--no-audit', '--no-fund', `${a.pacote}@${a.versao}`], 300000);
+      if (r.ok) { instalado = pacoteInstalado(motor); versao = instalado ? versaoInstalada(motor) : null; }
+    }
+    add(`${nome}: adaptador ACP (motor opcional)`, !!instalado && versao === a.versao, instalado ? `${a.pacote} ${versao || '?'} (esperada ${a.versao})` : `${a.pacote} não instalado`, usa, instalado && versao === a.versao ? null : 'doctor --fix');
+    if (!usa) continue;
+    if (motor === 'claude') {
+      const c = roda('claude', ['--version'], 30000);
+      add('claude (CLI do Claude Code)', c.ok, c.ok ? c.saida.split(/\r?\n/)[0] : 'não encontrado no PATH', true, c.ok ? null : 'instale o Claude Code e rode `claude` uma vez para logar');
+      if (c.ok) { const l = roda('claude', ['auth', 'status'], 30000); add('login do Claude Code', l.ok && !/not logged in|"loggedIn":\s*false/i.test(l.saida), l.ok ? 'logado' : 'sem login', true, l.ok ? null : 'rode `claude` e faça o login'); }
+    } else {
+      const c = roda('codex', ['--version'], 30000);
+      add('codex (CLI do Codex)', c.ok, c.ok ? c.saida.split(/\r?\n/)[0] : 'não encontrado no PATH', true, c.ok ? null : 'npm install -g @openai/codex; depois `codex login`');
+      if (c.ok) { const l = roda('codex', ['login', 'status'], 30000); add('login do Codex', l.ok, l.ok ? 'logado' : 'sem login', true, l.ok ? null : 'rode `codex login`'); }
+      const h = prepararCodexHome();
+      add('CODEX_HOME do time (só o auth.json)', h.ok, h.ok ? h.pasta : (h.motivo || 'sem auth.json'), true, h.ok ? null : `rode \`codex login\` (copia ${authDoCodex()})`);
+    }
+  }
+
+  // Reason Network (app padrão): daemon e MCP. Com a rede ausente só orienta; o login é do dono.
+  itens.push(...conferirReason({ fix, team }));
   itens.push(...conferirSkills({ fix, team }));
   const ok = itens.filter((i) => i.obrigatorio).every((i) => i.ok);
   return { ok, itens };

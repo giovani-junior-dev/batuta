@@ -135,7 +135,7 @@
             <button type="button" class="botao" id="assumir" data-i18n="assumir.botao">Take over</button>
           </div>
           <div class="linha troca">
-            <select id="troca-motor" data-i18n-aria="troca.motor" aria-label="Engine"><option value="agy">Antigravity (agy)</option><option value="opencode">OpenCode</option></select>
+            <select id="troca-motor" data-i18n-aria="troca.motor" aria-label="Engine"></select>
             <input id="troca-modelo" type="text" autocomplete="off" list="troca-modelos" data-i18n-placeholder="troca.modelo" aria-label="Model">
             <datalist id="troca-modelos"></datalist>
             <button type="button" class="botao" id="trocar" data-i18n="troca.botao">Switch engine</button>
@@ -160,10 +160,15 @@
       </table>
       <div class="campo-com-ajuda">
         <label class="time-reserva"><span data-i18n="time.reserva">Fallback engine when the quota runs out</span>
-          <select id="time-reserva" aria-describedby="time-reserva-ajuda"><option value="" data-i18n="time.reservaNenhum">None (the team stops and you get an alert)</option><option value="opencode">OpenCode</option><option value="agy">agy (Gemini)</option></select>
+          <select id="time-reserva" aria-describedby="time-reserva-ajuda"><option value="" data-i18n="time.reservaNenhum">None (the team stops and you get an alert)</option></select>
         </label>
         <p class="campo-ajuda" id="time-reserva-ajuda" data-i18n="time.ajudaReserva">When a role's engine fails mid-demand (quota or outage), the hub hands that task to this engine with the same prompt, and goes back to the main engine when it returns. None: the team stops and you get an alert.</p>
       </div>
+      <fieldset class="campo-com-ajuda time-tetos-bloco">
+        <legend data-i18n="time.tetos">Agent cap per engine (quota)</legend>
+        <div id="time-tetos" class="time-tetos"></div>
+        <p class="campo-ajuda" data-i18n="time.ajudaTetos">How many agents of each engine may run at once, across all demands. Empty: no cap.</p>
+      </fieldset>
       <div class="campo-com-ajuda">
         <label class="time-reserva"><span data-i18n="time.reservaOrq">Orchestrator fallback when the Claude quota runs out</span>
           <select id="time-reserva-orq" aria-describedby="time-reserva-orq-ajuda"><option value="" data-i18n="time.reservaOrqNenhum">None (the orchestrator stops at the limit)</option></select>
@@ -221,6 +226,7 @@
       </details>
       <div class="apps-acoes"><button type="button" class="botao pequeno" id="apps-saude" data-i18n="apps.verificar">Check connections</button><span class="time-ajuda" data-i18n="apps.papeisAjuda">Team roles: the agents that receive the server in their sessions (the orchestrator uses the Claude Code ones).</span></div>
       <div class="time-ajuda" id="apps-login" hidden></div>
+      <pre class="time-ajuda" id="apps-padrao" hidden style="white-space:pre-wrap"></pre>
       <p class="time-ajuda" data-i18n="apps.aviso">Engines load a new server in their next session: the orchestrator after /mcp or a restart, the agents from the next stage.</p>
       <p class="time-status" id="apps-status" role="status"></p>
       <footer><button type="submit" class="botao pequeno" data-i18n="met.fechar">Close</button></footer>

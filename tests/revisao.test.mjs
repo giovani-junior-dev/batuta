@@ -635,7 +635,7 @@ test('F12, F14, F16 e lockfiles: corte avisado, esforço do reviewer automático
   const repo = mkdtempSync(join(tmpdir(), 'agy-f14-')); mkdirSync(join(repo, '.agy-sdlc'));
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ motores: { padrao: 'agy' }, modelos: { agy: { padrao: 'gemini-x-medium', reviewer: 'gemini-4-hydrogen-high' }, opencode: { padrao: 'oc/m' } } }));
   const rev = configTime(repo).porPapel.reviewer;
-  assert.deepEqual([rev.auto, rev.esforco, rev.porMotor], [true, null, { agy: 'gemini-4-hydrogen-high', opencode: 'oc/m' }]);
+  assert.deepEqual([rev.auto, rev.esforco, rev.porMotor], [true, null, { agy: 'gemini-4-hydrogen-high', opencode: 'oc/m', claude: 'sonnet', codex: 'gpt-6-luna' }]);
   salvarTime(repo, { porPapel: { reviewer: { motor: 'auto', modelo: '', esforco: rev.esforco } } });
   assert.equal(lerJson(join(repo, '.agy-sdlc', 'team.json')).esforco, undefined, 'abrir e salvar não fixa esforço');
 

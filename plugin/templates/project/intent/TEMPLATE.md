@@ -15,6 +15,7 @@ Data: <AAAA-MM-DD>
 
 ## Restrições
 - <stack, prazos, dependências proibidas, dados sensíveis>
+- Conta de teste (se o app tem login): <nomes das variáveis de ambiente, ex.: E2E_USUARIO / E2E_SENHA, ou o seed do projeto; nunca a senha>
 
 ## Critério de pronto
 - <como o dono vai saber que deu certo>

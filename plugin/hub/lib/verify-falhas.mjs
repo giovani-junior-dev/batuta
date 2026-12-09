@@ -3,7 +3,7 @@ import { relative, isAbsolute, normalize, dirname, resolve, sep } from 'node:pat
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const VARS_DO_ESTUDIO = ['AGY_SDLC_DENTRO_ESTUDIO', 'AGY_SDLC_UNIT', 'AGY_SDLC_ESTUDIO_ORIGENS', 'AGY_SDLC_ESTUDIO_REGISTRAR', 'CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP'];
+export const VARS_DO_ESTUDIO = ['AGY_SDLC_DENTRO_ESTUDIO', 'AGY_SDLC_ORQ', 'AGY_SDLC_UNIT', 'AGY_SDLC_ESTUDIO_ORIGENS', 'AGY_SDLC_ESTUDIO_REGISTRAR', 'CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP'];
 
 export function envSemEstudio(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([chave]) => !VARS_DO_ESTUDIO.includes(chave)));

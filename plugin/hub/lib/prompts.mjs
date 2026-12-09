@@ -1,4 +1,5 @@
 // Monta o prompt de cada papel. A persona (sdlc-<papel>) já traz o "como"; aqui vai o "o quê" e o "onde".
+import { secaoConta } from './e2e-conta.mjs';
 const FORMATO = {
   dev: `{ "papel": "dev", "status": "ok" | "bloqueado", "resumo": "o que fez", "bloqueio": "só se bloqueado",
   "arquivos": ["caminhos relativos que criou/alterou"],
@@ -20,6 +21,13 @@ const FORMATO = {
   "console_erros": ["erros do console, se houver"],
   "licoes": ["regra geral do projeto em uma frase, que vale para as próximas demandas; opcional, até 3, 300 caracteres cada; problema desta entrega é gap, não lição"] }`,
   document: `{ "papel": "document", "status": "ok" | "bloqueado", "resumo": "...", "arquivos": ["docs/progress.md", "..."] }`,
+  gerente: `{ "papel": "gerente", "modo": "vigia" | "revisao" | "conflito" | "correcao", "status": "ok" | "bloqueado", "resumo": "...",
+  "vigia": true,  // só no modo vigia
+  "veredito": "aprovado" | "reprovado",  // só no modo revisao
+  "itens": [{ "id": "C1 | A2 ...", "status": "ok" | "falha", "evidencia": "arquivo:linha" }],  // modo revisao
+  "gaps": [{ "dono": "dev-N", "descricao": "o que está errado e o que a SPEC da fase pede", "evidencia": "arquivo:linha", "esperado": "o que deve ficar" }],  // modo revisao
+  "arquivos": ["arquivos que você resolveu ou corrigiu"]  // modos conflito e correcao
+}`,
 };
 
 const fim = (papel, resultado) => `
@@ -308,7 +316,7 @@ export function secaoRodadaDeCorrecao(delta) {
   return `\n## Rodada de correção\nExecute por inteiro: ${refazer.join(', ')}.\n${relance.length ? `Confira de relance (só se a tela mudou no que eles usam): ${relance.join(', ')}.\n` : ''}Devolva no resultado todos os critérios, também os conferidos de relance.\n`;
 }
 
-export function promptTester({ slug, wt, spec, url, criterios, tarefas, licoes, resultado, orientacao, tmp, notaQueda = '', delta = null }) {
+export function promptTester({ slug, wt, spec, url, criterios, tarefas, licoes, resultado, orientacao, tmp, notaQueda = '', delta = null, conta = null }) {
   return `# Teste end-to-end — demanda "${slug}"
 
 O app está rodando em: ${url}
@@ -327,7 +335,7 @@ Leia o console do navegador e registre erros.
 Não edite arquivos do projeto e não conserte nada: só observe e relate, com passos para reproduzir cada falha.
 - Pasta temporária desta sessão (scripts, logs, saídas): ${tmp}. Não use a pasta temporária do sistema.
 - Critério que você não conseguiu executar por ambiente (o comando estourou o tempo do shell, escrita negada, ferramenta indisponível) vai com "status": "nao_executado" e "motivo_ambiente"; não é "falha". Comando longo: rode-o gravando a saída num log em ${tmp} e leia o log.
-${notaQueda ? `\n${notaQueda}\n` : ''}${secaoRodadaDeCorrecao(delta)}${secaoOrientacao(orientacao)}${secaoLicoes(licoes)}${fim('tester', resultado)}`;
+${secaoConta(conta)}${notaQueda ? `\n${notaQueda}\n` : ''}${secaoRodadaDeCorrecao(delta)}${secaoOrientacao(orientacao)}${secaoLicoes(licoes)}${fim('tester', resultado)}`;
 }
 
 export function promptDocument({ slug, wt, spec, base, runsDir, resultado, orientacao }) {
@@ -346,4 +354,46 @@ Atualize, a partir do diff e dos relatórios (sem inventar nada que não esteja 
 Arquivo que ainda não existe: crie com um título ("# Progresso", "# Decisões", "# Bugs") e a primeira entrada.
 Não edite docs/cronograma.md (o hub gera). Não mexa em código.
  ${secaoOrientacao(orientacao)}${fim('document', resultado)}`;
+}
+
+/**
+ * E4 enxame: prompt do gerente da fase. Modos: `vigia` (durante o build do time), `revisao` (diff do time contra a SPEC da fase),
+ * `conflito` (merge parado com marcas) e `correcao` (o verify da mãe falhou). `hub`: caminho do agy-hub.mjs; `repo`: o projeto.
+ */
+export function promptGerente({ modo, mae, fase, slug, wt, spec, base, tarefas = [], resultado, hub, repo, extra = '' }) {
+  const cab = `# Gerente da fase "${fase}" — modo ${modo} — demanda-mãe "${mae}"
+
+Pasta da fase (integração, branch feat/${slug}): ${wt}
+SPEC da fase: ${spec}
+Donos por arquivo (devs da fase):
+${tarefas.map((t) => `- dev-${t.n}: ${t.resumo}`).join('\n')}
+`;
+  const comandos = `
+## Comandos do hub que você pode rodar (lista fechada; nenhum outro)
+- \`node ${hub} gerente ${mae} ${fase} status --repo ${repo}\`: estado dos devs (leitura).
+- \`node ${hub} gerente ${mae} ${fase} cutucar dev-N --repo ${repo}\`: manda o dev parado continuar (até 5 vezes por dev).
+- \`node ${hub} gerente ${mae} ${fase} relancar dev-N --repo ${repo}\`: troca a sessão do dev que travou (até 2 vezes por dev).
+Você não roda approve, reject, entregar, retomar nem init; não edita o estado do hub (pipeline, revisão); não faz git que muda estado (o hub commita).
+`;
+  if (modo === 'vigia') {
+    return `${cab}${comandos}
+## O que fazer (vigia)
+Os devs da fase estão construindo agora. Rode \`status\` a cada minuto ou dois (espere com um comando de pausa curto entre as consultas). Dev sem evento há alguns minutos e sem entrega: \`cutucar\` primeiro; se continuar parado depois de cutucar, \`relancar\`. Não cutuque quem está trabalhando.
+Termine quando \`status\` mostrar \`build_pronto: true\` ou a fase fora do build. Não revise código agora: a revisão é outra sessão.${extra}${fim('gerente', resultado)}`;
+  }
+  if (modo === 'revisao') {
+    return `${cab}${comandos}
+## O que fazer (revisão da fase)
+Confira se o diff do time contra a base cumpre a SPEC da fase: \`git diff ${base}...HEAD\` e \`git diff --stat ${base}...HEAD\` dentro da pasta. Para CADA item do contrato, do comportamento e dos critérios da SPEC que é desta fase, dê ok ou falha com arquivo:linha. Conformidade, não estilo.
+- Aprove (\`veredito: "aprovado"\`, \`gaps\` vazio) só com todos os itens ok: a fase vai à demanda-mãe.
+- Reprove com \`gaps\`, cada um com o dono (\`dev-N\`, pela tabela acima), arquivo:linha e "esperado": voltam aos devs.
+Não edite arquivo nenhum nesta etapa. Merge e conflito com a mãe é outra sessão.${extra}${fim('gerente', resultado)}`;
+  }
+  const quando = modo === 'conflito'
+    ? 'O hub juntou a demanda-mãe nesta fase e o merge parou com conflito. Os arquivos em conflito têm marcas (<<<<<<<, =======, >>>>>>>). Resolva cada um mantendo o que a SPEC da fase pede e o que a mãe já trouxe, e remova todas as marcas.'
+    : 'O verify da demanda-mãe falhou depois de a fase entrar nela. Corrija a causa dentro desta pasta (código da fase), sem enfraquecer nem remover teste.';
+  return `${cab}
+## O que fazer (${modo})
+${quando}
+Você pode editar arquivos só nesta pasta. Não rode git que muda estado (add, commit, merge, reset, checkout): o hub conclui o merge e commita.${extra}${fim('gerente', resultado)}`;
 }

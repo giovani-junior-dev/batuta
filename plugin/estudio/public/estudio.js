@@ -53,8 +53,8 @@
   const el = (tag, cls, texto) => { const e = document.createElement(tag); if (cls) e.className = cls; if (texto !== undefined) e.textContent = texto; return e; };
   const COR_ESTADO = { ativo: 'laranja', ok: 'verde', erro: 'vermelho', bloqueado: 'vermelho', reprovado: 'vermelho', atencao: 'vermelho', aprovando: 'laranja', monitorando: 'azul', fila: '' };
   const COR_TEXTO = { ativo: 'var(--laranja-claro)', ok: 'var(--verde)', erro: '#ff8a80', bloqueado: '#ff8a80', reprovado: '#ff8a80', atencao: '#ff8a80', aprovando: 'var(--laranja-claro)', monitorando: 'var(--destaque)', fila: 'var(--mut)' };
-  const MARCAS = { Claude: 'claude', agy: 'antigravity', OpenCode: 'opencode' };
-  const ALT_MARCA = { claude: 'Claude', antigravity: 'Antigravity', opencode: 'OpenCode' };
+  const MARCAS = { Claude: 'claude', agy: 'antigravity', OpenCode: 'opencode', Codex: 'codex' }; // rótulo do motor no card → arquivo em marcas/
+  const ALT_MARCA = { claude: 'Claude', antigravity: 'Antigravity', opencode: 'OpenCode', codex: 'Codex' };
   const marcaDe = (n) => MARCAS[n?.motor] || null;
   const pulsa = (s) => s === 'ativo' || s === 'aprovando';
   const ponto = (s) => { const p = el('span', `ponto ${COR_ESTADO[s] || ''} ${pulsa(s) ? 'pulsa' : ''}`); return p; };
@@ -962,6 +962,8 @@
     try { modelosTroca = modelosTroca || (await api('api/time?modelos=1')).disponiveis || {}; } catch (e) { modelosTroca = {}; }
     $('#troca-modelos').replaceChildren(...(modelosTroca[$('#troca-motor').value] || []).slice(0, 400).map((m) => Object.assign(el('option'), { value: m })));
   };
+  // A lista de motores vem do servidor (nada fixo aqui): preenche o seletor de troca assim que a tela abre.
+  api('api/time').then((cfg) => { for (const m of cfg.motores) NOMES_MOTOR[m] = cfg.infoMotores?.[m]?.nome || m; preencherMotores(cfg); }).catch(() => {});
   $('#troca-modelo').addEventListener('focus', listarModelosTroca);
   $('#troca-motor').addEventListener('change', () => { $('#troca-modelo').value = ''; listarModelosTroca(); });
   $('#trocar').onclick = () => controle('trocar', '', { motor: $('#troca-motor').value, modelo: $('#troca-modelo').value.trim() || null });
@@ -1358,7 +1360,24 @@
     b.title = ausente?.parado ? t('ausente.parouPor', { motivo: ausente.parado.motivo }) : confirmandoAusente ? t('ausente.confirmar') : t('ausente.dica');
   }
   // Painel "Time": motor e modelo por papel (grava no team.json; vale da próxima sessão em diante).
-  const NOMES_MOTOR = { agy: 'agy (Gemini)', opencode: 'OpenCode' };
+  // Nomes dos motores vêm do servidor (configTime.infoMotores): a lista de motores existe em um lugar só.
+  const NOMES_MOTOR = {};
+  // Seletores de motor (reserva, troca no card, teto por motor) com a lista que o servidor mandou.
+  const preencherMotores = (cfg) => {
+    const opt = (m) => Object.assign(el('option', '', NOMES_MOTOR[m] || m), { value: m });
+    const reserva = $('#time-reserva');
+    reserva.replaceChildren(Object.assign(el('option', '', t('time.reservaNenhum')), { value: '' }), ...cfg.motores.map(opt));
+    const troca = $('#troca-motor'); const atual = troca.value;
+    troca.replaceChildren(...cfg.motores.map(opt));
+    if (cfg.motores.includes(atual)) troca.value = atual;
+    $('#time-tetos').replaceChildren(...cfg.motores.map((m) => {
+      const lb = el('label', 'time-teto');
+      const inp = Object.assign(el('input'), { type: 'number', min: '0', max: '50', step: '1', value: cfg.tetos?.[m] || '', placeholder: t('time.tetoSem') });
+      inp.dataset.motor = m; inp.setAttribute('aria-label', `${NOMES_MOTOR[m] || m} · ${t('time.teto')}`);
+      lb.append(document.createTextNode(`${NOMES_MOTOR[m] || m} `), inp);
+      return lb;
+    }));
+  };
   const abrirTime = async () => {
     const dlg = $('#time-dialogo');
     const status = $('#time-status');
@@ -1369,6 +1388,8 @@
     let cfg;
     try { cfg = await api('api/time?modelos=1'); } catch (e) { status.textContent = e.message; return; }
     status.textContent = '';
+    for (const m of cfg.motores) NOMES_MOTOR[m] = cfg.infoMotores?.[m]?.nome || m;
+    preencherMotores(cfg);
     const linha = (rotulo, motorAtual, modeloAtual, esforcoAtual, chave, auto = false) => {
       const tr = el('tr');
       tr.dataset.chave = chave;
@@ -1476,6 +1497,10 @@
     const st = $('#apps-status'); st.textContent = t(comSaude ? 'apps.verificando' : 'time.carregando');
     let r; try { r = await api(`api/mcps${comSaude ? '?saude=1' : ''}`); } catch (e) { st.textContent = e.message; return; }
     const pendLogin = [];
+    // App padrão ausente (Reason Network): mostra as instruções que o servidor montou; nada é instalado daqui.
+    const faltaPadrao = (r.padrao || []).filter((p) => !p.instalado || !p.daemon);
+    const boxPadrao = $('#apps-padrao');
+    if (boxPadrao) { boxPadrao.hidden = !faltaPadrao.length; boxPadrao.textContent = faltaPadrao.map((p) => `${p.titulo}: ${p.instrucoes || ''}`).join(String.fromCharCode(10, 10)); }
     st.textContent = r.erros?.agy ? r.erros.agy : (r.mcps.length ? '' : t('apps.vazio'));
     $('#apps-linhas').replaceChildren(...r.mcps.map((m) => {
       const tr = el('tr');
@@ -1700,7 +1725,8 @@
   $('#time-form')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if ($('#time-salvar').disabled) return;
-    const corpo = { porPapel: {}, padrao: { modelos: {} }, reserva: $('#time-reserva').value, navegadorVisivel: $('#time-navegador-visivel').checked, esforcoOrq: $('#time-esforco-orq').value || null };
+    const tetos = Object.fromEntries([...document.querySelectorAll('#time-tetos input')].map((i) => [i.dataset.motor, i.value === '' ? 0 : Number(i.value)]));
+    const corpo = { porPapel: {}, padrao: { modelos: {} }, tetos, reserva: $('#time-reserva').value, navegadorVisivel: $('#time-navegador-visivel').checked, esforcoOrq: $('#time-esforco-orq').value || null };
     for (const tr of $('#time-linhas').children) {
       const motor = tr.querySelector('.time-motor').value;
       const modelo = tr.querySelector('.time-modelo').value;
@@ -1895,6 +1921,8 @@
   const avisarModulo = (fn, s) => { try { fn(s); } catch (e) { console.error('módulo do Estúdio:', e); } };
   window.Estudio = {
     api, t, el, $, lembrar, lembrado, selecionar, verDemanda, notificar,
+    /** Depois de trocar o token: esta aba passa a usar o novo (as outras perdem o acesso). */
+    guardarToken: (novo) => { token = novo; try { sessionStorage.setItem(`${CHAVE}-token`, novo); } catch (e) { /* sem storage */ } reconectar(); }, // o servidor derrubou o SSE do token antigo
     demandas: () => estado.demandas,
     temCard: (id) => !!estado.grafo?.nos?.some((n) => n.id === id),
     /** O módulo abre o próprio destino: fn({ secao, foco, ... }) → true se abriu. */

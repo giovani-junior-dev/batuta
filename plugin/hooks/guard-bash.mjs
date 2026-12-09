@@ -4,6 +4,7 @@ import { join, relative } from 'node:path';
 import { lerEntrada, raizAdotada } from './comum.mjs';
 import { raizWorktrees } from '../hub/lib/worktrees.mjs';
 import { comandoDoDono } from './dono.mjs';
+import { comandoDeScript, vale } from './script-dono.mjs';
 
 const ent = lerEntrada();
 const raiz = raizAdotada(ent.cwd);
@@ -16,5 +17,8 @@ const abs = raizWorktrees(raiz);
 // O cwd do hook, relativo à raiz: um `..` dentro do worktree vale a partir dele.
 const cwdRel = ent.cwd ? relative(raiz, ent.cwd) : '';
 const motivo = comandoDoDono(cmd, { pastasWt: [wtDir, abs, relative(raiz, abs)].filter((p) => typeof p === 'string' && p && !p.startsWith('..')), cwdRel: cwdRel.startsWith('..') ? '' : cwdRel });
-if (motivo) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `[agy-sdlc] ${motivo}` } }));
+// Script em arquivo (node x.mjs, python x.py, pwsh x.ps1) que mexe na marca ou nas libs do hub: só na sessão do orquestrador.
+const motivoScript = motivo ? null : (vale(raiz) ? comandoDeScript(cmd, ent.cwd || raiz) : null);
+const negar = motivo || motivoScript;
+if (negar) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `[agy-sdlc] ${negar}` } }));
 process.exit(0);

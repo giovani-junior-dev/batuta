@@ -5,7 +5,8 @@ import { AcpClient, mcpCanal, mcpServer } from './acp.mjs';
 import { decidir } from './policy.mjs';
 import { agora, anexarJsonl, gravarJson, gravarTexto, lerJson, lerJsonl } from './util.mjs';
 import { alertar } from './alertas.mjs';
-import { ARQ_SERVIDOR_OC, COTA, acpDe, avisoDeCota, resetDaCota, ajustarEsforco, niveisAgy, separarSufixoAgy, textoPersona } from './motores.mjs';
+import { ARQ_SERVIDOR_OC, COTA, MOTORES_ADAPTADOR, acpDe, avisoDeCota, limiteDoUpdate, resetDaCota, ajustarEsforco, niveisAgy, separarSufixoAgy, textoPersona } from './motores.mjs';
+import { SESSAO_ACP } from './adaptadores.mjs';
 import { randomBytes } from 'node:crypto';
 import { mascarar } from './mascarar.mjs';
 import { semSegredos as ocultar } from './segredos.mjs';
@@ -13,7 +14,7 @@ import { encerrarProcessosEm } from './processos.mjs';
 import { entregaDoRun, recusaNoTexto, validarResultado } from './resultado.mjs';
 import { cobrancaEntrega, LEMBRETE_ENTREGA } from './canal.mjs';
 
-const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document', batedor: 'sdlc-batedor' };
+const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document', batedor: 'sdlc-batedor', gerente: 'sdlc-gerente' };
 
 
 /**
@@ -43,9 +44,10 @@ async function rodarSessao(o, abertos, info) {
   const resultadoArq = join(runDir, 'resultado.json');
   const persona = o.persona || PERSONA[papel];
   const motor = o.motor || 'agy';
-  // O OpenCode não carrega personas por nome no ACP: a persona do time vai no começo da tarefa. A conversa reaberta já a
-  // tem no histórico: só o prompt de sessão nova leva a persona.
-  const comPersona = (t) => (motor === 'opencode' ? `${textoPersona(persona)}\n\n---\n\n${t}` : t);
+  // OpenCode, Claude Code e Codex não carregam personas por nome no ACP: a persona do time vai no começo da tarefa. A
+  // conversa reaberta já a tem no histórico: só o prompt de sessão nova leva a persona.
+  const ehAdaptador = MOTORES_ADAPTADOR.includes(motor);
+  const comPersona = (t) => (motor !== 'agy' ? `${textoPersona(persona)}\n\n---\n\n${t}` : t);
   // D-10: segredos que o agente precisa ver (token do Estúdio na URL do tester) não ficam no prompt.md gravado.
   const semSegredos = (t) => ocultar(t, o.segredos);
   const retomar = o.retomar?.sessionId ? o.retomar : null;
@@ -72,6 +74,7 @@ async function rodarSessao(o, abertos, info) {
   let textoTurno = '';
   let textoAnterior = ''; // o turno antes deste: a recusa conta só nele e no turno da cobrança
   let textoFinal = ''; // o texto depois da última ferramenta do turno: só ele vale como resposta final
+  let limiteAcp = null; // limite avisado pelo adaptador neste turno (quota_exhausted | rate_limited)
   // Mascara antes de cortar (um segredo partido escapa da máscara). Cota e erro de API leem o textoTurno, cru.
   const flushTexto = () => { if (textoAtual.trim()) anexarJsonl(eventos, { tipo: 'texto', mascarado: true, trecho: mascarar(textoAtual).slice(-2000) }); textoAtual = ''; };
   // Erro do backend do modelo (ex.: "⚠ NOT_FOUND (code 404)", cota, 5xx): infra, não culpa do agente.
@@ -85,7 +88,7 @@ async function rodarSessao(o, abertos, info) {
       servidor = { porta: 47100 + Math.floor(Math.random() * 1800), senha: randomBytes(18).toString('hex') };
       gravarJson(join(runDir, ARQ_SERVIDOR_OC), { url: `http://127.0.0.1:${servidor.porta}`, senha: servidor.senha, cwd, criado: agora() });
     }
-    const acp = acpDe(motor, persona, servidor);
+    const acp = acpDe(motor, persona, servidor, { chavesApi: o.chavesApi === true });
     const c = new AcpClient({
       comando: acp.cmd, args: acp.args, env: acp.env,
       cwd,
@@ -103,6 +106,8 @@ async function rodarSessao(o, abertos, info) {
       ultimoEvento = Date.now();
       const tipo = u.sessionUpdate;
       if (tipo === 'config_option_update') { if (Array.isArray(u.configOptions)) opcoesConfig = u.configOptions; return; }
+      const lim = limiteDoUpdate(u); // Claude e Codex avisam a cota também por session_info_update
+      if (lim) { limiteAcp = lim; anexarJsonl(eventos, { tipo: 'limite', categoria: lim.categoria }); return; }
       if (tipo === 'agent_message_chunk') { const t = u.content?.text || ''; textoAtual += t; textoTurno += t; textoFinal += t; return; }
       if (tipo === 'tool_call' || tipo === 'tool_call_update') {
         textoFinal = '';
@@ -159,7 +164,43 @@ async function rodarSessao(o, abertos, info) {
     try { await cliente.call('session/set_config_option', { sessionId: sessao.sessionId, configId: 'effort', value: nivel }, 30000); registrarEsforco(nivel, niveis); }
     catch (e) { anexarJsonl(eventos, { tipo: 'erro', fase: 'esforco', erro: `effort ${nivel}: ${e.message}` }); }
   };
-  const aplicarModelo = async () => {
+  // Claude Code e Codex: o adaptador começa em modo que escreve sem perguntar ao hub. Antes de qualquer prompt o modo vai
+  // para o que pede permissão (a política do hub decide). Se o adaptador recusar, a sessão não abre: nunca roda solta.
+  const prenderModo = async () => {
+    const cfg = SESSAO_ACP[motor];
+    const r = await cliente.setConfig(sessao.sessionId, 'mode', cfg.modo);
+    const atual = (r?.configOptions || []).find((x) => x.id === 'mode')?.currentValue;
+    // Falha fechada: sem a confirmação explícita do modo seguro a sessão não abre (nenhum prompt sai).
+    if (atual !== cfg.modo) throw new Error(atual ? `o adaptador ficou em modo ${atual}, não em ${cfg.modo}` : `o adaptador não confirmou o modo ${cfg.modo} (resposta sem configOptions): sessão não aberta por segurança`);
+    anexarJsonl(eventos, { tipo: 'modo', modo: cfg.modo });
+  };
+  // set_model não existe nos adaptadores: modelo e esforço são opções da sessão (set_config_option), reaplicados a cada
+  // abertura (session/load não guarda o esforço). Id "modelo[esforco]" (formato do Codex) separa os dois.
+  const aplicarAdaptador = async (estrito) => {
+    const cfg = SESSAO_ACP[motor];
+    const m = /^(.+)\[(\w+)\]$/.exec(modelos[iModelo] || '');
+    const modelo = m ? m[1] : modelos[iModelo];
+    const pedido = o.esforco || (m ? m[2] : null);
+    let opcoes = opcoesConfig;
+    try {
+      if (modelo) {
+        const r = await cliente.setConfig(sessao.sessionId, cfg.modelo, modelo);
+        if (Array.isArray(r?.configOptions)) opcoes = r.configOptions;
+        sessao.modelo = modelo;
+        anexarJsonl(eventos, { tipo: 'modelo', modelo });
+      }
+      const opcao = opcoes.find((x) => x.id === cfg.esforco);
+      const niveis = (opcao?.options || []).map((x) => x.value).filter((v) => v !== 'default');
+      const nivel = opcao ? ajustarEsforco(pedido, niveis) : null;
+      if (nivel) { await cliente.setConfig(sessao.sessionId, cfg.esforco, nivel); registrarEsforco(nivel, niveis); }
+      else if (pedido) registrarEsforco(null, niveis);
+    } catch (e) {
+      anexarJsonl(eventos, { tipo: 'erro', fase: 'modelo', erro: `${cfg.modelo} ${modelo || ''}: ${e.message}` });
+      if (estrito) throw e; // modelo errado no Claude cai no Opus: melhor não abrir do que gastar a cota sem querer
+    }
+  };
+  const aplicarModelo = async (estrito = false) => {
+    if (ehAdaptador) return aplicarAdaptador(estrito);
     if (!modelos[iModelo]) return;
     const alvo = idDoAgy(modelos[iModelo]);
     try {
@@ -173,6 +214,7 @@ async function rodarSessao(o, abertos, info) {
   };
 
   let proximoPrompt = o.prompt;
+  const metaDaSessao = ehAdaptador ? SESSAO_ACP[motor].meta : null; // Claude: sem a config pessoal do usuário (settingSources vazio)
   try {
     await cliente.initialize();
     let s = null;
@@ -181,7 +223,7 @@ async function rodarSessao(o, abertos, info) {
         // O OpenCode só reabre sessão se anunciar loadSession; o agy reabre sempre.
         if (motor === 'opencode' && !cliente.capacidades?.loadSession) throw new Error('o motor não anuncia loadSession');
         carregando = true;
-        const l = await cliente.loadSession(retomar.sessionId, cwd, mcp);
+        const l = await cliente.loadSession(retomar.sessionId, cwd, mcp, metaDaSessao);
         await new Promise((r) => setTimeout(r, 50)); // o replay da conversa pode chegar logo depois da resposta
         carregando = false;
         s = { sessionId: retomar.sessionId, models: l?.models, configOptions: l?.configOptions };
@@ -196,13 +238,14 @@ async function rodarSessao(o, abertos, info) {
         gravarTexto(join(runDir, 'prompt.md'), semSegredos(proximoPrompt));
       }
     }
-    if (!s) s = await cliente.newSession(cwd, mcp);
+    if (!s) s = await cliente.newSession(cwd, mcp, metaDaSessao);
     sessao.sessionId = s.sessionId;
     sessao.modelo_padrao_acp = s.models?.currentModelId || null;
     idsModelos = (s.models?.availableModels || []).map((m) => m.modelId).filter(Boolean);
     if (Array.isArray(s.configOptions)) opcoesConfig = s.configOptions;
+    if (ehAdaptador) { await prenderModo(); await aplicarModelo(true); } // sempre: o load não guarda modo, modelo nem esforço
     // Conversa reaberta sem a lista de modelos: segue no modelo em que estava (o id do agy leva o esforço no fim).
-    if (!info.retomada || idsModelos.length) await aplicarModelo(); else sessao.modelo = o.modelo || null;
+    else if (!info.retomada || idsModelos.length) await aplicarModelo(); else sessao.modelo = o.modelo || null;
     gravarJson(join(runDir, 'sessao.json'), sessao);
   } catch (e) {
     anexarJsonl(eventos, { tipo: 'erro', fase: 'abrir', erro: e.message, stderr: cliente.stderr.slice(-800) });
@@ -242,6 +285,8 @@ async function rodarSessao(o, abertos, info) {
   };
 
   let cobrouResultado = false;
+  let parado = false;
+  let paradoEm = 0; let encerrando = false;
   while (true) {
     if (!assumido && Date.now() - inicioTotal > wd.max_min * 60000) {
       anexarJsonl(eventos, { tipo: 'erro', fase: 'tempo', erro: `passou de ${wd.max_min} min` });
@@ -254,10 +299,15 @@ async function rodarSessao(o, abertos, info) {
     textoAnterior = textoTurno.slice(-20000);
     textoTurno = '';
     textoFinal = '';
+    limiteAcp = null;
     let travou = false;
     interrompidoPorControle = false;
     const vigia = setInterval(() => {
       lerControle();
+      // E4: o hub encerra a sessão (a vigia do gerente acaba quando o build acaba): cancela o turno e fecha sem cobrar resultado.
+      if (!parado && o.parar?.()) { parado = true; paradoEm = Date.now(); cliente.cancel(sessao.sessionId); }
+      // A sessão ignorou o cancelamento: o processo do agente é encerrado (o prompt cai e o ramo `parado` fecha a sessão).
+      else if (parado && !encerrando && Date.now() - paradoEm > (Number(o.parar_forcado_ms) || 15000)) { encerrando = true; cliente.encerrar?.(2000).catch(() => {}); }
       if (!assumido && Date.now() - ultimoEvento > wd.sem_evento_min * 60000 && !travou) {
         travou = true;
         anexarJsonl(eventos, { tipo: 'cutucada', motivo: `sem evento ha ${wd.sem_evento_min} min` });
@@ -277,6 +327,14 @@ async function rodarSessao(o, abertos, info) {
       flushTexto();
     }
 
+    if (parado) {
+      anexarJsonl(eventos, { tipo: 'parado', motivo: 'encerrado pelo hub' });
+      fechar({});
+      return { ok: true, parado: true, resultado: { papel, status: 'ok', vigia: true, resumo: 'encerrado pelo hub' }, sessionId: sessao.sessionId };
+    }
+    // Cota que o adaptador devolve como erro do prompt (Codex: -32603 usageLimitExceeded; 429): é cota, não queda do processo.
+    if (morreu && cliente.vivo && COTA.test(morreu)) { textoTurno += `\n${morreu}`; morreu = null; }
+
     if (morreu || !cliente.vivo) {
       if (sessao.relancamentos >= wd.relancamentos) {
         anexarJsonl(eventos, { tipo: 'erro', fase: 'processo', erro: morreu || 'processo morreu', stderr: cliente.stderr.slice(-800) });
@@ -291,8 +349,9 @@ async function rodarSessao(o, abertos, info) {
       cliente = abrir();
       try {
         await cliente.initialize();
-        await cliente.loadSession(sessao.sessionId, cwd, mcp);
-        await aplicarModelo();
+        await cliente.loadSession(sessao.sessionId, cwd, mcp, metaDaSessao);
+        if (ehAdaptador) await prenderModo();
+        await aplicarModelo(ehAdaptador);
       } catch (e) {
         anexarJsonl(eventos, { tipo: 'erro', fase: 'retomar', erro: e.message });
         fechar({ erro: 'nao_retomou' });
@@ -334,8 +393,8 @@ async function rodarSessao(o, abertos, info) {
     let entrega = entregaDoRun({ runDir, papel, token, texto: textoFinal });
     let v = entrega.ok ? { ok: true, resultado: entrega.resultado, pelaResposta: entrega.via === 'resposta' } : { ok: false, motivo: entrega.motivo };
     // Cota esgotada: repetir ou trocar de modelo no mesmo motor não adianta; o hub vai ao motor reserva.
-    if (!v.ok && COTA.test(textoTurno.slice(-3000))) {
-      const aviso = avisoDeCota(textoTurno) || 'cota esgotada';
+    if (!v.ok && (COTA.test(textoTurno.slice(-3000)) || limiteAcp)) {
+      const aviso = avisoDeCota(textoTurno) || (limiteAcp ? `limite do motor (${limiteAcp.categoria})` : 'cota esgotada');
       anexarJsonl(eventos, { tipo: 'erro', fase: 'cota', erro: aviso, reset_ms: resetDaCota(textoTurno) });
       fechar({ erro: 'cota' });
       return { ok: false, erro: `api do modelo falhou: cota esgotada (${aviso})`, cota: { reset_ms: resetDaCota(textoTurno) }, sessionId: sessao.sessionId };
@@ -385,6 +444,6 @@ async function rodarSessao(o, abertos, info) {
     }
     cobrouResultado = true;
     anexarJsonl(eventos, { tipo: 'cutucada', motivo: `resultado: ${v.motivo}` });
-    proximoPrompt = cobrancaEntrega(v.motivo);
+    proximoPrompt = cobrancaEntrega(v.motivo, resultadoArq);
   }
 }

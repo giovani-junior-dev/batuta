@@ -180,8 +180,10 @@ function projeto(cenario, team = {}) {
   const depoisDaEspera = () => retomarInfra(repo, 'x', { agora: Date.now() + 3600_000, stage: async () => {} });
   return { repo, env, hub, run, gravarTeam, depoisDaEspera };
 }
-function conferePassagem(prompt, dir) {
+// retomada (E1): agente que terminou sem resultado.json volta na MESMA conversa com o pedido curto; a tarefa inteira só vai se a conversa não abrir.
+function conferePassagem(prompt, dir, { retomada = false } = {}) {
   assert.equal(prompt.split('## Passagem de bastão').length, 2, 'uma seção só');
+  if (retomada) { assert.match(prompt, /^Você terminou o trabalho sem entregar o resultado/, 'pede só o resultado.json'); assert.match(prompt, /^> arquivo-dev-1\.txt \(novo\)$/m); return; }
   assert.match(prompt, /^# Tarefa de dev-1/m, 'a tarefa original segue no prompt');
   assert.match(prompt, /^> arquivo-dev-1\.txt \(novo\)$/m);
   assert.match(prompt, /^> \[ok\] Write .*arquivo-dev-1\.txt$/m);
@@ -219,7 +221,7 @@ test('passagem: queda por infra → o run repetido recebe o resumo do anterior',
     const b = p.hub('stage', 'x');
     assert.equal(b.resultado, 'pass', JSON.stringify(b));
     const r = p.run('build-1b');
-    conferePassagem(r.ler('prompt.md'), r.dir);
+    conferePassagem(r.ler('prompt.md'), r.dir, { retomada: como === 'mudo' });
     assert.match(r.ler('prompt.md'), /> motivo: queda: /);
     assert.doesNotMatch(p.run('build-1').ler('prompt.md'), /Passagem de bastão/);
     assert.equal(r.ev[0].tipo, 'passagem');

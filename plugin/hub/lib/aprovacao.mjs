@@ -4,6 +4,7 @@
 //   .agy-sdlc/intents-aprovados.json   { itens: { <slug>: { quando, por, status } } }
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { exigirDono } from './dono-sessao.mjs';
 import { versionado } from './confiados.mjs';
 import { lerDeFora } from './gatilhos.mjs';
 import { evento } from './pipeline.mjs';
@@ -57,6 +58,7 @@ export function esperandoAprovacao(repo, max = 50) {
 
 /** O dono aprova: a linha Status vira "approved" e a aprovação fica registrada. Devolve true se aprovou. */
 export function aprovarIntent(repo, slug, quem = 'dono', agora = Date.now()) {
+  if (quem === 'dono') exigirDono('aprovar intent de fora do dono'); // a fábrica escura aprova pelo laço, com a própria etiqueta
   if (!slugValido(slug) || !existsSync(arqIntent(repo, slug))) return false;
   const texto = readFileSync(arqIntent(repo, slug), 'utf8');
   const linhas = texto.split('\n');

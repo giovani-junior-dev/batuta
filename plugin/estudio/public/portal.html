@@ -517,7 +517,7 @@
   setInterval(() => { if (!acao) carregar(); }, 5000);
   setInterval(carregarSistema, 3000);
   // Módulos de tela (public/mod-portal).
-  window.Portal = { api, el, $, icone, botao, toast, render, cards: [], projetos: () => ultimo, carregar };
+  window.Portal = { guardarToken: (novo) => { token = novo; try { localStorage.setItem('portal-token', novo); } catch (e) { /* sem storage */ } }, api, el, $, icone, botao, toast, render, cards: [], projetos: () => ultimo, carregar };
 })();
 </script>
 <!-- modulos:js -->

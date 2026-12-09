@@ -7,3 +7,4 @@ import { join } from 'node:path';
 
 delete process.env.AGY_SDLC_PROJETOS;
 process.env.AGY_SDLC_HOME = mkdtempSync(join(tmpdir(), 'agy-home-'));
+delete process.env.AGY_SDLC_ORQ; // a marca do orquestrador (D-36) não entra nos testes: quem roda é o dono

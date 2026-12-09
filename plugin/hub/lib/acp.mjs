@@ -23,6 +23,14 @@ export function agyBin() {
   return [base];
 }
 
+/** process.env + env do motor; valor null/undefined remove a variável (segredo que o processo filho não herda). */
+function montarEnv(env) {
+  if (!env) return process.env;
+  const r = { ...process.env, ...env };
+  for (const [k, v] of Object.entries(env)) if (v === null || v === undefined) delete r[k];
+  return r;
+}
+
 export class AcpClient extends EventEmitter {
   /**
    * @param {object} o
@@ -33,7 +41,7 @@ export class AcpClient extends EventEmitter {
     super();
     // comando: [binário, ...argumentos até o "acp"] do motor; sem ele, o agy.
     const [cmd, ...pre] = comando || [...agyBin(), 'acp'];
-    this.proc = spawn(cmd, [...pre, ...args], { stdio: ['pipe', 'pipe', 'pipe'], cwd, windowsHide: true, env: env ? { ...process.env, ...env } : process.env });
+    this.proc = spawn(cmd, [...pre, ...args], { stdio: ['pipe', 'pipe', 'pipe'], cwd, windowsHide: true, env: montarEnv(env) });
     this.nextId = 1;
     this.pending = new Map();
     this.onPermission = onPermission;
@@ -62,7 +70,7 @@ export class AcpClient extends EventEmitter {
       try { m = JSON.parse(linha); } catch { continue; }
       if (m.id !== undefined && !m.method) {
         const r = this.pending.get(m.id);
-        if (r) { this.pending.delete(m.id); m.error ? r.rej(Object.assign(new Error(m.error.message || 'erro acp'), { acp: m.error })) : r.res(m.result); }
+        if (r) { this.pending.delete(m.id); m.error ? r.rej(Object.assign(new Error(`${m.error.message || 'erro acp'}${typeof m.error.data?.details === 'string' ? `: ${m.error.data.details}` : ''}`), { acp: m.error })) : r.res(m.result); }
       } else if (m.method && m.id !== undefined) {
         this._request(m);
       } else if (m.method === 'session/update') {
@@ -115,8 +123,11 @@ export class AcpClient extends EventEmitter {
     return r;
   }
 
-  newSession(cwd, mcpServers = []) { return this.call('session/new', { cwd, mcpServers }, 120000); }
-  loadSession(sessionId, cwd, mcpServers = []) { return this.call('session/load', { sessionId, cwd, mcpServers }, 120000); }
+  /** `meta`: o _meta do pedido (Claude: settingSources vazio, para não carregar a config pessoal do usuário). */
+  newSession(cwd, mcpServers = [], meta = null) { return this.call('session/new', { cwd, mcpServers, ...(meta ? { _meta: meta } : {}) }, 120000); }
+  loadSession(sessionId, cwd, mcpServers = [], meta = null) { return this.call('session/load', { sessionId, cwd, mcpServers, ...(meta ? { _meta: meta } : {}) }, 120000); }
+  /** session/set_config_option (modo, modelo e esforço dos adaptadores Claude e Codex). */
+  setConfig(sessionId, configId, value) { return this.call('session/set_config_option', { sessionId, configId, value }, 30000); }
   prompt(sessionId, texto) { return this.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: texto }] }); }
   cancel(sessionId) { this._send({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } }); }
 

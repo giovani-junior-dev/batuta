@@ -43,11 +43,12 @@ export function autorizacao(repo) {
   const estados = new Map(demandas(repo).map((d) => [d.slug, d.estado]));
   const com = (l) => l.map((i) => ({ slug: i.slug, situacao: i.situacao, estado: estados.get(i.slug) || null }));
   if (ausente) return { ausente, autonomia: null, autorizado: !ausente.parado, trabalho: com(pendencias(repo, ausente)) };
-  if (modoAutonomia(lerTeam(repo)) !== 'plano') return { ausente: null, autonomia: { modo: 'manual', parado: null }, autorizado: false, trabalho: [] };
+  const modoAut = modoAutonomia(lerTeam(repo));
+  if (modoAut === 'manual') return { ausente: null, autonomia: { modo: 'manual', parado: null }, autorizado: false, trabalho: [] };
   const a = lerAutonomia(repo);
   const parado = a.parado && a.assinatura === assinatura(repo) ? a.parado : null;
-  const trabalho = com(pendencias(repo, null, { plano: true })).filter((i) => i.estado && specAprovada(repo, i.slug));
-  return { ausente: null, autonomia: { modo: 'plano', parado }, autorizado: !parado && trabalho.length > 0, trabalho };
+  const trabalho = com(pendencias(repo, null, { plano: true })).filter((i) => i.estado && (modoAut === 'escura' || specAprovada(repo, i.slug)));
+  return { ausente: null, autonomia: { modo: modoAut, parado }, autorizado: !parado && trabalho.length > 0, trabalho };
 }
 
 /** O dono fechou o orquestrador? Ligar o modo ausente depois disso volta a autorizar. */
@@ -71,7 +72,7 @@ export function resumoEstado(repo, agora = new Date()) {
   const linha = (fn) => { try { const l = fn(); if (l) linhas.push(l); } catch { /* sem esta linha */ } };
   linha(() => {
     const a = autorizacao(repo);
-    return `Modo: ${a.ausente ? (a.ausente.parado ? `ausente, parado (${curto(a.ausente.parado.motivo, 80)})` : 'ausente') : a.autonomia.modo === 'plano' ? 'dono presente, autonomia do plano' : 'dono presente, manual'}`;
+    return `Modo: ${a.ausente ? (a.ausente.parado ? `ausente, parado (${curto(a.ausente.parado.motivo, 80)})` : 'ausente') : a.autonomia.modo === 'escura' ? 'dono presente, fábrica escura' : a.autonomia.modo === 'plano' ? 'dono presente, autonomia do plano' : 'dono presente, manual'}`;
   });
   linha(() => {
     const l = demandas(repo).filter((d) => d.estado !== 'concluido' || !d.entrega);
