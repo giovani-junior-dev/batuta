@@ -12,11 +12,6 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ### Corrigido
 - O guarda dos comandos do dono não é mais contornável por truques de shell (aspas no meio da palavra, variáveis, `eval`, pipe para shell) e não bloqueia comandos normais do orquestrador. As operações do dono também são conferidas dentro do hub, e o orquestrador não grava nem roda script que tente se passar pelo dono.
 
-## [Não lançado]
-
-### Corrigido
-- **"Só o dono" sem falso positivo (D-36).** O hook lê o comando por trechos: comando que só cita o hub em aspas, here-doc ou mensagem de commit passa, e a chamada do hub sem subcomando do dono aceita `$VAR`, `$(pwd)`, `FOO=1` e `| python`. A checagem do dono passou para dentro das libs do hub, e o orquestrador não escreve nem roda script que mexe na marca ou nas libs (defesa em profundidade, não sandbox: ver `plugin/CONTRATO.md`).
-
 ## [0.51.0] - 2026-12-08
 
 ### Adicionado
