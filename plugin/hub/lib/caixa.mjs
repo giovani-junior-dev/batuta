@@ -10,7 +10,7 @@ import { suaVez } from '../../estudio/painel-orq.mjs';
 import { lerRascunhos } from './batedor.mjs';
 import { exigeDono } from './aprovacao.mjs';
 import { FONTES_CAIXA, textoCaixa } from './batedor-caixa.mjs';
-import { lerPausa } from './freios.mjs';
+import { lerBloqueiosAviso, lerPausa } from './freios.mjs';
 import { mascarar } from './mascarar.mjs';
 import { lerTeam } from './pipeline.mjs';
 import { lerPedido } from './navegador.mjs';
@@ -262,6 +262,13 @@ registrarFonte(function pausa(repo, agora) {
   return (lerPausa(repo, agora)?.itens || []).map((i) => ({
     tipo: 'pausa', gravidade: 'media', marca: `${i.tipo}${i.limite ? `.${i.limite}` : ''}@${i.desde || ''}`, titulo: i.motivo, detalhe: i.escopo === 'entregas' ? 'entregas automáticas' : 'tudo', desde: i.desde, link: '',
   }));
+});
+
+// E1: o freio de bloqueios seguidos avisa em vez de pausar. Alta e sem cobertura do vigia: vai no push da caixa.
+registrarFonte(function bloqueiosAviso(repo, agora) {
+  const a = lerBloqueiosAviso(repo);
+  if (!a?.desde || agora - Date.parse(a.desde) > 24 * 60 * MIN) return [];
+  return [{ tipo: 'bloqueios_aviso', gravidade: 'alta', marca: a.assinatura || a.desde, titulo: `${a.n} demandas seguidas bloqueadas ou esgotadas`, detalhe: (a.slugs || []).join(', '), desde: a.desde, link: '' }];
 });
 
 // realpath custa uma ida ao disco por projeto e por consulta: guardado por caminho (pasta que sumiu não entra).

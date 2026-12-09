@@ -12,6 +12,7 @@ import { MSG_PLANO_ALTERADO, planoAlteradoForaDoHub } from './plano.mjs';
 import { ehAmbiente } from './verify-falhas.mjs';
 import { alertarRepo } from './alertas.mjs';
 import { tipoDaFalha } from './ambiente.mjs';
+import { ehEscura } from './autonomia.mjs';
 import { limparVolta, marcarVolta, registrarResultado, seguirNaVolta, TESTE_GLOBS } from './rota.mjs';
 
 export const ADW = {
@@ -21,6 +22,10 @@ export const ADW = {
   bug: ['reproduzir', 'build', 'review', 'e2e', 'aprovar'],
   'bug-sem-tela': ['reproduzir', 'build', 'review', 'aprovar'],
   docs: ['build', 'review', 'aprovar'],
+  // E4 enxame: a mãe roda as fases (enxame.mjs) no lugar do build; a fase é uma sub-demanda: build dos devs e revisão do gerente.
+  // O `build` da mãe só roda na volta de uma reprovação (a correção final); depois do `enxame` ele é pulado.
+  enxame: ['enxame', 'build', 'review', 'e2e', 'document', 'aprovar'],
+  fase: ['build', 'gerente'],
 };
 
 /**
@@ -89,7 +94,14 @@ export const TEAM_PADRAO = {
   laco: 'orquestrador',
   // Idade máxima da trava de um stage do laço, em minutos: passou, o laço mata o processo e chama o orquestrador.
   laco_teto_min: 240,
+  // Freios (E1): "3 demandas bloqueadas" avisa (alerta e caixa) sem parar a fábrica; "pausa" volta ao freio de antes. A parada geral é do dono.
+  freios: { bloqueios: 'aviso' },
   teste_globs: TESTE_GLOBS,
+  // Enxame (E4): fases da demanda-mãe em paralelo. max_fases: fases abertas juntas; devs_por_fase: devs em paralelo numa fase
+  // (a fase gasta mais 1 vaga, a do gerente). Contam contra max_agentes e limites.agentes_por_motor. Chave do dono.
+  // vigia_espera_s: quanto o hub espera a vigia do gerente fechar depois do build; espera_vaga_s: quanto espera vaga de agente;
+  // voltas_integracao: quantas vezes o merge na mãe volta ao gerente (conflito ou verify) antes de bloquear a fase.
+  enxame: { max_fases: 3, devs_por_fase: 5, vigia_espera_s: 60, espera_vaga_s: 1800, voltas_integracao: 2, gerente_max_min: 240 },
 };
 
 export function lerTeam(repo) {
@@ -108,7 +120,9 @@ export function lerTeam(repo) {
     limites: { ...TEAM_PADRAO.limites, ...(t.limites || {}) },
     batedor: { ...TEAM_PADRAO.batedor, ...(t.batedor && typeof t.batedor === 'object' ? t.batedor : {}) },
     infra: { ...TEAM_PADRAO.infra, ...(t.infra || {}) },
+    freios: { ...TEAM_PADRAO.freios, ...(t.freios && typeof t.freios === 'object' ? t.freios : {}) },
     sessoes: { ...TEAM_PADRAO.sessoes, ...(t.sessoes && typeof t.sessoes === 'object' ? t.sessoes : {}) },
+    enxame: { ...TEAM_PADRAO.enxame, ...(t.enxame && typeof t.enxame === 'object' ? t.enxame : {}) },
   };
 }
 
@@ -159,6 +173,7 @@ const assinatura = (gaps) => JSON.stringify((gaps || []).map((g) => `${g.dono}|$
  */
 export function transicionar(repo, p, team, r) {
   const estagio = p.estagio;
+  if (p.adw === 'enxame' && !p.estagios.includes('build')) p.estagios = ADW.enxame; // mãe aberta antes de o build entrar na lista
   if (r.negacoes === undefined && r.run) {
     try {
       r.negacoes = negacoesDoRun(join(repo, 'specs', p.slug, 'runs', r.run));
@@ -186,6 +201,14 @@ export function transicionar(repo, p, team, r) {
     p.estado = 'aguardando_infra';
     p.motivo = `erro de infraestrutura em ${estagio}: ${r.motivo}`;
     p.infra = { tipo, motivo: r.motivo || '', estagio, tentativas, proxima: new Date(Date.now() + minutos * 60_000).toISOString() };
+  } else if (r.resultado === 'erro' && r.pedido_conta) {
+    // E1: tester sem conta de teste. Não é bloqueio do dono nem do freio: vira um pedido (uma vez) ao orquestrador, e o laço
+    // retoma sozinho quando e2e.conta estiver configurada.
+    p.estado = 'bloqueado';
+    p.motivo = `conta de teste: ${r.motivo}`;
+    const primeiro = !p.pedido_conta;
+    p.pedido_conta = { quando: agora(), n: (p.pedido_conta?.n || 0) + 1 };
+    if (primeiro) alertarRepo(repo, 'pedido_conta', p.motivo, p.slug);
   } else if (r.resultado === 'erro') {
     p.estado = 'bloqueado';
     // "erro" cobre infra (agy/API/app/verify estourando) e agente bloqueado (SPEC ambígua): o orquestrador resolve.
@@ -199,6 +222,7 @@ export function transicionar(repo, p, team, r) {
     const fase = faseAtual(p, plano);
     const ultima = ultimaFase(plano, fase);
     let prox = p.estagios[i + 1];
+    if (estagio === 'enxame' && prox === 'build') prox = p.estagios[i + 2]; // as fases já fizeram o build; ele só volta depois de uma reprovação
     if (fase !== null && !ultima && prox === 'document') prox = p.estagios[i + 2];
     // Volta seletiva (F6): depois de uma correção só repete o estágio que ela pode ter mudado; sem prova de que não mudou, repete.
     if (team.volta_seletiva !== false && p.origem_volta && ['review', 'e2e'].includes(estagio)) {
@@ -227,6 +251,15 @@ export function transicionar(repo, p, team, r) {
       p.estagio = p.estagios[i + 1] || 'fim';
       p.estado = p.estagio === 'fim' ? 'concluido' : p.estagio === 'aprovar' ? 'aguardando_aprovacao' : 'rodando';
     }
+  } else if (r.teto && ehEscura(team) && !(p.rodadas_extra >= 1)) {
+    // E1, fábrica escura: o teto dá uma rodada extra sozinho, uma vez, antes de ir ao dono (a mesma liberação do retomar --dono).
+    p.rodadas_extra = (p.rodadas_extra || 0) + 1;
+    p.tentativa_extra = (p.tentativa_extra || 0) + 1;
+    p.tentativa_build++;
+    p.estagio = 'build'; p.estado = 'rodando';
+    p.gaps_pendentes = (r.gaps || []).map((g) => ({ ...g, origem: estagio }));
+    delete p.motivo;
+    evento(repo, { slug: p.slug, tipo: 'rodada_extra_auto', rodada: r.teto.rodada, max: r.teto.max, abertos: r.teto.abertos });
   } else if (r.teto) {
     // Teto de rodadas de revisão: não gira mais; a checklist aberta vai para o dono (caixa). retomar libera uma rodada.
     p.estado = 'bloqueado';
@@ -238,7 +271,7 @@ export function transicionar(repo, p, team, r) {
     if ((estagio === 'e2e' || estagio === 'aprovar') && r.gaps?.length) { try { anexarAChecklist(repo, p.slug, r.gaps, estagio); } catch { /* checklist ilegível: o gap segue para o build */ } }
     const sig = r.gaps?.length ? assinatura(r.gaps) : null;
     // Mesmas falhas duas vezes: antes de bloquear, uma chance de recomeçar do zero (jogar fora sai barato).
-    const podeRecomecar = !!p.commit_inicial && team.refazer_apos > 0 && !p.refeito_em && estagio !== 'build';
+    const podeRecomecar = !!p.commit_inicial && team.refazer_apos > 0 && !p.refeito_em && estagio !== 'build' && p.adw !== 'enxame'; // a mãe não recomeça: jogaria fora todas as fases
     if (estagio === 'review' && !p.revisao_ao_dev) {
       const precisaExtra = p.tentativa_build + 1 > team.max_tentativas_build + (p.tentativa_extra || 0);
       if (precisaExtra) p.tentativa_extra = (p.tentativa_extra || 0) + 1;
@@ -266,7 +299,7 @@ export function transicionar(repo, p, team, r) {
     }
   }
   if (r.resultado === 'fail' && p.estagio === 'build' && estagio !== 'build') marcarVolta(p, estagio);
-  if (p.estado !== 'rodando' && p.estado !== 'aguardando_aprovacao') evento(repo, { slug: p.slug, tipo: 'estado', estado: p.estado, motivo: p.motivo || '' });
+  if (p.estado !== 'rodando' && p.estado !== 'aguardando_aprovacao') evento(repo, { slug: p.slug, tipo: 'estado', estado: p.estado, motivo: p.motivo || '', ...(r.pedido_conta ? { pedido_conta: true } : {}) });
   salvar(repo, p);
   return p;
 }

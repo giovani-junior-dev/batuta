@@ -46,7 +46,7 @@ export function argsModeloAgy(modelo, esforco, ids) {
 // Erro de sistema num comando do agente (sandbox/permissão): é ambiente, não código do agente.
 const NEGADO_SISTEMA = /EPERM|operation not permitted|UnauthorizedAccess|Access is denied|acesso (?:ao caminho .* )?negado|EACCES/i;
 
-const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document' };
+const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document', gerente: 'sdlc-gerente' };
 const ERRO_API = /⚠\s*([A-Z_]+)\s*\(code (\d{3})\)/;
 // Ocioso = rodapé "? for shortcuts" (trabalhando mostra "esc to cancel"). Na abertura também vale "Auto mode:".
 const PRONTO = /for shortcuts|Auto mode: edits/i;
@@ -400,7 +400,7 @@ async function rodarSessaoTui(o, estudio, info) {
       if (cobrou) { anexarJsonl(eventos, { tipo: 'erro', fase: 'resultado', erro: 'resultado.json ausente ou inválido' }); await alertar(runDir, 'sem_resultado', 'terminou sem resultado.json válido depois da cobrança'); await fechar({ erro: 'sem_resultado' }); return { ok: false, erro: 'agente terminou sem resultado valido', fase: 'sem_resultado', sessionId: sessao.sessionId }; }
       cobrou = true;
       anexarJsonl(eventos, { tipo: 'cutucada', motivo: 'resultado.json ausente ou inválido' });
-      await enviar(cobrancaEntrega(entrega.motivo), 'cobrança do resultado');
+      await enviar(cobrancaEntrega(entrega.motivo, resultadoArq), 'cobrança do resultado');
       ociosoDesde = null;
       continue;
     }

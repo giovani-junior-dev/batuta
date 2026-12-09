@@ -5,14 +5,20 @@ import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { demandas, lerTrava as lerTravaReal, semPipeline } from './ausente.mjs';
+import { demandas, lerTrava as lerTravaReal, PROTEGIDAS, semPipeline } from './ausente.mjs';
+import { configAutonomia, ehEscura } from './autonomia.mjs';
+import { esperandoAprovacao, aprovarIntent, aprovadoPeloDono } from './aprovacao.mjs';
+import { causaDeRetomada, retomarAuto, temRetomada } from './retomada-auto.mjs';
+import { contaPronta } from './e2e-conta.mjs';
+import { retomarDemanda } from './retomar.mjs';
 import { arquivosDaSpec, cruzam, fusoDe, lerParada, lerPausa, limitesAtingidos, sobreposicao, tocados, usoDoDia } from './freios.mjs';
 import { lerTeam } from './pipeline.mjs';
 import { retomarInfra } from './retomar-infra.mjs';
 import { ESTAGIOS } from './stages.mjs';
 import { raizWorktrees } from './worktrees.mjs';
 import { gravarJson, lerJson } from './util.mjs';
-import { agentesDoEstagio, agentesEmUso, maxAgentes, maxDemandas, proximaVaga, reservasAbrindo, tarefasDe } from './vagas.mjs';
+import { agentesDoEstagio, agentesPorMotor, cabePorMotor, maxAgentes, maxDemandas, proximaVaga, reservasAbrindo, tarefasDe, usoDoProjeto } from './vagas.mjs';
+import { motorDe, tetoDoMotor } from './motores.mjs';
 
 /** Depois de tantos lances do mesmo estágio sem o pipeline.json mudar, o laço desiste e chama o orquestrador. */
 export const MAX_LANCES = 3;
@@ -26,7 +32,7 @@ export const arqLaco = (repo) => join(repo, '.agy-sdlc', 'laco.json');
 export function lerLaco(repo) {
   let l = {};
   try { l = lerJson(arqLaco(repo), {}); } catch { l = {}; }
-  return { acordados: l.acordados && typeof l.acordados === 'object' ? l.acordados : {}, lances: l.lances && typeof l.lances === 'object' ? l.lances : {}, naoAbre: l.naoAbre && typeof l.naoAbre === 'object' ? l.naoAbre : {} };
+  return { acordados: l.acordados && typeof l.acordados === 'object' ? l.acordados : {}, lances: l.lances && typeof l.lances === 'object' ? l.lances : {}, naoAbre: l.naoAbre && typeof l.naoAbre === 'object' ? l.naoAbre : {}, ociosos: l.ociosos && typeof l.ociosos === 'object' ? l.ociosos : {}, entregas: l.entregas && typeof l.entregas === 'object' ? l.entregas : {} };
 }
 const gravarLaco = (repo, l) => gravarJson(arqLaco(repo), l);
 
@@ -47,6 +53,13 @@ export function marcarNaoAbre(repo, slug, motivo) {
 export function marcarAcordado(repo, slug, atualizado) {
   const l = lerLaco(repo);
   l.acordados[slug] = atualizado;
+  gravarLaco(repo, l);
+}
+
+/** A retomada automática dá ao estágio lances novos. */
+export function zerarLances(repo, slug) {
+  const l = lerLaco(repo);
+  delete l.lances[slug];
   gravarLaco(repo, l);
 }
 
@@ -97,11 +110,18 @@ export function decidirDemanda(d, ctx) {
   const acordar = (motivo) => (ctx.laco.acordados[d.slug] === base.atualizado ? nada('orquestrador já acordado por esta versão') : { ...base, acao: 'acordar_orq', motivo });
   const travaDe = () => ctx.lerTrava(join(ctx.repo, 'specs', d.slug, '.lock'));
   const travaViva = () => !!travaDe()?.vivo;
+  // E1: retomada automática (teto por demanda); sem ela, ou com o teto gasto, quem decide é o orquestrador como sempre.
+  const retomada = (causa, aoEsgotar) => {
+    if (!(ctx.auto.retomadas_max > 0)) return null;
+    return temRetomada(d, ctx.team) ? { ...base, acao: 'retomar_auto', causa: causa.causa, motor: causa.motor, motivo: causa.causa } : acordar(aoEsgotar);
+  };
   switch (d.estado) {
     case 'rodando': {
       // Stage preso: a trava passou do teto de idade. Vale antes dos freios (matar o que travou não começa nada novo).
       const t = travaDe();
-      if (t?.vivo && Number(t.inicio) > 0 && ctx.agora - Number(t.inicio) > ctx.tetoMs) return { ...base, acao: 'matar_stage', motivo: `trava com ${Math.round((ctx.agora - Number(t.inicio)) / 60000)} min (teto ${Math.round(ctx.tetoMs / 60000)})`, pid: t.pid, inicio: t.inicio };
+      // E4: o estágio `enxame` segura a trava da mãe durante todas as fases (horas, de verdade); o teto dele mede a batida, não o início.
+      const desde = d.estagio === 'enxame' && Number(t?.batida) > 0 ? Number(t.batida) : Number(t?.inicio);
+      if (t?.vivo && desde > 0 && ctx.agora - desde > ctx.tetoMs) return { ...base, acao: 'matar_stage', motivo: `trava com ${Math.round((ctx.agora - desde) / 60000)} min${desde === Number(t.batida) && desde !== Number(t.inicio) ? ' sem bater' : ''} (teto ${Math.round(ctx.tetoMs / 60000)})`, pid: t.pid, inicio: t.inicio };
       if (!ctx.estagiosHub.includes(d.estagio)) return nada(`estágio ${d.estagio} é do orquestrador`);
       if (ctx.freio) return nada(`freio: ${ctx.freio}`);
       if (t?.vivo) return nada('estágio rodando (trava viva)');
@@ -109,7 +129,7 @@ export function decidirDemanda(d, ctx) {
       const ini = ctx.ultimoInicio(d.slug);
       if (ini && ini > (Date.parse(d.atualizado) || 0) && ctx.agora - ini < JANELA_RESULTADO_MS) return nada('estágio terminou e o resultado ainda não foi gravado');
       const lance = ctx.laco.lances[d.slug];
-      if (lance && lance.atualizado === base.atualizado && lance.n >= MAX_LANCES) return acordar('laco_sem_progresso');
+      if (lance && lance.atualizado === base.atualizado && lance.n >= MAX_LANCES) return retomada({ causa: 'laco_sem_progresso', motor: false }, 'laco_sem_progresso') || acordar('laco_sem_progresso');
       return { ...base, acao: 'stage', motivo: d.estagio };
     }
     case 'aguardando_aprovacao': return acordar('aguardando_aprovacao');
@@ -119,10 +139,74 @@ export function decidirDemanda(d, ctx) {
       if (travaViva()) return nada('estágio rodando (trava viva)');
       return { ...base, acao: 'retomar_infra', motivo: d.infra?.tipo || 'infra' };
     }
-    case 'bloqueado': { const m = motivoBloqueio(d); return m ? acordar(m) : nada('bloqueio que não é do agente'); }
-    case 'esgotado': return acordar('esgotado');
+    case 'bloqueado': {
+      // E1: tester sem conta de teste. Com a conta configurada o laço retoma sozinho; sem ela, pede ao orquestrador uma vez.
+      if (d.pedido_conta) {
+        if ((d.pedido_conta.n || 0) < 3 && ctx.contaPronta()) return { ...base, acao: 'retomar_auto', causa: 'conta_e2e', semContar: true, motivo: 'conta de teste configurada' };
+        return acordar('pedido_conta');
+      }
+      const c = causaDeRetomada(d);
+      const rt = c && retomada(c, 'bloqueio_infra'); if (rt) return rt;
+      const m = motivoBloqueio(d); return m ? acordar(m) : nada('bloqueio que não é do agente');
+    }
+    case 'esgotado': { const c = causaDeRetomada(d); return (c && retomada(c, 'esgotado')) || acordar('esgotado'); }
     default: return nada(d.estado || 'sem estado');
   }
+}
+
+/** Ociosidade (fábrica escura): demanda aberta parada há mais de 15 min sem que o laço tenha o que fazer acorda o orquestrador. */
+export const OCIOSO_MIN = 15;
+export const OCIOSO_MAX = 3;
+const NADA_QUE_NAO_E_OCIO = /^freio:|sem vaga|trava viva|resultado ainda não gravado|infra: ainda não é a hora/;
+function ocioso(d, a, ctx) {
+  if (!ehEscura(ctx.team) || d.revisao_teto || d.estado === 'aguardando_infra' || NADA_QUE_NAO_E_OCIO.test(a.motivo || '')) return null;
+  if (ctx.lerTrava(join(ctx.repo, 'specs', d.slug, '.lock'))?.vivo) return null;
+  const parado = ctx.agora - (Date.parse(d.atualizado) || ctx.agora);
+  if (parado < OCIOSO_MIN * 60000) return null;
+  const reg = ctx.laco.ociosos[d.slug];
+  const n = reg && reg.atualizado === (d.atualizado || null) ? reg.n : 0;
+  if (n >= OCIOSO_MAX || (n > 0 && ctx.agora - reg.t < OCIOSO_MIN * 60000)) return null;
+  return { slug: d.slug, atualizado: d.atualizado || null, acao: 'acordar_orq', motivo: 'ocioso', detalhe: `${Math.round(parado / 60000)} min parada` };
+}
+
+/** Registra que o orquestrador foi acordado por ociosidade (volta a acordar só depois de 15 min, no máximo 3 vezes por versão). */
+export function marcarOcioso(repo, slug, atualizado, agora = Date.now()) {
+  const l = lerLaco(repo);
+  const antes = l.ociosos[slug];
+  l.ociosos[slug] = { atualizado, n: antes && antes.atualizado === atualizado ? antes.n + 1 : 1, t: agora };
+  gravarLaco(repo, l);
+}
+
+/** Demanda concluída sem entrega: na fábrica escura o laço roda `entregar` (todos os gates do hub valem). Até 2 tentativas por versão. */
+export const ENTREGAS_MAX = 2;
+function decidirEntrega(d, ctx) {
+  if (!ehEscura(ctx.team) || d.estado !== 'concluido' || d.estagio !== 'fim' || d.entrega || d.espera_dono) return null;
+  const base = { slug: d.slug, atualizado: d.atualizado || null };
+  if (PROTEGIDAS.includes(d.base)) return null;
+  if (ctx.freio || lerPausa(ctx.repo, ctx.agora)) return { ...base, acao: 'nada', motivo: `freio: ${ctx.freio || 'pausa'}` };
+  if (ctx.lerTrava(join(ctx.repo, 'specs', d.slug, '.lock'))?.vivo) return { ...base, acao: 'nada', motivo: 'estágio rodando (trava viva)' };
+  const reg = ctx.laco.entregas[d.slug];
+  if (reg && reg.atualizado === base.atualizado && reg.n >= ENTREGAS_MAX) return ctx.laco.acordados[d.slug] === base.atualizado ? { ...base, acao: 'nada', motivo: 'orquestrador já acordado por esta versão' } : { ...base, acao: 'acordar_orq', motivo: 'entrega_falhou' };
+  return { ...base, acao: 'entregar', motivo: `concluída, base ${d.base}` };
+}
+
+/** Conta uma tentativa de entrega sobre esta versão da demanda. */
+export function registrarEntrega(repo, slug, atualizado) {
+  const l = lerLaco(repo);
+  const antes = l.entregas[slug];
+  l.entregas[slug] = { atualizado, n: antes && antes.atualizado === atualizado ? antes.n + 1 : 1 };
+  gravarLaco(repo, l);
+}
+
+/** `agy-hub entregar` como processo destacado (a trava do slug é do próprio comando). */
+export function iniciarEntrega(repo, slug) {
+  try {
+    const filho = spawn(process.execPath, [arqHub(), 'entregar', slug, '--repo', repo], { cwd: repo, detached: true, stdio: 'ignore', windowsHide: true });
+    filho.on('error', () => {});
+    filho.unref();
+    if (!filho.pid) return { ok: false, motivo: 'não abriu o processo' };
+    return { ok: true, pid: filho.pid };
+  } catch (e) { return { ok: false, motivo: e.message }; }
 }
 
 const lerTextoSpec = (repo, slug) => { try { return readFileSync(join(repo, 'specs', slug, 'SPEC.md'), 'utf8'); } catch { return null; } };
@@ -224,26 +308,36 @@ export function passo(repo, agora = Date.now(), opts = {}) {
   const laco = lerLaco(repo);
   const lerTrava = opts.lerTrava || lerTravaReal;
   const tetoMs = (Number(team.laco_teto_min) > 0 ? Number(team.laco_teto_min) : TETO_PADRAO_MIN) * 60000;
-  const ctx = { repo, agora, freio, laco, tetoMs, ultimoInicio: opts.ultimoInicio || ((slug) => ultimoInicio(repo, slug)), lerTrava, estagiosHub: opts.estagiosHub || Object.keys(ESTAGIOS) };
+  const ctx = { repo, agora, freio, laco, tetoMs, team, auto: configAutonomia(team), contaPronta: () => contaPronta(repo, team), ultimoInicio: opts.ultimoInicio || ((slug) => ultimoInicio(repo, slug)), lerTrava, estagiosHub: opts.estagiosHub || Object.keys(ESTAGIOS) };
   const lista = demandas(repo);
   const acoes = [];
   for (const d of lista) {
-    if (d.estado === 'concluido' || d.estagio === 'fim') continue;
-    const a = decidirDemanda(d, ctx);
-    if (a.acao === 'acordar_orq' && opts.marcar !== false) { laco.acordados[d.slug] = a.atualizado; gravarLaco(repo, laco); }
+    if (d.estado === 'concluido' || d.estagio === 'fim') {
+      const e = decidirEntrega(d, ctx);
+      if (e) acoes.push(e);
+      continue;
+    }
+    let a = decidirDemanda(d, ctx);
+    if (a.acao === 'nada') a = ocioso(d, a, ctx) || a;
+    if (a.acao === 'acordar_orq' && a.motivo !== 'ocioso' && opts.marcar !== false) { laco.acordados[d.slug] = a.atualizado; gravarLaco(repo, laco); }
     acoes.push(a);
   }
+  // Fábrica escura com `externos`: intent de fora do dono em rascunho também é aprovado pelo orquestrador (aqui, pelo hub).
+  if (ctx.auto.externos) for (const i of esperandoAprovacao(repo)) acoes.push({ slug: i.slug, atualizado: null, acao: 'aprovar_intent', motivo: `intent de ${i.origem || 'fora'}` });
   const porSlug = Object.fromEntries(lista.map((d) => [d.slug, d]));
   const pedidos = acoes.filter((a) => a.acao === 'stage' || a.acao === 'retomar_infra').map((a) => {
     const d = porSlug[a.slug];
-    return { slug: a.slug, estado: d.estado, estagio: d.estagio, gaps_pendentes: d.gaps_pendentes, agentes: agentesDoEstagio(repo, d, team) };
+    return { slug: a.slug, estado: d.estado, estagio: d.estagio, gaps_pendentes: d.gaps_pendentes, agentes: agentesDoEstagio(repo, d, team), porMotor: agentesPorMotor(repo, d, team) };
   });
   const nova = freio ? null : proximaParaAbrir(repo, team, lista, laco, opts);
-  if (nova) pedidos.push({ slug: nova, estagio: 'build', agentes: Math.max(1, Math.min(tarefasDe(repo, nova).length, Number(team.max_paralelo) || 3, maxAgentes(team))) });
+  if (nova) {
+    const agentes = Math.max(1, Math.min(tarefasDe(repo, nova).length, Number(team.max_paralelo) || 3, maxAgentes(team), tetoDoMotor(team, motorDe(team, 'dev'))));
+    pedidos.push({ slug: nova, estagio: 'build', agentes, porMotor: { [motorDe(team, 'dev')]: agentes } });
+  }
   if (!pedidos.length) return acoes;
-  const emUso = agentesEmUso(repo, { lerTrava, team });
-  const cabem = new Set(proximaVaga(pedidos, emUso, team).map((v) => v.slug));
-  const saida = acoes.map((a) => ((a.acao === 'stage' || a.acao === 'retomar_infra') && !cabem.has(a.slug) ? { slug: a.slug, atualizado: a.atualizado, acao: 'nada', motivo: `sem vaga de agente (${emUso}/${maxAgentes(team)} em uso)` } : a));
+  const { total: emUso, porMotor: usoMotor } = usoDoProjeto(repo, { lerTrava, team });
+  const cabem = new Set(proximaVaga(pedidos, emUso, team, usoMotor).map((v) => v.slug));
+  const saida = acoes.map((a) => ((a.acao === 'stage' || a.acao === 'retomar_infra') && !cabem.has(a.slug) ? { slug: a.slug, atualizado: a.atualizado, acao: 'nada', motivo: `sem vaga de agente (${emUso}/${maxAgentes(team)} em uso${team.limites?.agentes_por_motor ? `; por motor ${JSON.stringify(usoMotor)} de ${JSON.stringify(team.limites.agentes_por_motor)}` : ''})` } : a));
   if (nova && cabem.has(nova)) saida.push({ slug: nova, atualizado: null, acao: 'abrir', motivo: 'intent aprovado sem sobreposição' });
   return saida;
 }
@@ -362,8 +456,9 @@ export async function abrirNoFilho(repo, slug, token) {
   if (freio) return { ok: false, motivo: `stage adiado: ${freio}` };
   const p = lerJson(join(repo, 'specs', slug, 'pipeline.json'), {});
   const precisa = agentesDoEstagio(repo, { ...p, slug }, team);
-  const emUso = agentesEmUso(repo, { team });
+  const { total: emUso, porMotor: usoMotor } = usoDoProjeto(repo, { team });
   if (emUso + precisa > maxAgentes(team)) return { ok: false, motivo: `stage adiado: sem vaga de agente (${emUso}/${maxAgentes(team)} em uso, precisa de ${precisa})` };
+  if (!cabePorMotor(agentesPorMotor(repo, { ...p, slug }, team), usoMotor, team)) return { ok: false, motivo: `stage adiado: teto de agentes do motor (${JSON.stringify(usoMotor)} em uso de ${JSON.stringify(team.limites?.agentes_por_motor || {})})` };
   return iniciarStage(repo, slug);
 }
 
@@ -373,6 +468,10 @@ const textoAcordo = (a) => ({
   bloqueio_agente: `A demanda ${a.slug} bloqueou por causa do agente (SPEC ambígua, acesso ou reprodução). Analise o motivo em agy-hub status ${a.slug}; se der, ajuste e rode agy-hub retomar ${a.slug}.`,
   esgotado: `A demanda ${a.slug} esgotou as tentativas de build. Diagnostique pela saída do verify e pelos runs/ e rode agy-hub retomar ${a.slug} --mais-tentativas 2 --motivo "...", ou pare com o motivo.`,
   stage_preso: `O estágio da demanda ${a.slug} passou do teto de tempo (${a.detalhe}); o laço matou o processo e liberou a trava. Rode agy-hub status ${a.slug}, veja por que travou (runs/) e ajuste antes de deixar rodar de novo.`,
+  pedido_conta: `A demanda ${a.slug} parou no e2e: o tester não passou do login e o projeto não tem conta de teste. A conta de teste é do dono: você não configura (o comando conta-e2e e a chave e2e.conta do team.json são dele). Peça a ele numa mensagem só: rodar no terminal dele agy-hub conta-e2e --usuario-env E2E_<NOME> --senha-env E2E_<NOME> [--seed "<comando>"] (nomes de variável com prefixo E2E_ ou TEST_, nunca o valor; a variável vem do ambiente ou do .env do projeto) ou configurar pelo painel. Com a conta pronta o laço retoma sozinho.`,
+  bloqueio_infra: `A demanda ${a.slug} bloqueou por infraestrutura e a retomada automática já foi usada o máximo de vezes (autonomia.retomadas_max). Veja agy-hub status ${a.slug} e os runs/, corrija a causa e rode agy-hub retomar ${a.slug}, ou pare com o motivo.`,
+  ocioso: `A demanda ${a.slug} está parada há mais de 15 min sem que o laço tenha o que fazer (${a.detalhe || 'ociosa'}). Rode agy-hub status ${a.slug} e destrave: aprovar, retomar, ajustar a SPEC ou escalar pela lista fechada.`,
+  entrega_falhou: `A demanda ${a.slug} está concluída, mas o laço tentou entregar duas vezes e a entrega não passou. Rode agy-hub entregar ${a.slug}, leia o motivo (gates, verify, conflito) e resolva; área protegida e main/master continuam do dono.`,
   laco_sem_progresso: `O laço do hub rodou o estágio da demanda ${a.slug} ${MAX_LANCES} vezes sem o pipeline mudar. Rode agy-hub status ${a.slug}, veja por que o stage não anda e rode-o à mão se precisar.`,
 }[a.motivo] || `A demanda ${a.slug} precisa de você (${a.motivo}).`);
 
@@ -400,8 +499,26 @@ export async function executar(repo, acoes, deps = {}) {
       } else if (a.acao === 'retomar_infra') { await retomar(repo, a.slug, { stage: (r, slug) => iniciar(r, slug) }); saida.push({ ...a, executado: true }); }
       else if (a.acao === 'acordar_orq') {
         const feito = deps.acordar ? await deps.acordar(textoAcordo(a), a) : false;
-        if (feito) marcarAcordado(repo, a.slug, a.atualizado);
+        if (feito) { if (a.motivo === 'ocioso') marcarOcioso(repo, a.slug, a.atualizado); else marcarAcordado(repo, a.slug, a.atualizado); }
         saida.push({ ...a, executado: !!feito });
+      } else if (a.acao === 'retomar_auto') {
+        // E1: retomada automática. A da conta de teste não gasta o teto; a de laço sem progresso zera os lances do estágio.
+        const d = demandas(repo).find((x) => x.slug === a.slug);
+        if (!d) { saida.push({ ...a, executado: false, detalhe: 'demanda sumiu' }); continue; }
+        let r;
+        if (a.semContar) r = retomarDemanda(repo, a.slug, { motivo: a.motivo });
+        else r = (deps.retomarAuto || retomarAuto)(repo, d, { causa: a.causa, motor: !!a.motor }, lerTeam(repo));
+        if (r?.ok === false) { saida.push({ ...a, executado: false, detalhe: r.motivo }); continue; }
+        if (a.causa === 'laco_sem_progresso') zerarLances(repo, a.slug);
+        saida.push({ ...a, executado: true, ...(r?.troca ? { troca: r.troca } : {}) });
+      } else if (a.acao === 'entregar') {
+        registrarEntrega(repo, a.slug, a.atualizado);
+        const r = await (deps.entregar || iniciarEntrega)(repo, a.slug);
+        saida.push({ ...a, executado: !!r?.ok, ...(r?.motivo ? { detalhe: r.motivo } : {}) });
+      } else if (a.acao === 'aprovar_intent') {
+        // Idempotente: já aprovado e registrado (outra volta do laço, ou o dono entre o plano e a execução) não regrava nem repete o evento.
+        if (aprovadoPeloDono(repo, a.slug)) saida.push({ ...a, executado: false, detalhe: 'já aprovado' });
+        else saida.push({ ...a, executado: !!aprovarIntent(repo, a.slug, 'fábrica escura') });
       } else saida.push({ ...a, executado: false });
     } catch (e) { saida.push({ ...a, executado: false, erro: e.message }); }
   }

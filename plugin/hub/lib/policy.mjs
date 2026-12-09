@@ -1,8 +1,10 @@
 // Política de permissão: responde `session/request_permission` do agy sem perguntar a ninguém.
 // Regra geral: libera o que o papel precisa dentro do projeto e nega o resto. Toda decisão vai para o log.
-import { isAbsolute, posix, resolve } from 'node:path';
+import { isAbsolute, posix, relative as relativo, resolve } from 'node:path';
 import { dentro, norm } from './util.mjs';
 import { comandoDeRedeLocal } from './rede-local.mjs';
+import { motivoDeNegar } from './gerente-escrita.mjs';
+import { casaLiteral, casaSemAspas, indirecaoDeAgente } from './shell-literal.mjs';
 
 // Comandos que nenhum agy roda (git que muda história/remoto, apagar, rede, sistema).
 // É uma lista de negação sobre o texto do comando: barra os caminhos comuns, não é uma caixa de areia.
@@ -21,7 +23,7 @@ const NEGAR_COMANDO = [
   // Código embutido em interpretador que abre rede, roda processo ou apaga arquivo.
   /\b(node|nodejs|deno|bun|python3?|py|perl|ruby|php)(\.exe)?\s+(?:-\S+\s+)*-(e|p|c|-eval|-print)\b[\s\S]*\b(fetch|https?|net|tls|dgram|WebSocket|XMLHttpRequest|socket|urllib|requests|child_process|exec(Sync|File)?|spawn(Sync)?|fork|subprocess|system|popen|rmSync|rmdirSync|unlink(Sync)?|rimraf|shutil|remove)\b/i,
   // Segredos e rotas de controle do Estúdio: nenhum agente lê o token nem fala com o orquestrador por fora.
-  /(estudio-servidor|opencode-servidor)\.json|\.agy-sdlc[\\/](portal|avisos)\.json|x-(estudio|portal)-token|\/api\/(orq|pty|vigia)\b/i,
+  /(estudio-servidor|opencode-servidor)\.json|\.agy-sdlc[\\/](portal|avisos)\.json|x-(estudio|portal)-token|\/api\/(orq|pty|vigia|token[\\/]trocar)\b/i,
   /\b(format|diskpart|shutdown|reg\s+(add|delete)|bcdedit|takeown|icacls|setx)\b/i,
   BLOQUEAR_REDE,
   /\bnpm\s+(publish|login|adduser|token)\b/i,
@@ -70,8 +72,23 @@ const LEITURA_UNICA = /^\s*(?:cat|type|head|tail|ls|dir|grep|rg|wc|stat|get-cont
 const FERRAMENTA_QUE_ESCREVE = /write|edit|create|replace|patch|move|rename|delete|remove|apply/i;
 const FERRAMENTA_DE_PASTA = /move|rename|delete|remove/i;
 
-// Papéis que só leem: o batedor segue a mesma política do reviewer.
-const SO_LEITURA = new Set(['reviewer', 'batedor']);
+// E4: o gerente da fase roda no hub só `gerente <mae> <fase> status | cutucar dev-N | relancar dev-N` da PRÓPRIA fase
+// (ctx.gerente = { mae, fase }). Qualquer outro comando do hub (approve, reject, entregar, retomar, init...) segue negado.
+const escaparRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function hubDoGerente(texto, ctx) {
+  if (ctx?.papel !== 'gerente' || !ctx.gerente?.mae || !ctx.gerente?.fase) return false;
+  const re = new RegExp(String.raw`^\s*(?:node(?:\.exe)?\s+)?["']?[^\s"';&|<>$]*agy-hub(?:\.mjs)?["']?\s+gerente\s+${escaparRe(ctx.gerente.mae)}\s+${escaparRe(ctx.gerente.fase)}\s+(?:status|(?:cutucar|relancar)\s+dev-\d+)(?:\s+--repo\s+["']?[^\s"';&|<>$]+["']?)?\s*$`, 'i');
+  if (!re.test(String(texto || ''))) return false;
+  // --repo, se vier, é o projeto do contexto (o gerente não aponta o hub para outro repositório).
+  const r = /--repo\s+["']?([^\s"';&|<>$]+)["']?\s*$/i.exec(String(texto));
+  return !(r && ctx.gerente.repo && norm(r[1]) !== norm(ctx.gerente.repo));
+}
+// Git do gerente: só leitura (quem muda estado é o hub: merge, add, commit).
+const GIT_LEITURA_GERENTE = /\bgit(?:\.exe)?(?:\s+-C\s+\S+)?\s+(?:status|diff|log|show|ls-files|rev-parse|ls-tree|blame)\b/i;
+
+// Papéis que só leem: o batedor segue a mesma política do reviewer. O gerente também (escreve só pelas ferramentas de
+// arquivo, na área que o hub deu: o run e, no conflito, a integração da fase).
+const SO_LEITURA = new Set(['reviewer', 'batedor', 'gerente']);
 
 // Shell do tester pedido fora do kind "execute" (o OpenCode manda o comando no título). Lista de permissão: só passa o que
 // este analisador entende por inteiro. Escrita: `mkdir -p`, `tee [-a]` e redirecionamento `>`/`>>`, todos dentro da área de
@@ -123,9 +140,11 @@ function dentroDe(p, raizes, cwd) {
 /** Pedido de shell do tester: { permitir, regra }. Sem prova de que só escreve na área de escrita, nega. */
 function comandoDoTester(cmd, ps, ctx) {
   if (!cmd.trim()) return { regra: 'comando-ilegivel' };
-  const negado = NEGAR_COMANDO.find((r) => r.test(cmd));
+  const negado = NEGAR_COMANDO.find((r) => casaLiteral(r, cmd));
+  const indireto = indirecaoDeAgente(cmd);
+  if (indireto) return { regra: `comando-indireto:${indireto}` };
   if (negado) return { regra: `comando-proibido:${negado.source.slice(0, 40)}` };
-  if (CRIAR_LINK.test(cmd)) return { regra: 'criar-link-proibido' };
+  if (casaLiteral(CRIAR_LINK, cmd)) return { regra: 'criar-link-proibido' };
   const toks = lexar(cmd);
   if (!toks) return { regra: 'tester-comando-nao-analisavel' };
   if (toks.some((t) => t.p?.startsWith('~'))) return { regra: 'tester-home-nao-permitido' }; // o shell expande ~ para o home
@@ -183,9 +202,29 @@ function comandoDoTester(cmd, ps, ctx) {
   return { permitir: true, regra: gravou ? 'tester-shell-na-tmp' : 'tester-shell-leitura' };
 }
 
+// Invólucros de shell: o script vem num elemento do array (bash -lc '<script>', cmd /c '<script>', powershell -Command '<script>').
+const SHELL_BIN = /(?:^|[\\/])(?:bash|sh|zsh|dash|ksh|fish|cmd|powershell|pwsh)(?:\.exe)?$/i;
+const SHELL_FLAG = /^(?:-\w*c\w*|\/[a-z]*c[a-z]*|-command|-encodedcommand|-c)$/i;
+
+/** Texto do comando para a política: array vira palavras separadas por espaço; invólucro de shell soma o script. */
+function textoDoComando(v) {
+  if (!Array.isArray(v)) return String(v ?? '');
+  const itens = v.map((x) => (Array.isArray(x) ? textoDoComando(x) : String(x ?? '')));
+  const juntado = itens.join(' ');
+  if (itens.length > 1 && SHELL_BIN.test(itens[0])) {
+    const i = itens.findIndex((x, k) => k > 0 && SHELL_FLAG.test(x));
+    // O script é tudo depois da opção de comando; nega se a forma juntada ou o script (sozinho) casar.
+    if (i > 0 && i < itens.length - 1) return `${juntado}\n${itens.slice(i + 1).join(' ')}`;
+  }
+  return juntado;
+}
+
 function comando(tc) {
   const a = tc.rawInput || tc.args || {};
-  return String(a.CommandLine ?? a.command ?? a.Command ?? '');
+  const base = a.CommandLine ?? a.command ?? a.Command ?? a.cmd ?? a.argv;
+  // { command: 'git', args: ['push'] }: o programa e os argumentos vêm separados.
+  if (base !== undefined && !Array.isArray(base) && Array.isArray(a.args)) return textoDoComando([base, ...a.args]);
+  return textoDoComando(base ?? a.args ?? '');
 }
 
 function hostDe(url) {
@@ -214,13 +253,17 @@ export function decidir(req, ctx) {
     decisao = 'permitir'; regra = 'canal-batuta'; alvo = regexCanal.test(tituloCanal) ? tituloCanal : nome;
   }
 
-  const ehMcp = /^MCP Tool\b/i.test(titulo) || /^mcp[_:]/i.test(nome);
+  // agy/OpenCode: título "MCP Tool ..." ou nome mcp_/mcp:. Claude Code: título "mcp__<servidor>__<ferramenta>" (sem name).
+  const mcpClaude = /^mcp__((?:[^_]|_(?!_))+)__/i.exec(titulo) || /^mcp__((?:[^_]|_(?!_))+)__/i.exec(nome);
+  const ehMcp = /^MCP Tool\b/i.test(titulo) || /^mcp[_:]/i.test(nome) || !!mcpClaude;
   if (regra === 'canal-batuta') {
     // As ferramentas do canal são necessárias para qualquer papel, mesmo sem MCPs configurados.
   } else if (ehMcp) {
     const ferramenta = titulo.replace(/^MCP Tool\s*/i, '') || nome;
     alvo = ferramenta;
+    const norm1 = (s) => String(s).toLowerCase().replace(/[-_\s]+/g, '');
     if (!ctx.mcp?.length) { regra = 'mcp-nao-liberado-para-papel'; }
+    else if (mcpClaude && !ctx.mcp.some((m) => norm1(m) === norm1(mcpClaude[1]))) { regra = 'mcp-nao-liberado-para-papel'; }
     else {
       const a = tc.rawInput || tc.args || {};
       const url = a.url || a.URL;
@@ -230,14 +273,18 @@ export function decidir(req, ctx) {
   } else if (kind === 'execute' || /run_command|execute|shell/i.test(nome)) {
     const cmd = comando(tc);
     alvo = cmd.slice(0, 300);
-    const correspondencias = NEGAR_COMANDO.filter((r) => r.test(cmd));
+    const correspondencias = NEGAR_COMANDO.filter((r) => casaLiteral(r, cmd));
+    const indireto = indirecaoDeAgente(cmd);
     const unicaNegacaoRede = correspondencias.length > 0 && correspondencias.every((r) => r === BLOQUEAR_REDE);
-    const dockerCompose = /(?:^|[;&|()]\s*)(?:docker\s+compose|docker-compose)\b/i.test(cmd);
+    const dockerCompose = casaLiteral(/(?:^|[;&|()]\s*)(?:docker\s+compose|docker-compose)\b/i, cmd);
     if (!cmd.trim()) regra = 'comando-ilegivel';
-    else if (CRIAR_LINK.test(cmd)) regra = 'criar-link-proibido';
+    else if (indireto) regra = `comando-indireto:${indireto}`;
+    else if (casaLiteral(CRIAR_LINK, cmd)) regra = 'criar-link-proibido';
     else if (dockerCompose && ctx.docker !== true) regra = 'docker-desligado';
-    else if (SO_LEITURA.has(ctx.papel) && /\b(npm|pnpm|yarn)\s+(i|install|add)\b/i.test(cmd)) regra = 'reviewer-nao-instala';
-    else if (SO_LEITURA.has(ctx.papel) && ESCREVE_POR_SHELL.test(cmd)) regra = 'reviewer-nao-escreve-por-shell';
+    else if (SO_LEITURA.has(ctx.papel) && casaLiteral(/\b(npm|pnpm|yarn)\s+(i|install|add)\b/i, cmd)) regra = 'reviewer-nao-instala';
+    else if (SO_LEITURA.has(ctx.papel) && casaLiteral(ESCREVE_POR_SHELL, cmd)) regra = 'reviewer-nao-escreve-por-shell';
+    else if (ctx.papel === 'gerente' && casaLiteral(/\bgit(?:\.exe)?\b/i, cmd) && !GIT_LEITURA_GERENTE.test(cmd)) regra = 'gerente-git-so-leitura';
+    else if (ctx.papel === 'gerente' && casaLiteral(/\bagy-hub\b/i, cmd) && !hubDoGerente(cmd, ctx)) regra = 'gerente-hub-fora-da-lista';
     else if (unicaNegacaoRede && comandoDeRedeLocal(cmd, { rede: ctx.rede, cwd: ctx.cwd }).ok) { decisao = 'permitir'; regra = 'rede-local'; }
     else if (correspondencias.length) regra = `comando-proibido:${correspondencias[0].source.slice(0, 40)}`;
     else { decisao = 'permitir'; regra = 'comando-liberado'; }
@@ -258,6 +305,12 @@ export function decidir(req, ctx) {
   } else if (kind === 'edit' || kind === 'move' || /write|edit|create|replace/i.test(nome)) {
     if (ps.length && ps.every((p) => (ctx.escrita || []).some((r) => dentro(p, r)))) { decisao = 'permitir'; regra = 'escrita-na-area-do-papel'; }
     else regra = 'escrita-fora-da-area-do-papel';
+    // E4: o gerente que edita a integração da fase não toca SPEC, tarefas nem teste alheio, e no conflito só os arquivos em conflito.
+    const g = ctx.papel === 'gerente' && decisao === 'permitir' ? ctx.gerente : null;
+    if (g?.raiz) {
+      const barrado = ps.filter((p) => dentro(p, g.raiz)).map((p) => ({ p, motivo: motivoDeNegar(relativo(g.raiz, p), g) })).find((x) => x.motivo);
+      if (barrado) { decisao = 'negar'; regra = 'gerente-escrita-barrada'; }
+    }
   } else if (kind === 'fetch' || /search_web|read_url|fetch/i.test(nome)) {
     const a = tc.rawInput || tc.args || {};
     const url = a.Url || a.url;
@@ -284,7 +337,7 @@ export function decidir(req, ctx) {
     const doArquivo = escreve && alvos.some((x) => PLANO_ARQUIVO.test(x) || (mexeEmPasta && PLANO_PASTA.test(x)));
     // Shell (kind execute, ou o texto do pedido do tester/OpenCode): o que cita o plano só passa se for uma leitura simples.
     const textoDoPedido = comando(tc) || (kind === 'read' || kind === 'search' ? '' : [nome, titulo].sort((x, y) => y.length - x.length)[0]);
-    const doShell = !!textoDoPedido && MENCIONA_PLANO.test(textoDoPedido) && !LEITURA_UNICA.test(textoDoPedido) && !HUB_DO_TESTER.test(textoDoPedido);
+    const doShell = !!textoDoPedido && (casaSemAspas(MENCIONA_PLANO, textoDoPedido) || casaLiteral(/\bagy-hub/i, textoDoPedido)) && !LEITURA_UNICA.test(textoDoPedido) && !HUB_DO_TESTER.test(textoDoPedido) && !hubDoGerente(textoDoPedido, ctx);
     if (doArquivo || doShell) { decisao = 'negar'; regra = 'plano-protegido'; }
   }
 

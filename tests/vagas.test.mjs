@@ -39,7 +39,7 @@ const vivo = () => ({ pid: process.pid, vivo: true });
 const acoesDe = (repo, opts = {}) => passo(repo, AGORA, { freios: livre, lerTrava: semTrava, ...opts });
 
 test('C1: PRIORIDADE e padrões do time', () => {
-  assert.deepEqual(PRIORIDADE, ['aprovar', 'review', 'correcao', 'e2e', 'document', 'build', 'batedor']);
+  assert.deepEqual(PRIORIDADE, ['aprovar', 'review', 'correcao', 'e2e', 'document', 'enxame', 'build', 'batedor']);
   assert.equal(TEAM_PADRAO.max_agentes, 3);
   assert.equal(TEAM_PADRAO.max_demandas, 1);
   assert.equal(lerTeam(repoNovo()).max_agentes, 3);

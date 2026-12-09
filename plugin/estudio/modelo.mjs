@@ -3,15 +3,25 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { lerJson, lerJsonl } from '../hub/lib/util.mjs';
 import { lerTeam } from '../hub/lib/pipeline.mjs';
-import { motorDe } from '../hub/lib/motores.mjs';
+import { INFO_MOTORES, MOTORES, motorDe } from '../hub/lib/motores.mjs';
 import { listarEvidencias } from '../hub/lib/evidencias.mjs';
 import { LENTES } from '../hub/lib/revisao.mjs';
 import { acaoDaAtividade, acaoDoEvento, GENERICAS } from '../hub/lib/acao.mjs';
 import { lerParada, lerPausa } from '../hub/lib/freios.mjs';
 import { lerTrava } from '../hub/lib/ausente.mjs';
 import { agentesDoEstagio, categoriaDe } from '../hub/lib/vagas.mjs';
+import { estadoDaFase, fasesDe } from '../hub/lib/enxame.mjs';
 
-const NOME_MOTOR = { agy: 'agy', opencode: 'OpenCode' };
+/** E4: as fases da demanda-mãe como grupos (gerente + devs) para o fluxo: [{ id, estado, estagio, dependeDe, devs, gerente, integrada }]. */
+export function fasesDoEnxame(repo, mae) {
+  return fasesDe(repo, mae).map((f) => ({
+    id: f.id, estado: estadoDaFase(f), estagio: f.estagio, tentativa: f.tentativa_build, dependeDe: f.depende_de || [], integrada: !!f.integrada_em,
+    devs: Object.entries(f.tarefas || {}).map(([nome, t]) => ({ nome, estado: t.estado })),
+    gerente: { nome: 'gerente', ativo: f.estado === 'rodando' },
+  })).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+const NOME_MOTOR = Object.fromEntries(MOTORES.map((m) => [m, INFO_MOTORES[m].rotulo]));
 
 const subdirs = (d) => (existsSync(d) ? readdirSync(d).filter((f) => statSync(join(d, f)).isDirectory()) : []);
 const PAPEL_ESTAGIO = { reviewer: 'review', tester: 'e2e', document: 'document' };
@@ -174,10 +184,11 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   nos.push(comAcaoDoOrq(repo, { id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: orqEstado, status: STATUS[orqEstado], statusChave: orqEstado, w: 560, h: 420, linhas: [] }));
 
   const team = lerTeam(repo);
-  const agente = (id, papel, estagio, sub, extra = {}) => {
-    const run = ultimoRun(runsDir, estagio, id);
-    const base = run ? join(runsDir, run, id) : null;
-    const st = base ? estadoAgente(base, p.estagio, estagio, rodando) : { ev: [], resultado: null, sessao: {}, estado: 'fila' };
+  // `alvo`: de onde vêm os runs (padrão a própria demanda; a fase do enxame tem a sua pasta). `pasta`: o nome do agente nos runs.
+  const agente = (id, papel, estagio, sub, extra = {}, alvo = { runsDir, p }, pasta = id) => {
+    const run = ultimoRun(alvo.runsDir, estagio, pasta);
+    const base = run ? join(alvo.runsDir, run, pasta) : null;
+    const st = base ? estadoAgente(base, alvo.p.estagio, estagio, rodando) : { ev: [], resultado: null, sessao: {}, estado: 'fila' };
     const linhas = linhasDeEventos(st.ev);
     nos.push({
       ...extra, ...(st.ev.some((e) => e.tipo === 'revisao_mesmo_motor') ? { mesmoMotor: true } : {}),
@@ -204,6 +215,25 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   for (const l of lentes) agente(l, 'reviewer', 'review', l.slice('reviewer-'.length), { lente: l.slice('reviewer-'.length) });
   if (comE2e) agente('tester', 'tester', 'e2e', 'playwright');
   if (comDoc) agente('document', 'document', 'document', 'histórico');
+  // E4 enxame: cada fase é um grupo (o gerente e os devs dela), com os runs da sub-demanda.
+  const fios0 = [];
+  const grupos = p.adw === 'enxame' ? fasesDoEnxame(repo, slug) : [];
+  grupos.forEach((g, gi) => {
+    const dirF = join(repo, 'specs', `${slug}--${g.id}`);
+    const pf = lerJson(join(dirF, 'pipeline.json'), null);
+    if (!pf) return;
+    const alvo = { runsDir: join(dirF, 'runs'), p: pf };
+    const x0 = 20 + (gi % 3) * 940; const y0 = 760 + Math.floor(gi / 3) * 900;
+    const membros = [['gerente', 'gerente', 'gerente', `fase ${g.id}`], ...g.devs.map((d) => [d.nome, 'dev', 'build', `fase ${g.id}`])];
+    membros.forEach(([nome, papel, estagio, sub], i) => {
+      const id = `${g.id}/${nome}`;
+      agente(id, papel, estagio, sub, { grupo: g.id }, alvo, nome);
+      const no = nos[nos.length - 1];
+      Object.assign(no, { w: 300, h: 190, x: x0 + (i % 3) * 310, y: y0 + Math.floor(i / 3) * 200 });
+      if (i) fios0.push({ de: `${g.id}/gerente`, para: id, ativo: no.estado === 'ativo', rotulo: '' });
+    });
+    fios0.push({ de: 'hub', para: `${g.id}/gerente`, ativo: false, rotulo: g.estado });
+  });
 
   // Fios: caminho do pipeline; "ativo" = mensagem em trânsito agora.
   const ativo = (id) => nos.find((n) => n.id === id)?.estado === 'ativo';
@@ -213,6 +243,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
     fios.push({ de: 'orq', para: d, ativo: ativo(d), rotulo: ativo(d) ? (t > 1 ? `gaps → ${d}` : 'tarefa') : '' });
     fios.push({ de: d, para: 'hub', ativo: rodando && p.estagio === 'build' && nos.find((n) => n.id === d)?.estado === 'ok' && hubEstado === 'integrando', rotulo: '' });
   }
+  fios.push(...fios0);
   fios.push({ de: 'hub', para: 'reviewer', ativo: ativo('reviewer'), rotulo: ativo('reviewer') ? 'diff' : '' });
   for (const l of lentes) fios.push({ de: 'hub', para: l, ativo: ativo(l), rotulo: ativo(l) ? 'diff' : '' });
   if (comE2e) fios.push({ de: 'reviewer', para: 'tester', ativo: ativo('tester'), rotulo: ativo('tester') ? 'app no ar' : '' });
@@ -227,7 +258,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   try { const todos = lerJson(join(repo, '.agy-sdlc', 'estudio.json'), {}); layout = todos[slug] || {}; geral = todos['*'] || {}; } catch { layout = {}; }
   const padrao = layoutPadrao(devs, comE2e, comDoc, lentes);
   // Ordem: padrão → arranjo do projeto ('*') → o que foi salvo nesta demanda.
-  for (const n of nos) Object.assign(n, padrao[n.id] || { x: 20, y: 20 }, geral[n.id] || {}, layout[n.id] || {});
+  for (const n of nos) Object.assign(n, padrao[n.id] || (n.grupo ? { x: n.x, y: n.y } : { x: 20, y: 20 }), geral[n.id] || {}, layout[n.id] || {});
 
   // Cards nascem com as sessões: o orquestrador sempre; cada agente só quando a sessão dele foi criada;
   // o hub quando o build começou (alguma sessão de dev existe ou já há estágio no histórico).
@@ -241,6 +272,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
     branch: p.branch, base: p.base, rodando, historico: p.historico, atualizado: p.atualizado, entrega: p.entrega || null, donosGaps: donosDosGaps(p, devs),
     // Plano da demanda (docs/planos/<slug>/plano.html): o botão "Plano" só aparece com ele; `fase` só em demanda por fases.
     temPlano: existsSync(join(repo, 'docs', 'planos', slug, 'plano.html')), ...(p.fase ? { fase: p.fase, fasesFechadas: p.fases_fechadas || [] } : {}),
+    ...(grupos.length ? { fases: grupos } : {}),
     nos: visiveis, fios: fios.filter((f) => ids.has(f.de) && ids.has(f.para)),
   };
 }
@@ -275,10 +307,9 @@ export function demandas(repo) {
   const dir = join(repo, 'specs');
   let team = {};
   try { team = lerTeam(repo); } catch { team = {}; }
-  return subdirs(dir).filter((s) => existsSync(join(dir, s, 'pipeline.json'))).map((s) => {
-    const p = lerJson(join(dir, s, 'pipeline.json'));
+  return subdirs(dir).filter((s) => existsSync(join(dir, s, 'pipeline.json'))).map((s) => ({ s, p: lerJson(join(dir, s, 'pipeline.json')) })).filter(({ p }) => !p.fase_de).map(({ s, p }) => {
     const vivo = p.estado === 'rodando' && !!lerTrava(join(dir, s, '.lock'))?.vivo;
-    return { slug: s, estado: p.estado, estagio: p.estagio, tentativa: p.tentativa_build, atualizado: p.atualizado, entregue: !!p.entrega, ...(p.espera_dono ? { esperaDono: true } : {}), ...(p.fase ? { fase: p.fase } : {}), emVoo: ESTADOS_EM_VOO.includes(p.estado), categoria: categoriaDe({ ...p, slug: s }), agentes: vivo ? agentesDoEstagio(repo, { ...p, slug: s }, team) : 0 };
+    return { slug: s, estado: p.estado, estagio: p.estagio, tentativa: p.tentativa_build, atualizado: p.atualizado, entregue: !!p.entrega, ...(p.espera_dono ? { esperaDono: true } : {}), ...(p.fase ? { fase: p.fase } : {}), emVoo: ESTADOS_EM_VOO.includes(p.estado), categoria: categoriaDe({ ...p, slug: s }), agentes: vivo ? agentesDoEstagio(repo, { ...p, slug: s }, team) : 0, ...(p.adw === 'enxame' ? { fases: fasesDoEnxame(repo, s) } : {}) };
   }).sort((a, b) => String(b.atualizado).localeCompare(String(a.atualizado)));
 }
 

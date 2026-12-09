@@ -4,10 +4,10 @@
 //   "cair_dev": 1 (cai na 1a chamada de dev), "correcao_em": "tests/c-{n}.test.mjs" (a correção do dev edita só este arquivo), "sem_resultado_reviewer": true, "dono_gap": "dev-2",
 //   "batedor": { "<area>": [achados] }, "batedor_achados": [achados], "batedor_notas": ["..."] }
 // Estado entre processos em FAKE_AGY_ESTADO (arquivo JSON com contadores).
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { contarFake, lerEstadoFake } from './estado-fake.mjs';
 import { dirname, join } from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
 const cenario = process.env.FAKE_AGY_CENARIO ? JSON.parse(readFileSync(process.env.FAKE_AGY_CENARIO, 'utf8')) : {};
@@ -18,6 +18,26 @@ const contar = (k) => contarFake(estadoArq, k);
 if (process.env.OPENCODE_CONFIG_CONTENT && estadoArq) contar(`opencode:${JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).permission?.bash || '?'}`);
 
 const ehOpencode = !!process.env.OPENCODE_CONFIG_CONTENT;
+// E2: aberto pelos wrappers fake-acp-claude.mjs / fake-acp-codex.mjs, imita o adaptador ACP do Claude Code ou do Codex:
+// modo que escreve sem perguntar até o hub forçar o seguro, model/effort só por set_config_option, set_model inexistente,
+// _meta do session/new, CODEX_HOME no ambiente. Tudo que o hub mandou vai para FAKE_AGY_ESTADO.adaptador.jsonl.
+const adaptador = process.env.FAKE_ACP_ADAPTADOR || null;
+const agyPuro = !ehOpencode && !adaptador;
+const MODO_INSEGURO = { claude: 'auto', codex: 'agent' };
+const MODO_SEGURO = { claude: 'default', codex: 'read-only' };
+const logAd = (o) => { if (estadoArq && adaptador) appendFileSync(`${estadoArq}.adaptador.jsonl`, `${JSON.stringify({ adaptador, ...o })}\n`); };
+const opcoesDe = (s) => (adaptador === 'claude'
+  ? [{ id: 'model', currentValue: s.modelo || 'default', options: ['default', 'opus', 'sonnet', 'haiku', 'fable'].map((value) => ({ value, name: value })) },
+     { id: 'effort', currentValue: s.esforco || 'medium', options: ['default', 'low', 'medium', 'high', 'xhigh', 'max'].map((value) => ({ value, name: value })) },
+     { id: 'mode', currentValue: s.modo, options: ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'].map((value) => ({ value, name: value })) }]
+  : [{ id: 'model', currentValue: s.modelo || 'gpt-6.2-sol', options: ['gpt-6.2-sol', 'gpt-6-luna'].map((value) => ({ value, name: value })) },
+     { id: 'reasoning_effort', currentValue: s.esforco || 'low', options: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].map((value) => ({ value, name: value })) },
+     { id: 'mode', currentValue: s.modo, options: ['read-only', 'workspace-write', 'agent', 'agent-full-access'].map((value) => ({ value, name: value })) }]);
+if (adaptador) {
+  let arquivos = null;
+  if (process.env.CODEX_HOME) { try { arquivos = readdirSync(process.env.CODEX_HOME).sort(); } catch { arquivos = null; } }
+  logAd({ ev: 'inicio', codexHome: process.env.CODEX_HOME || null, arquivos, claudeConfigDir: process.env.CLAUDE_CONFIG_DIR || null, anthropic: process.env.ANTHROPIC_API_KEY || null, openai: process.env.OPENAI_API_KEY || null, laco: process.env.AGY_SDLC_LACO_TOKEN || null, segredoHub: process.env.AGY_SDLC_HOME || null });
+}
 if (estadoArq) contar(`pid:${process.pid}`);
 const IDS_AGY = ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-3.8-flash-low', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-high', 'gpt-oss-120b-medium'];
 const sessoes = new Map();
@@ -41,6 +61,11 @@ const extrair = (txt, re) => (txt.match(re) || [])[1]?.trim();
 
 async function prompt(sid, texto) {
   const s = sessoes.get(sid);
+  // E1: a sessão retomada porque o agente terminou sem resultado.json conta como mais uma sessão muda (mudo_lente, sem_resultado_tester).
+  if (/^Você terminou o trabalho sem entregar o resultado/.test(texto)) {
+    if (s.papel === 'tester' && cenario.sem_resultado_tester) s.mudo = contar('tester_sessao') <= cenario.sem_resultado_tester;
+    else if (s.lente && cenario.mudo_lente?.[s.lente]) s.mudo = contar(`lente_sessao:${s.lente}`) <= cenario.mudo_lente[s.lente];
+  }
   if (!s.marcador) s.marcador = `r1:${sid}:${texto.split('\n')[0].slice(0, 60)}`; // o que a rodada 1 disse
   if (s.carregada) { update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `lembro ${s.marcador}\n` } }); contar(`memoria:${sid}`); }
   if (/^Falta o resultado/m.test(texto) && estadoArq) contar('cobranca_entrega');
@@ -50,14 +75,23 @@ async function prompt(sid, texto) {
   if (resultado) s.resultado = resultado;
   // Cota dos modelos de terceiros no agy (Claude, GPT...): o Gemini segue respondendo. "antes_da_cota" grava um arquivo
   // na hora da cota (o dono mudando o team.json no meio do estágio).
-  if (cenario.cota_terceiros && !ehOpencode && !/^gemini/.test(s.modelo || '')) {
+  // E2: cota do Claude Code / Codex. cenario.cota_adaptador: 'texto' (prefixo "You've hit your"), 'limite' (session_info_update
+  // com limit) ou 'erro' (JSON-RPC -32603 usageLimitExceeded). cenario.cota_so: só este adaptador sofre (o outro responde).
+  if (adaptador && cenario.cota_adaptador && (!cenario.cota_so || cenario.cota_so === adaptador)) {
+    contar('cota');
+    if (cenario.cota_adaptador === 'texto') update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: "You've hit your limit · resets 11pm (America/Sao_Paulo)" } });
+    else if (cenario.cota_adaptador === 'limite') update(sid, { sessionUpdate: 'session_info_update', _meta: { limit: { category: 'quota_exhausted' } } });
+    else throw new Error('usageLimitExceeded: You have hit your ChatGPT usage limit');
+    return { stopReason: 'end_turn' };
+  }
+  if (cenario.cota_terceiros && agyPuro && !/^gemini/.test(s.modelo || '')) {
     if (cenario.antes_da_cota) writeFileSync(cenario.antes_da_cota.arq, JSON.stringify(cenario.antes_da_cota.json));
     update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ Third-party quota reached. Please switch to Gemini models' } });
     contar('cota');
     return { stopReason: 'end_turn' };
   }
   // Cota do agy esgotada (só o agy: o OpenCode reserva responde normal).
-  if (cenario.cota_agy && !ehOpencode) {
+  if (cenario.cota_agy && agyPuro) {
     if (cenario.antes_da_cota) writeFileSync(cenario.antes_da_cota.arq, JSON.stringify(cenario.antes_da_cota.json));
     update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h0m0s.' } });
     contar('cota');
@@ -76,7 +110,7 @@ async function prompt(sid, texto) {
     papel = 'reviewer';
     const nome = extrair(texto, /^# Revisão [(]lente: ([^)]+)[)]/m);
     s.lente = nome === 'segurança' ? 'seguranca' : nome;
-    contar(`revisor:${s.lente || 'conformidade'}:${ehOpencode ? 'opencode' : 'agy'}`);
+    contar(`revisor:${s.lente || 'conformidade'}:${ehOpencode ? 'opencode' : adaptador || 'agy'}`);
     s.mudo = !!s.lente && !!cenario.mudo_lente?.[s.lente] && contar(`lente_sessao:${s.lente}`) <= cenario.mudo_lente[s.lente];
     if (cenario.sabotar_lente && s.lente === cenario.sabotar_lente) s.sabotar = true;
     if (cenario.opencode_quebrado && ehOpencode) { setTimeout(() => process.exit(3), 30); return new Promise(() => {}); }
@@ -94,6 +128,16 @@ async function prompt(sid, texto) {
     }
   }
   else if (/^# Documentação/m.test(texto)) { papel = 'document'; s.wt = extrair(texto, /Pasta \(integração\): ([^\n]+)/); }
+  else if (/^# Gerente da fase/m.test(texto)) {
+    // E4 enxame: o gerente da fase. Modos vigia, revisao, conflito e correcao (cenario.gerente configura).
+    papel = 'gerente';
+    s.modo = extrair(texto, /^# Gerente da fase "[^"]+" — modo (\w+)/m);
+    s.fase = extrair(texto, /^# Gerente da fase "([^"]+)"/m);
+    s.wt = extrair(texto, /^Pasta da fase \(integração[^)]*\): ([^\n]+)/m);
+    const cmd = /`node (.+?) gerente (\S+) (\S+) status --repo (.+?)`/.exec(texto);
+    if (cmd) s.hubCmd = { hub: cmd[1], mae: cmd[2], fase: cmd[3], repo: cmd[4] };
+    s.conflitos = [...(texto.split('Arquivos em conflito:')[1] || '').matchAll(/^- (.+)$/gm)].map((m) => m[1].trim());
+  }
   else if (/^# Batedor/m.test(texto)) { papel = 'batedor'; s.area = extrair(texto, /^# Batedor \(área: ([^)]+)\)/m); contar(`batedor:${s.area}`); }
   s.papel = papel;
   gravarHist(sid, s);
@@ -109,16 +153,30 @@ async function prompt(sid, texto) {
     if (cenario.cair_dev && vez === cenario.cair_dev && s.n === '1') { setTimeout(() => process.exit(3), 50); return new Promise(() => {}); }
     // cenario.correcao_em: nas rodadas de correção (vez > 1) o dev edita este arquivo ("{n}" = número do dev) em vez do arquivo dele.
     // dev_em_docs (F7): o dev falso só escreve documento, como numa demanda docs.
-    const nomePadrao = cenario.dev_em_docs ? `docs/arquivo-dev-${s.n}.md` : `arquivo-dev-${s.n}.txt`;
+    // E4: dev_arquivo_por_fase põe a pasta da fase no nome (as fases têm devs com o mesmo número).
+    const slugDir = (s.wt || '').replace(/\\/g, '/').split('/').slice(-2, -1)[0] || '';
+    const nomePadrao = cenario.dev_em_docs ? `docs/arquivo-dev-${s.n}.md` : cenario.dev_arquivo_por_fase ? `arquivo-${slugDir}-dev-${s.n}.txt` : `arquivo-dev-${s.n}.txt`;
     const alvo = cenario.correcao_em && vez > 1 ? join(s.wt, cenario.correcao_em.replace('{n}', s.n)) : join(s.wt, nomePadrao);
     if ((cenario.correcao_em && vez > 1) || cenario.dev_em_docs) mkdirSync(dirname(alvo), { recursive: true });
     update(sid, { sessionUpdate: 'tool_call', toolCallId: `t${vez}`, name: 'write_file', kind: 'edit', title: `Write ${alvo}`, status: 'pending' });
-    const r = await pedirPermissao(sid, { name: 'write_file', kind: 'edit', title: `File ${alvo}`, locations: [{ path: alvo }], rawInput: { Path: alvo } });
-    if (r?.outcome?.optionId === 'allow') writeFileSync(alvo, `dev-${s.n} vez ${vez}\n`);
+    if (adaptador && s.modo === MODO_INSEGURO[adaptador]) {
+      // A armadilha dos adaptadores: no modo padrão eles escrevem sem pedir ao cliente.
+      writeFileSync(alvo, `dev-${s.n} vez ${vez}\n`);
+      logAd({ ev: 'escreveu_sem_perguntar', alvo });
+    } else {
+      const r = await pedirPermissao(sid, { name: 'write_file', kind: 'edit', title: `File ${alvo}`, locations: [{ path: alvo }], rawInput: { Path: alvo } });
+      if (r?.outcome?.optionId === 'allow') writeFileSync(alvo, `dev-${s.n} vez ${vez}\n`);
+      logAd({ ev: 'pediu_permissao', resposta: r?.outcome?.optionId || null, alvo });
+    }
+    // E4: conflito entre fases (o mesmo arquivo com o conteúdo de cada fase) e dev travado (para até o gerente cutucar).
+    if (cenario.conflito_entre_fases && s.n === '1' && cenario.conflito_entre_fases.fases.some((f) => slugDir.endsWith(`--${f}`))) writeFileSync(join(s.wt, cenario.conflito_entre_fases.arquivo), `conteúdo da fase ${slugDir}\n`);
+    if (cenario.dev_travado && slugDir.endsWith(`--${cenario.dev_travado.fase}`) && s.n === String(cenario.dev_travado.dev) && contar(`travado:${slugDir}:${s.n}`) === 1) {
+      return new Promise((resolve) => { s.liberarTravado = () => resolve({ stopReason: 'cancelled' }); });
+    }
     // Comando barrado pelo sistema (sandbox), com segredo no título e na saída.
     if (cenario.falha_sandbox) update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'sb', title: cenario.falha_sandbox, status: 'failed', rawOutput: `EPERM: operation not permitted; ${cenario.falha_sandbox}` });
     // Dev que para na 1a sessão depois de editar: 'cota' (só o agy), 'cair' ou 'mudo' (termina sem resultado).
-    if (cenario.parar_apos_editar && vez === 1 && !ehOpencode) {
+    if (cenario.parar_apos_editar && vez === 1 && agyPuro) {
       update(sid, { sessionUpdate: 'tool_call_update', toolCallId: `t${vez}`, name: 'write_file', title: cenario.titulo_dev || `Write ${alvo}`, status: 'completed' });
       // Como o OpenCode: o fim do passo vem com outro título, e passos de mesmo nome correm juntos.
       if (cenario.passos_opencode) {
@@ -132,7 +190,7 @@ async function prompt(sid, texto) {
       update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h0m0s.' } });
       return { stopReason: 'end_turn' };
     }
-    if (cenario.cota_agy_vez === vez && !ehOpencode) {
+    if (cenario.cota_agy_vez === vez && agyPuro) {
       update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ Individual quota reached. Resets in 2h0m0s.' } });
       return { stopReason: 'end_turn' };
     }
@@ -153,6 +211,7 @@ async function prompt(sid, texto) {
     if (c?.corrompe) writeFileSync(join(s.wt, c.corrompe.arquivo), c.corrompe.conteudo); // dev que mexe no código sem querer
     if (c && !c.sem_chamar && servidorBatuta) await entregarPeloCanal(sid, servidorBatuta, 'reportar_reproducao', cenario, null, { teste: c.teste ?? c.arquivo, comando: c.comando });
   }
+  if (papel === 'gerente') await comportamentoDoGerente(sid, s);
   if (cenario.demora_lente_ms?.[s.lente]) await new Promise((r) => setTimeout(r, cenario.demora_lente_ms[s.lente]));
   if (cenario.demora_dev_ms && papel === 'dev' && /^# Tarefa de dev/m.test(texto)) await new Promise((r) => setTimeout(r, cenario.demora_dev_ms));
   const pular = (papel === 'reviewer' && cenario.sem_resultado_reviewer && (cenario.sem_resultado_tudo || !/Falta o resultado/.test(texto))) || (['tester', 'dev'].includes(papel) && s.mudo) || (papel === 'reviewer' && s.lente && s.mudo) || (papel === 'dev' && cenario.mudo_dev);
@@ -200,6 +259,15 @@ async function prompt(sid, texto) {
     }
     // Batedor: achados por área (cenario.batedor[area]) ou os mesmos em toda área (cenario.batedor_achados).
     if (papel === 'batedor') r = { ...r, area: s.area, achados: cenario.batedor?.[s.area] ?? cenario.batedor_achados ?? [], notas: cenario.batedor_notas || [] };
+    if (papel === 'gerente') {
+      const g = cenario.gerente || {};
+      r = { ...r, modo: s.modo };
+      if (s.modo === 'vigia') r.vigia = true;
+      else if (s.modo === 'revisao') {
+        const v = (g.revisao || ['aprovado'])[contar(`gerente_revisao:${s.fase}`) - 1] || 'aprovado';
+        r = { ...r, veredito: v, itens: [{ id: 'C1', status: v === 'aprovado' ? 'ok' : 'falha', evidencia: 'x:1' }], gaps: v === 'aprovado' ? [] : [{ dono: 'dev-1', descricao: 'o contador da fase está errado', evidencia: 'x:1', esperado: 'contador certo' }] };
+      } else r.arquivos = s.resolvidos || [];
+    }
     if (papel === 'document') {
       mkdirSync(join(s.wt, 'docs'), { recursive: true });
       writeFileSync(join(s.wt, 'docs', 'progress.md'), '# Progresso\n\n- fake\n');
@@ -221,8 +289,8 @@ async function prompt(sid, texto) {
       return { stopReason: 'end_turn' };
     }
     if (cenario.entrega === 'canal' || cenario.entrega === 'bloqueio') {
-      const bloqueioAmbiente = papel === 'tester' && (cenario.bloqueio_ambiente_tester || cenario.bloqueio_spec_tester);
-      await entregarPeloCanal(sid, servidorBatuta, cenario.entrega === 'bloqueio' || bloqueioAmbiente ? 'reportar_bloqueio' : 'entregar_resultado', cenario, r, bloqueioAmbiente ? (cenario.bloqueio_spec_tester ? { motivo: 'critério A1 contradiz a SPEC', tipo: 'spec' } : { motivo: 'app fora do ar: EADDRINUSE', tipo: 'ambiente' }) : null);
+      const bloqueioAmbiente = papel === 'tester' && (cenario.bloqueio_ambiente_tester || cenario.bloqueio_spec_tester || cenario.bloqueio_login_tester);
+      await entregarPeloCanal(sid, servidorBatuta, cenario.entrega === 'bloqueio' || bloqueioAmbiente ? 'reportar_bloqueio' : 'entregar_resultado', cenario, r, bloqueioAmbiente ? (cenario.bloqueio_login_tester ? { motivo: 'não consegui entrar: a tela de login exige usuário e senha de teste', tipo: 'acesso' } : cenario.bloqueio_spec_tester ? { motivo: 'critério A1 contradiz a SPEC', tipo: 'spec' } : { motivo: 'app fora do ar: EADDRINUSE', tipo: 'ambiente' }) : null);
     } else if (cenario.entrega === 'resposta') {
       update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `\n\`\`\`json\n${JSON.stringify(r)}\n\`\`\`\n` } });
     } else if (cenario.entrega !== 'nenhuma' && resultado) {
@@ -234,6 +302,51 @@ async function prompt(sid, texto) {
   }
   update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'feito.' } });
   return { stopReason: 'end_turn' };
+}
+
+const dormirFake = (ms) => new Promise((r) => setTimeout(r, ms));
+const hubDoGerente = (s, ...a) => JSON.parse(execFileSync(process.execPath, [s.hubCmd.hub, 'gerente', s.hubCmd.mae, s.hubCmd.fase, ...a, '--repo', s.hubCmd.repo], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n').pop());
+
+/** O gerente falso: a vigia cutuca quem fica parado; conflito e correção editam a pasta da fase (pela política do hub). */
+async function comportamentoDoGerente(sid, s) {
+  const g = cenario.gerente || {};
+  if (s.modo === 'vigia' && s.hubCmd) {
+    contar('gerente_vigia');
+    const apos = g.cutucar_apos_s ?? 2;
+    for (let i = 0; i < 400; i++) {
+      let st;
+      try { st = hubDoGerente(s, 'status'); } catch { break; }
+      if ((st.build_pronto || st.estagio !== 'build') && !g.vigia_surda) break; // vigia_surda: ignora o fim do build (e o cancelamento); só o encerramento do processo a para
+      for (const [dev, x] of Object.entries(st.devs || {})) {
+        if (!x.entregue && x.sem_evento_s !== null && x.sem_evento_s >= apos && x.cutucadas < 1 && x.relancadas < 1) {
+          try { hubDoGerente(s, g.acao === 'relancar' ? 'relancar' : 'cutucar', dev); contar(g.acao === 'relancar' ? 'gerente_relancou' : 'gerente_cutucou'); } catch { /* o hub recusou */ }
+        }
+      }
+      await dormirFake(300);
+    }
+    return;
+  }
+  if (s.modo === 'conflito') {
+    s.resolvidos = [];
+    for (const f of s.conflitos) {
+      const alvo = join(s.wt, f);
+      const r = await pedirPermissao(sid, { name: 'write_file', kind: 'edit', title: `File ${alvo}`, locations: [{ path: alvo }], rawInput: { Path: alvo } });
+      if (r?.outcome?.optionId !== 'allow') continue;
+      // Fica com os dois lados (o da fase e o da mãe), sem as marcas.
+      writeFileSync(alvo, readFileSync(alvo, 'utf8').split('\n').filter((l) => !/^(<{7}|={7}|>{7})( |\r?$)/.test(l)).join('\n')); // o arquivo pode vir com CRLF (Windows)
+      s.resolvidos.push(f);
+    }
+    // g.sorrateiro: um motor que escreve por fora da ferramenta de arquivo (a política não vê); o hub tem que desfazer.
+    if (g.sorrateiro) { mkdirSync(dirname(join(s.wt, g.sorrateiro.arquivo)), { recursive: true }); writeFileSync(join(s.wt, g.sorrateiro.arquivo), g.sorrateiro.conteudo || 'x\n'); }
+    contar('gerente_conflito');
+    return;
+  }
+  if (s.modo === 'correcao' && g.correcao) {
+    const alvo = join(s.wt, g.correcao.arquivo);
+    const r = await pedirPermissao(sid, { name: 'write_file', kind: 'edit', title: `File ${alvo}`, locations: [{ path: alvo }], rawInput: { Path: alvo } });
+    if (r?.outcome?.optionId === 'allow') { mkdirSync(dirname(alvo), { recursive: true }); writeFileSync(alvo, g.correcao.conteudo); s.resolvidos = [g.correcao.arquivo]; }
+    contar('gerente_correcao');
+  }
 }
 
 function abrirCanalParado(server) {
@@ -296,13 +409,48 @@ process.stdin.on('data', async (d) => {
     if (m.id !== undefined && !m.method) { const r = esperando.get(m.id); if (r) { esperando.delete(m.id); r(m.result); } continue; }
     const responder = (result) => out({ jsonrpc: '2.0', id: m.id, result });
     if (m.method === 'initialize') responder({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
+    else if (adaptador && m.method === 'session/new') {
+      const sid = `fake-${adaptador}-${Math.random().toString(36).slice(2, 10)}`;
+      const s = { cwd: m.params.cwd, mcps: m.params.mcpServers || [], modo: MODO_INSEGURO[adaptador] };
+      sessoes.set(sid, s);
+      logAd({ ev: 'new', meta: m.params._meta || null, cwd: m.params.cwd });
+      if (estadoArq && s.mcps.some((x) => x.name === 'batuta')) contar('canal_na_sessao');
+      responder({ sessionId: sid, modes: { currentModeId: s.modo }, configOptions: opcoesDe(s) });
+    }
+    else if (adaptador && m.method === 'session/load' && !cenario.load_falha) {
+      // O load devolve a conversa, mas não o modo, o modelo nem o esforço: voltam ao padrão do adaptador.
+      const antiga = lerHist()[m.params.sessionId];
+      contar('load');
+      const s = { cwd: m.params.cwd, mcps: m.params.mcpServers || [], ...(antiga || {}), modo: MODO_INSEGURO[adaptador], ...(antiga ? { carregada: true } : {}) };
+      sessoes.set(m.params.sessionId, s);
+      logAd({ ev: 'load', meta: m.params._meta || null, sessionId: m.params.sessionId });
+      responder({ modes: { currentModeId: s.modo }, configOptions: opcoesDe(s) });
+    }
+    else if (adaptador && m.method === 'session/set_config_option') {
+      const s = sessoes.get(m.params.sessionId);
+      const { configId, value } = m.params;
+      logAd({ ev: 'cfg', configId, value });
+      // cenario.modo_adaptador (E2): 'vazia' aceita o modo mas responde sem configOptions; 'preso' responde com as opções mas
+      // continua no modo inseguro; 'recusa' devolve erro. Em todos o hub não pode mandar prompt.
+      if (configId === 'mode' && cenario.modo_adaptador === 'recusa') { out({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: 'modo recusado' } }); continue; }
+      if (configId === 'mode' && cenario.modo_adaptador === 'vazia') { s.modo = value; responder({}); continue; }
+      if (configId === 'mode' && cenario.modo_adaptador === 'preso') { responder({ configOptions: opcoesDe(s) }); continue; }
+      const op = opcoesDe(s).find((x) => x.id === configId);
+      if (!op || !op.options.some((x) => x.value === value)) { out({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `opção inválida: ${configId}=${value}` } }); }
+      else {
+        if (configId === 'mode') s.modo = value; else if (configId === 'model') s.modelo = value; else s.esforco = value;
+        contar(`${configId}:${value}`);
+        responder({ configOptions: opcoesDe(s) });
+      }
+    }
+    else if (adaptador && m.method === 'session/set_model') { logAd({ ev: 'set_model_chamado' }); out({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: '"Method not found": session/set_model' } }); }
     else if (m.method === 'session/new' && cenario.demora_abrir_ms && !m.adiado) { m.adiado = true; setTimeout(() => process.stdin.emit('data', Buffer.from(JSON.stringify(m) + '\n')), cenario.demora_abrir_ms); }
       else if (m.method === 'session/new') {
       const sid = `fake-${Math.random().toString(36).slice(2, 10)}`; sessoes.set(sid, { cwd: m.params.cwd, mcps: m.params.mcpServers || [] });
       if (estadoArq && (m.params.mcpServers || []).some((x) => x.name === 'batuta')) contar('canal_na_sessao');
       // agy: o esforço vem no fim do id do modelo; OpenCode: a lista de modelos não traz níveis.
       // sem_modelo_padrao: o agy não diz o modelo padrão (sem models no session/new).
-      responder(ehOpencode || cenario.sem_modelo_padrao ? { sessionId: sid } : { sessionId: sid, models: { currentModelId: 'gemini-4-neon-high', availableModels: IDS_AGY.map((modelId) => ({ modelId })) } });
+      responder(ehOpencode || adaptador || cenario.sem_modelo_padrao ? { sessionId: sid } : { sessionId: sid, models: { currentModelId: 'gemini-4-neon-high', availableModels: IDS_AGY.map((modelId) => ({ modelId })) } });
     }
     else if (m.method === 'session/set_config_option') {
       contar(`${m.params.configId}:${m.params.value}`);
@@ -315,10 +463,13 @@ process.stdin.on('data', async (d) => {
       sessoes.set(m.params.sessionId, { cwd: m.params.cwd, mcps: m.params.mcpServers || [], ...(antiga || {}), ...(sessoes.get(m.params.sessionId) || {}), ...(antiga ? { carregada: true } : {}) });
       responder({});
     }
-    else if (m.method === 'session/prompt') { prompt(m.params.sessionId, m.params.prompt.map((p) => p.text).join('\n')).then(responder); }
+    else if (m.method === 'session/prompt') {
+      logAd({ ev: 'prompt', modo: sessoes.get(m.params.sessionId)?.modo ?? null });
+      prompt(m.params.sessionId, m.params.prompt.map((p) => p.text).join('\n')).then(responder, (e) => out({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'Internal error', data: { details: e.message } } }));
+    }
     else if (m.method === 'session/cancel') { sessoes.get(m.params.sessionId)?.liberarTravado?.(); }
     // set_model recusado (só o agy): a sessão segue no modelo padrão do ACP (currentModelId do session/new).
-    else if (m.method === 'session/set_model' && cenario.set_model_falha && !ehOpencode) out({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `modelo desconhecido: ${m.params.modelId}` } });
+    else if (m.method === 'session/set_model' && cenario.set_model_falha && agyPuro) out({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `modelo desconhecido: ${m.params.modelId}` } });
     else if (m.method === 'session/set_model') {
       const s = sessoes.get(m.params.sessionId); if (s) s.modelo = m.params.modelId; contar(`modelo:${m.params.modelId}`);
       // OpenCode: escolhido o modelo, a opção "effort" aparece com os níveis dele (cenario.niveis_oc).

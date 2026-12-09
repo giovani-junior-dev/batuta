@@ -3,7 +3,8 @@
 // O portal tem token próprio (~/.agy-sdlc/portal.json): a lista e os botões Ligar/Parar exigem esse token.
 import { createServer, request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
+import { criarConexoes, criarLimiteTroca, gerarToken, regravarToken } from '../hub/lib/token-acesso.mjs';
 import { execFile, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -33,6 +34,7 @@ const ESTATICOS_PORTAL = {
   '/marcas/claude.svg': { arq: join('marcas', 'claude.svg'), tipo: 'image/svg+xml' },
   '/marcas/antigravity.svg': { arq: join('marcas', 'antigravity.svg'), tipo: 'image/svg+xml' },
   '/marcas/opencode.svg': { arq: join('marcas', 'opencode.svg'), tipo: 'image/svg+xml' },
+  '/marcas/codex.svg': { arq: join('marcas', 'codex.svg'), tipo: 'image/svg+xml' },
 };
 
 function iguais(a, b) {
@@ -95,13 +97,15 @@ document.getElementById('ligar').onclick = async (e) => {
 
 export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRotas = join(AQUI, 'rotas-portal') } = {}) {
   const ant = lerJson(arqPortal(), null);
-  let token = !novoToken && /^[0-9a-f]{48}$/.test(tokenDe(ant?.url) || '') ? tokenDe(ant.url) : randomBytes(24).toString('hex');
+  let token = !novoToken && /^[0-9a-f]{48}$/.test(tokenDe(ant?.url) || '') ? tokenDe(ant.url) : gerarToken();
   const extras = String(process.env.AGY_SDLC_ESTUDIO_ORIGENS || '').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter((o) => /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o));
   const origens = new Set([`http://127.0.0.1:${porta}`, `http://localhost:${porta}`, ...extras]);
   const origemOk = (req) => !req.headers.origin || origens.has(req.headers.origin);
   const autorizado = (req, url) => origemOk(req) && iguais(req.headers['x-portal-token'] || url.searchParams.get('t'), token);
   const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
   const ocupados = new Set(); // ligar/parar em andamento, por projeto
+  const conexoes = criarConexoes(); // proxy em andamento (HTTP, SSE, WebSocket): a troca do token derruba tudo
+  const podeTrocar = criarLimiteTroca();
   const vigia = criarVigia({ ocupados, ligar, parar, estudioAtivo });
 
   const lerCorpo = (req) => new Promise((ok) => { let s = ''; req.on('data', (d) => { s += d; if (s.length > 20000) req.destroy(); }); req.on('end', () => { try { ok(JSON.parse(s || '{}')); } catch { ok({}); } }); });
@@ -153,6 +157,18 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
         if (req.method === 'GET' && url.pathname === '/api/projetos') {
           const lista = await Promise.all(Object.entries(listarProjetos()).map(([n, r]) => resumo(n, r)));
           return json(res, 200, { projetos: lista.sort((a, b) => a.nome.localeCompare(b.nome)) });
+        }
+        // Trocar o token: o antigo morre na hora (o `token` do fechamento muda antes da resposta), o registro é regravado
+        // e o novo vai só nesta resposta. Quem tem o token e a origem do portal pode trocar; mais ninguém.
+        if (req.method === 'POST' && url.pathname === '/api/token/trocar') {
+          if (!podeTrocar()) return json(res, 429, { erro: 'troca recente: espere um segundo' });
+          const novo = gerarToken();
+          const url2 = `http://127.0.0.1:${porta}/?t=${novo}`;
+          try { if (process.env.AGY_SDLC_ESTUDIO_REGISTRAR !== '0') regravarToken(arqPortal(), novo, { url: url2, porta, pid: process.pid, inicio: new Date().toISOString() }); }
+          catch (e) { return json(res, 500, { erro: e.message }); }
+          token = novo;
+          conexoes.fecharTodas();
+          return json(res, 200, { ok: true, token: novo, url: url2 });
         }
         if (req.method === 'GET' && url.pathname === '/api/novo') return json(res, 200, { raiz: raizProjetos(), pendentes: pendentes() });
         if (req.method === 'GET' && url.pathname === '/api/sistema') return json(res, 200, await sistema({ raiz: raizProjetos() }));
@@ -241,6 +257,7 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
         }
         return json(res, 503, { erro: `o Estúdio de ${a.nome} está parado` });
       }
+      conexoes.adicionar(res);
       const p = httpRequest({ host: '127.0.0.1', port: ativo.porta, method: req.method, path: a.resto + url.search, headers: req.headers }, (r) => {
         res.writeHead(r.statusCode || 502, r.headers);
         r.pipe(res);
@@ -258,6 +275,7 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
     const url = urlDoPedido(req, porta);
     if (!url) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
     socket.on('error', () => socket.destroy());
+    conexoes.adicionar(socket);
     let a, ativo;
     try {
       a = alvo(url.pathname);
@@ -271,6 +289,7 @@ export async function iniciarPortal(porta = 4700, { novoToken = false, pastaRota
       if (head?.length) up.write(head);
       up.pipe(socket); socket.pipe(up);
     });
+    conexoes.adicionar(up);
     const fechar = () => { up.destroy(); socket.destroy(); };
     up.on('error', fechar); socket.on('error', fechar); up.on('close', fechar); socket.on('close', fechar);
   });

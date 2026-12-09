@@ -11,7 +11,7 @@ export const ALTURA = 1.72 * TAM;
 const EM_LACO = new Set(['trabalhando', 'pensando', 'esperando_voce']);
 const CONFETE_MS = 1800; // quem entrega fica na mesa enquanto o confete cai, e só então levanta para ir jogar
 const SAIR = 'porta'; // por onde quem terminou vai embora
-const motorDe = (a) => { const m = `${a.motor || ''}`.toLowerCase(); return a.chave === 'hub' || a.papel === 'hub' ? 'hub' : /claude/.test(m) ? 'claude' : /opencode/.test(m) ? 'opencode' : /agy|antigravity/.test(m) ? 'agy' : 'hub'; };
+const motorDe = (a) => { const m = `${a.motor || ''}`.toLowerCase(); return a.chave === 'hub' || a.papel === 'hub' ? 'hub' : /claude/.test(m) ? 'claude' : /opencode/.test(m) ? 'opencode' : /codex/.test(m) ? 'codex' : /agy|antigravity/.test(m) ? 'agy' : 'hub'; };
 const papelDe = (a) => (a.chave === 'orq' ? 'orq' : a.chave === 'hub' ? 'hub' : /^dev/.test(a.papel || a.chave) ? 'dev' : a.papel || a.chave);
 
 // ---------- aparência ----------

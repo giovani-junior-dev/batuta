@@ -16,13 +16,15 @@ import { painelOrquestrador } from './painel-orq.mjs';
 import { versionado } from '../hub/lib/confiados.mjs';
 import { ehLimite, envDoPerfil, listarPerfis, rotuloDe, semProvedor } from './perfis.mjs';
 import { dentro, gravarJson, lerJson, urlDoPedido } from '../hub/lib/util.mjs';
+import { criarConexoes, criarLimiteTroca, gerarToken, regravarToken } from '../hub/lib/token-acesso.mjs';
+import { configReason, estadoReason, instrucoes as instrucoesReason } from '../hub/lib/reason-network.mjs';
 import { agyBin } from '../hub/lib/acp.mjs';
 import { lerTeam } from '../hub/lib/pipeline.mjs';
 import { retomarInfra } from '../hub/lib/retomar-infra.mjs';
 import { criarLaco } from './laco-casca.mjs';
 import { metricas } from '../hub/lib/metricas.mjs';
 import { criarIntentRascunho } from '../hub/lib/gatilhos.mjs';
-import { ARQ_SERVIDOR_OC, MOTORES, NIVEIS, NIVEIS_ORQ, PAPEIS, ajustarEsforco, envOpencodeTime, motorDe, niveisAgy, normalizarModelos, opencodeBin, separarSufixoAgy } from '../hub/lib/motores.mjs';
+import { ARQ_SERVIDOR_OC, INFO_MOTORES, MODELOS_CONHECIDOS, MOTORES, MOTORES_ADAPTADOR, NIVEIS, NIVEIS_ORQ, PAPEIS, ajustarEsforco, envOpencodeTime, motorDe, niveisAgy, normalizarModelos, opencodeBin, separarSufixoAgy } from '../hub/lib/motores.mjs';
 import { conferirOrigem, registrarOrigem } from '../hub/lib/config-origem.mjs';
 import { deveAcordar, estagioRodando, lerAusente, pendencias, retomarAusente } from '../hub/lib/ausente.mjs';
 import { textoAlerta } from '../hub/lib/alertas.mjs';
@@ -39,6 +41,7 @@ import { connect as conectarSocket } from 'node:net';
 import { execFile, execFileSync } from 'node:child_process';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
+delete process.env.AGY_SDLC_ORQ; // o Estúdio é do dono: a marca do orquestrador (D-36) só vale no card Orquestrador (ENV_ORQ)
 const exigir = createRequire(import.meta.url);
 // A página aberta compara com esta versão e se recarrega quando o Estúdio volta numa versão nova.
 const VERSAO_ESTUDIO = (() => { try { return JSON.parse(readFileSync(join(AQUI, 'package.json'), 'utf8')).version; } catch { return null; } })();
@@ -56,6 +59,7 @@ const ESTATICOS = {
   '/marcas/claude.svg': join(AQUI, 'public', 'marcas', 'claude.svg'),
   '/marcas/antigravity.svg': join(AQUI, 'public', 'marcas', 'antigravity.svg'),
   '/marcas/opencode.svg': join(AQUI, 'public', 'marcas', 'opencode.svg'),
+  '/marcas/codex.svg': join(AQUI, 'public', 'marcas', 'codex.svg'),
   '/vendor/xterm.js': join(AQUI, 'node_modules', '@xterm', 'xterm', 'lib', 'xterm.js'),
   '/vendor/xterm.css': join(AQUI, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'),
   '/vendor/addon-fit.js': join(AQUI, 'node_modules', '@xterm', 'addon-fit', 'lib', 'addon-fit.js'),
@@ -90,6 +94,7 @@ function hubMcp(repo, args) {
     try { ok(JSON.parse(String(stdout).trim().split(/\r?\n/).pop())); } catch { ok({ ok: false, erro: String(stderr || erro?.message || 'falhou').trim().split(/\r?\n/).pop().slice(-300) }); }
   }));
 }
+// Menu Apps (MCPs do próprio dono): só os apps que têm CLI de MCP tratada em hub/lib/mcps.mjs. Não é a lista de motores do time.
 const MOTORES_APPS = ['claude', 'agy', 'opencode'];
 const motoresDe = (lista) => (Array.isArray(lista) ? lista : MOTORES_APPS).filter((m) => MOTORES_APPS.includes(m));
 /** Navegador visível só no Linux (VPS); team.json → estudio.navegador: false desliga. */
@@ -144,7 +149,8 @@ function modelosDisponiveis() {
     const niveisAgyPorBase = Object.fromEntries(basesAgy.map((b) => [b, niveisAgy(b, idsAgy)]));
     const niveisOc = lerVariantesOpencode(outOcV);
     const idsOc = Object.keys(niveisOc).length ? Object.keys(niveisOc) : ids(await rodar(opencodeBin()));
-    cacheModelos.lista = { agy: basesAgy, opencode: idsOc, niveis: { agy: niveisAgyPorBase, opencode: niveisOc } };
+    // Claude Code e Codex: a lista vem dos adaptadores (E2); sem conta consultada aqui, vale a lista conhecida do spike.
+    cacheModelos.lista = { agy: basesAgy, opencode: idsOc, ...MODELOS_CONHECIDOS, niveis: { agy: niveisAgyPorBase, opencode: niveisOc } };
     cacheModelos.em = Date.now();
     return cacheModelos.lista;
   })().finally(() => { cacheModelos.pendente = null; });
@@ -182,7 +188,7 @@ export function configTime(repo) {
   };
   const motorPadrao = team.motores?.padrao || 'agy';
   return {
-    papeis: PAPEIS, motores: MOTORES, niveis: NIVEIS, niveisOrq: NIVEIS_ORQ,
+    papeis: PAPEIS, motores: MOTORES, infoMotores: INFO_MOTORES, tetos: team.limites?.agentes_por_motor && typeof team.limites.agentes_por_motor === 'object' ? team.limites.agentes_por_motor : {}, niveis: NIVEIS, niveisOrq: NIVEIS_ORQ,
     reserva: MOTORES.includes(team.motores?.reserva) ? team.motores.reserva : '',
     navegadorVisivel: team.e2e?.navegador_visivel === true,
     padrao: {
@@ -226,6 +232,19 @@ export function salvarTime(repo, b, catalogo = null) {
     if (b.reserva !== '' && !MOTORES.includes(b.reserva)) throw new Error('motor reserva inválido');
     if (b.reserva) motores.reserva = b.reserva; else delete motores.reserva;
   }
+  // Teto de agentes por motor (cota): { claude: 2 }; 0 ou vazio tira o teto.
+  let tetos;
+  if (b.tetos !== undefined) {
+    if (!b.tetos || typeof b.tetos !== 'object' || Array.isArray(b.tetos)) throw new Error('tetos inválidos');
+    tetos = { ...(t.limites?.agentes_por_motor || {}) };
+    for (const [m, v] of Object.entries(b.tetos)) {
+      if (!MOTORES.includes(m)) throw new Error('motor inválido');
+      const n = Number(v);
+      if (v === '' || v === null || n === 0) { delete tetos[m]; continue; }
+      if (!Number.isInteger(n) || n < 1 || n > 50) throw new Error(`teto inválido: ${m}`);
+      tetos[m] = n;
+    }
+  }
   if (b.padrao?.motor !== undefined) { if (!MOTORES.includes(b.padrao.motor)) throw new Error('motor inválido'); motores.padrao = b.padrao.motor; }
   guardarEsforco('padrao', b.padrao?.esforco);
   for (const [motor, mod] of Object.entries(b.padrao?.modelos || {})) {
@@ -251,6 +270,7 @@ export function salvarTime(repo, b, catalogo = null) {
     if (b.esforcoOrq) estudio.esforco_orq = b.esforcoOrq; else delete estudio.esforco_orq;
   }
   const novo = { ...t, motores, modelos, estudio };
+  if (tetos !== undefined) { novo.limites = { ...(t.limites || {}), agentes_por_motor: tetos }; if (!Object.keys(tetos).length) delete novo.limites.agentes_por_motor; if (!Object.keys(novo.limites).length) delete novo.limites; }
   // F7: navegador visível do tester no desktop (team.json → e2e.navegador_visivel). Continua --isolated; na VPS é ignorado.
   if (b.navegadorVisivel !== undefined) novo.e2e = { ...(t.e2e || {}), navegador_visivel: b.navegadorVisivel === true };
   if (Object.keys(esforco).length) novo.esforco = esforco; else delete novo.esforco;
@@ -468,7 +488,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       try { const t = new URL(lerJson(join(repo, '.agy-sdlc', 'estudio-servidor.json'), {}).url || '').searchParams.get('t'); if (/^[0-9a-f]{48}$/.test(t || '')) token = t; } catch { /* sem registro */ }
     }
   }
-  token = token || randomBytes(24).toString('hex');
+  token = token || gerarToken();
   const team = lerTeam(repo);
   const terminais = new Map();
   const nomeProj = repo.split(/[\\/]/).pop().replace(/[^\w.-]/g, '-');
@@ -492,7 +512,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   const gravarRegOrq = (extra) => gravarJson(regOrq, { ...lerRegOrq(), ...extra });
   // O Claude Code encerra shells em segundo plano quando a RAM aperta. O estágio do hub roda num desses e pode levar
   // uma hora: morto no meio, o build se perde e o modo ausente para. O orquestrador nasce com o reap desligado.
-  const ENV_ORQ = { AGY_SDLC_DENTRO_ESTUDIO: '1', CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP: '1' };
+  const ENV_ORQ = { AGY_SDLC_DENTRO_ESTUDIO: '1', AGY_SDLC_ORQ: '1', CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP: '1' };
   const envOrq = (perfil) => ({ ...semProvedor(envLimpo()), ...ENV_ORQ, ...envDoPerfil(perfil) });
   // Modelo do Claude original: team.json → estudio.modelo_claude, senão o "model" do ~/.claude/settings.json, senão opus.
   const modeloClaude = () => {
@@ -689,6 +709,8 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   // Portal (agy-hub portal): a página do Estúdio chega por ele em /<projeto>/, com a origem do portal.
   const portaPortal = Number(lerJson(join(homeAgy(), 'portal.json'), null)?.porta) || Number(process.env.AGY_SDLC_PORTAL_PORTA) || 4700;
   const origens = new Set([`http://127.0.0.1:${porta}`, `http://localhost:${porta}`, `http://127.0.0.1:${portaPortal}`, `http://localhost:${portaPortal}`, ...extras]);
+  const conexoes = criarConexoes();
+  const podeTrocar = criarLimiteTroca();
   const autorizado = (req, url) => {
     const o = req.headers.origin;
     if (o && !origens.has(o)) return false;
@@ -823,6 +845,18 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       }
       if (!url.pathname.startsWith('/api/')) return json(res, 404, { erro: 'nao encontrado' });
       if (!autorizado(req, url)) return json(res, 403, { erro: 'token ou origem inválidos' });
+      // Trocar o token do Estúdio: o antigo é recusado já na próxima chamada; o registro (que o portal e o hub leem a cada
+      // uso) é regravado antes da resposta. Esta aba recebe o novo token na resposta; as outras perdem o acesso.
+      if (url.pathname === '/api/token/trocar' && req.method === 'POST') {
+        if (!podeTrocar()) return json(res, 429, { erro: 'troca recente: espere um segundo' });
+        const novo = gerarToken();
+        const url2 = `http://127.0.0.1:${porta}/?t=${novo}`;
+        try { if (process.env.AGY_SDLC_ESTUDIO_REGISTRAR !== '0') regravarToken(join(repo, '.agy-sdlc', 'estudio-servidor.json'), novo, { url: url2, porta, pid: process.pid, inicio: new Date().toISOString(), versao: VERSAO_ESTUDIO }); }
+        catch (e) { return json(res, 500, { erro: e.message }); }
+        token = novo;
+        conexoes.fecharTodas(); // SSE, terminal e VNC abertos com o token antigo caem; esta requisição (POST) fica de fora
+        return json(res, 200, { ok: true, token: novo, url: url2 });
+      }
       if (url.pathname === '/api/ocioso') return json(res, 200, ociosidade());
       if (url.pathname === '/api/vez') return json(res, 200, vezAgora());
       if (url.pathname === '/api/sistema') return json(res, 200, await sistema({ raiz: repo }));
@@ -848,7 +882,11 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         const r = await hubMcp(repo, ['--listar']);
         if (!r.ok) return json(res, 500, r);
         const saude = url.searchParams.get('saude') === '1' ? (await hubMcp(repo, ['--saude'])).saude || null : null;
-        return json(res, 200, { ...r, papeis: lerTeam(repo).mcp || {}, saude });
+        // Apps padrão (Reason Network): ausente → o diálogo mostra as instruções; o Estúdio nunca instala nem faz login.
+        const cfgReason = configReason({ team: lerTeam(repo) });
+        const er = estadoReason({ config: cfgReason });
+        const padrao = [{ nome: 'reason-network', titulo: 'Reason Network', instalado: er.mcp, daemon: er.daemon, ...(er.mcp && er.daemon ? {} : { instrucoes: instrucoesReason(cfgReason) }) }];
+        return json(res, 200, { ...r, papeis: lerTeam(repo).mcp || {}, saude, padrao });
       }
       if (url.pathname === '/api/mcps/papeis' && req.method === 'POST') {
         const b = await lerCorpo(req);
@@ -905,6 +943,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       if (url.pathname === '/api/sse') {
         const slugSse = url.searchParams.get('slug');
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+        conexoes.adicionar(res);
         let ultimo = '';
         // Navegador (só Linux): pedido de controle aberto e se o orquestrador está agindo nele agora.
         const comNav = navegadorDisponivel(lerTeam(repo));
@@ -1053,6 +1092,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         if (!base || !existsSync(base)) return json(res, 404, { erro: 'sessão não encontrada' });
         const s = lerJson(join(base, 'sessao.json'), {});
         const ehOc = s.motor === 'opencode' && /^ses_[A-Za-z0-9]+$/.test(s.sessionId || '');
+        if (MOTORES_ADAPTADOR.includes(s.motor)) return json(res, 409, { erro: 'sessão de adaptador ACP (Claude Code ou Codex): não há terminal para reabrir; o histórico está em eventos.jsonl' });
         if (!ehOc && !/^[0-9a-f-]{36}$/.test(s.sessionId || '')) return json(res, 409, { erro: 'sessão sem conversa para reabrir' });
         const cwd = s.cwd && existsSync(s.cwd) && (dentro(s.cwd, repo) || dentro(s.cwd, raizWorktrees(repo))) ? s.cwd : repo;
         const id = `${b.slug}.${b.run}.${b.agente}`;
@@ -1158,8 +1198,10 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       // Ponte noVNC → socket unix do x11vnc (nenhuma porta de rede; mesmo token e origem do terminal).
       const reg = lerJson(navegador.arqEstado(repo), null);
       if (!autorizado(req, url) || !reg?.vnc) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
+      conexoes.adicionar(socket);
       wss.handleUpgrade(req, socket, head, (ws) => {
         const vnc = conectarSocket(reg.vnc);
+        conexoes.adicionar(vnc);
         vnc.on('data', (d) => { if (ws.readyState === 1) ws.send(d); });
         ws.on('message', (d) => vnc.write(d));
         const fechar = () => { vnc.destroy(); try { ws.close(); } catch { /* já fechou */ } };
@@ -1169,6 +1211,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     }
     const term = modoTeste() ? null : terminalDe(url.searchParams.get('id') || 'orq');
     if (url.pathname !== '/api/terminal' || !autorizado(req, url) || !term) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
+    conexoes.adicionar(socket);
     wss.handleUpgrade(req, socket, head, (ws) => term.anexar(ws));
   });
 

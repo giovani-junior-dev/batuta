@@ -2,9 +2,10 @@
 // - Sempre: ninguém edita à mão os worktrees dos agy (.agy-sdlc/wt/) nem specs/<slug>/pipeline.json.
 // - Com demanda ativa (algum specs/*/pipeline.json rodando/aguardando/bloqueado): só specs/, intent/ e
 //   .agy-sdlc/ (menos wt/) são editáveis.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { lerEntrada, raizAdotada } from './comum.mjs';
+import { EXT_SCRIPT, demandaAtiva, scriptSuspeito, vale } from './script-dono.mjs';
 import { chavesDoDonoMudadas, conteudoDepois } from './dono.mjs';
 import { linhaDeOrigem, linhaDeStatus } from '../hub/lib/aprovacao.mjs';
 import { lerDeFora } from '../hub/lib/gatilhos.mjs';
@@ -24,6 +25,17 @@ const negar = (motivo) => {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `[agy-sdlc] ${motivo}` } }));
   process.exit(0);
 };
+
+// Script que mexe no que é do dono (marca AGY_SDLC_ORQ, hub, libs do hub): o orquestrador não o escreve, nem fora do repo
+// (um .mjs em /tmp que apaga a marca e importa as libs contornaria o hook de texto). Vale na sessão dele ou com demanda rodando.
+if (EXT_SCRIPT.test(abs) && vale(raiz)) {
+  let atual = '';
+  try { atual = readFileSync(abs, 'utf8'); } catch { atual = ''; }
+  const e = ent.tool_input || {};
+  const pecas = [conteudoDepois(atual, ent.tool_name, e), e.content, e.new_string, ...(Array.isArray(e.edits) ? e.edits.map((x) => x?.new_string) : [])];
+  const termo = scriptSuspeito(pecas.filter((x) => typeof x === 'string').join('\n'));
+  if (termo) negar(`script que cita ${termo} não se escreve pelo orquestrador: ele não roda nem importa o que é do dono (marca, hub, libs do hub). Use o hub pela linha de comando (node …/agy-hub.mjs <cmd>).`);
+}
 
 // Worktrees do time (podem ficar fora do repo, em team.wt_dir): nunca se editam à mão.
 if (dentroDe(abs, wtRaiz)) negar('código dos agy não se edita à mão: devolva ao dev com `reject --gaps` ou escreva specs/<slug>/orientacao.md.');
@@ -65,21 +77,7 @@ if (rel === '.agy-sdlc/team.json') {
   if (mudou.length) negar(`no team.json, ${mudou.join(', ')} é do dono (Estúdio → Freios, ou o terminal dele). O resto do arquivo pode mudar.`);
 }
 
-function demandaAtiva() {
-  const dir = join(raiz, 'specs');
-  if (!existsSync(dir)) return false;
-  for (const s of readdirSync(dir)) {
-    const arq = join(dir, s, 'pipeline.json');
-    if (!existsSync(arq)) continue;
-    try {
-      const e = JSON.parse(readFileSync(arq, 'utf8')).estado;
-      if (['rodando', 'aguardando_aprovacao', 'aguardando_infra', 'bloqueado'].includes(e)) return true;
-    } catch { /* ignora */ }
-  }
-  return false;
-}
-
-if (demandaAtiva()) {
+if (demandaAtiva(raiz)) {
   const permitido = rel.startsWith('specs/') || rel.startsWith('intent/') || (rel.startsWith('.agy-sdlc/') && !rel.startsWith('.agy-sdlc/wt/'));
   if (!permitido) negar(`há demanda rodando e o orquestrador não escreve código do produto (${rel}). Delegue ao time agy.`);
 }

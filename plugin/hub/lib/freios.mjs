@@ -10,10 +10,11 @@ import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'nod
 import { join } from 'node:path';
 import { demandas, estagioRodando, lerTrava } from './ausente.mjs';
 import { git } from './git.mjs';
+import { exigirDono } from './dono-sessao.mjs';
 import { alertarRepo } from './alertas.mjs';
 import { criarIntentRascunho } from './gatilhos.mjs';
 import { limparWorktrees, prepararWorktree, raizWorktrees } from './worktrees.mjs';
-import { evento } from './pipeline.mjs';
+import { evento, lerTeam } from './pipeline.mjs';
 import { TRAVA_PRESA_MS, comTrava, gravarJson, lerJson, lerJsonl } from './util.mjs';
 import { itensDaSecao, lerVisao } from './visao.mjs';
 
@@ -442,9 +443,11 @@ function revisarSemTrava(repo, team, agora) {
 
 /** O dono retoma: tira a pausa e a parada. Conta de bloqueios seguidos recomeça daqui. */
 export function retomarFreios(repo, quem = 'dono') {
+  exigirDono('retomar os freios (tirar a pausa e a parada)');
   const tinha = { pausa: existsSync(arqPausa(repo)), parada: existsSync(arqParada(repo)) };
   comTravaDaPausa(repo, () => apagar(arqPausa(repo)), { esperar: true });
   apagar(arqParada(repo));
+  apagar(arqBloqueiosAviso(repo));
   evento(repo, { tipo: 'freios_retomado', por: quem, ...tinha });
   return tinha;
 }
@@ -453,24 +456,44 @@ export function retomarFreios(repo, quem = 'dono') {
  * Demandas distintas que terminaram bloqueadas ou esgotadas em sequência, sem entrega ou conclusão no meio, desde a
  * última retomada do dono. A última situação de cada demanda é a que conta.
  */
-export function bloqueiosSeguidos(repo) {
+export function bloqueiosSeguidos(repo) { return slugsBloqueados(repo).length; }
+
+/** Último aviso de "N demandas bloqueadas" (E1: o freio avisa em vez de pausar). A caixa o mostra por 24 h; o retomar do dono o apaga. */
+export const arqBloqueiosAviso = (repo) => join(repo, '.agy-sdlc', 'bloqueios-aviso.json');
+export const lerBloqueiosAviso = (repo) => { try { return lerJson(arqBloqueiosAviso(repo), null); } catch { return null; } };
+
+/** As demandas da sequência de bloqueios seguidos (mais antiga primeiro). Pedido de conta de teste (E1) não conta. */
+export function slugsBloqueados(repo) {
   const ev = lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl'));
   const desde = ev.map((e) => e.tipo).lastIndexOf('freios_retomado') + 1;
   const ultimo = new Map(); // slug → ruim?
   for (const e of ev.slice(desde)) {
     if (!e.slug) continue;
-    if (e.tipo === 'estado' && ['bloqueado', 'esgotado'].includes(e.estado)) { ultimo.delete(e.slug); ultimo.set(e.slug, true); } else if (e.tipo === 'entregue' || (e.tipo === 'estado' && e.estado === 'concluido') || (e.tipo === 'estagio' && e.estagio === 'aprovar' && e.resultado === 'pass')) { ultimo.delete(e.slug); ultimo.set(e.slug, false); }
+    if (e.tipo === 'estado' && ['bloqueado', 'esgotado'].includes(e.estado)) { ultimo.delete(e.slug); ultimo.set(e.slug, !e.pedido_conta); } else if (e.tipo === 'entregue' || (e.tipo === 'estado' && e.estado === 'concluido') || (e.tipo === 'estagio' && e.estagio === 'aprovar' && e.resultado === 'pass')) { ultimo.delete(e.slug); ultimo.set(e.slug, false); }
   }
-  let n = 0;
-  for (const ruim of [...ultimo.values()].reverse()) { if (!ruim) break; n++; }
-  return n;
+  const lista = [];
+  for (const [slug, ruim] of [...ultimo.entries()].reverse()) { if (!ruim) break; lista.unshift(slug); }
+  return lista;
 }
 
-/** Depois de uma demanda bloquear ou esgotar: com BLOQUEIOS_PAUSA seguidas, pausa até o dono retomar. */
+/**
+ * Depois de uma demanda bloquear ou esgotar: com BLOQUEIOS_PAUSA seguidas, avisa (padrão: push e caixa, a fábrica segue) ou
+ * pausa até o dono retomar (team.json → freios.bloqueios: "pausa"). O aviso não repete para a mesma sequência.
+ * Devolve true só quando pausou agora.
+ */
 export function conferirBloqueios(repo, agora = Date.now()) {
-  const n = bloqueiosSeguidos(repo);
+  const slugs = slugsBloqueados(repo);
+  const n = slugs.length;
   if (n < BLOQUEIOS_PAUSA) return false;
-  return pausar(repo, { tipo: 'bloqueios', motivo: `${n} demandas seguidas bloqueadas ou esgotadas: só o dono retoma (agy-hub retomar)` }, agora);
+  let modo = 'aviso';
+  try { if (lerTeam(repo).freios?.bloqueios === 'pausa') modo = 'pausa'; } catch { /* team.json ilegível: o padrão */ }
+  if (modo === 'pausa') return pausar(repo, { tipo: 'bloqueios', motivo: `${n} demandas seguidas bloqueadas ou esgotadas: só o dono retoma (agy-hub retomar)` }, agora);
+  const assinatura = slugs.join(',');
+  if (lerBloqueiosAviso(repo)?.assinatura === assinatura) return false;
+  gravarJson(arqBloqueiosAviso(repo), { n, slugs, assinatura, desde: new Date(agora).toISOString() });
+  evento(repo, { tipo: 'bloqueios_aviso', n, slugs, assinatura });
+  alertarRepo(repo, 'bloqueios', `${n} demandas seguidas bloqueadas ou esgotadas (${slugs.join(', ')}); a fábrica segue andando, mas vale olhar o que trava`);
+  return false;
 }
 
 // ---------------------------------------------------------------- parada
@@ -636,6 +659,7 @@ export function estadoFreios(repo, team, agora = Date.now()) {
 const erroFreios = (codigo, msg, dados = {}) => Object.assign(new Error(msg), { codigo, dados });
 
 export function salvarFreios(repo, { limites, protegidos } = {}, agora = Date.now()) {
+  exigirDono('gravar limites e áreas protegidas');
   const arq = join(repo, '.agy-sdlc', 'team.json');
   const t = lerJson(arq, {});
   if (limites !== undefined) {

@@ -70,11 +70,12 @@ export function decisoes(repo, max = 12) {
 export function painelOrquestrador(repo) {
   const ausente = lerAusente(repo);
   // Com o dono presente vale a autonomia do plano: o que precisa da aprovação dele vai para "sua vez".
-  const plano = !ausente && modoAutonomia(lerTeam(repo)) === 'plano';
+  const modoAut = modoAutonomia(lerTeam(repo));
+  const plano = !ausente && modoAut !== 'manual';
   let pend = [];
   try { pend = pendencias(repo, ausente || {}, { plano: !ausente }); } catch { pend = []; }
   return {
-    modo: ausente ? (ausente.parado ? 'ausente-parado' : 'ausente') : plano ? 'plano' : 'manual',
+    modo: ausente ? (ausente.parado ? 'ausente-parado' : 'ausente') : plano ? 'plano' : 'manual', autonomia: modoAut,
     pendencias: pend.map(({ slug, situacao, instrucao }) => ({ slug, situacao, instrucao })),
     suaVez: suaVez(repo),
     alertas: listarAlertas(repo).slice(-30).reverse().map(({ t, slug, run, agente, codigo, nivel, detalhe, acao }) => ({ t: t || null, slug, run, agente, codigo, nivel, detalhe: String(detalhe || '').slice(0, 400), acao: acao || '' })),

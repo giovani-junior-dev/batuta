@@ -13,7 +13,8 @@ Argumentos: `$ARGUMENTS`. O slug é a primeira palavra: kebab-case, `a-z0-9-`, n
    - qual é o resultado visível;
    - o que fica fora;
    - restrições de stack e dados;
-   - como saber que ficou pronto.
+   - como saber que ficou pronto;
+   - se o app tem login: qual conta de teste o tester usa (ou o seed do projeto). Só o NOME das variáveis de ambiente, nunca a senha; anote em Restrições e, se faltar, peça ao dono: ele configura com `agy-hub conta-e2e` no terminal dele (o comando é do dono; você só lê com `HUB conta-e2e --status`).
 
    Responda você mesmo o que der para deduzir do repo, e diga qual premissa assumiu.
 3. Grave `intent/<slug>.md` a partir de `intent/TEMPLATE.md`, com `Status: draft`.

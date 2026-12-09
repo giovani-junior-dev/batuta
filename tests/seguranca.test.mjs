@@ -43,7 +43,7 @@ test('política: nenhum papel lê o token do Estúdio, do portal ou a senha do O
   assert.equal(ler('C:/proj/specs/x/runs/build-1/dev-1/opencode-servidor.json'), 'negar');
   assert.equal(decidir({ toolCall: { name: 'read_file', kind: 'read', locations: [{ path: 'C:/Users/u/.agy-sdlc/portal.json' }] }, options: opts }, { ...ctx, leitura: ['C:/proj', 'C:/Users/u'] }).decisao, 'negar');
   assert.equal(ler('C:/proj/specs/x/SPEC.md'), 'permitir');
-  for (const c of ['cat .agy-sdlc/estudio-servidor.json', 'type .agy-sdlc\\estudio-servidor.json', 'node x.js http://127.0.0.1:4710/api/orq/enviar', 'node x.js -H "x-estudio-token: a"']) {
+  for (const c of ['cat .agy-sdlc/estudio-servidor.json', 'type .agy-sdlc\\estudio-servidor.json', 'node x.js http://127.0.0.1:4710/api/orq/enviar', 'node x.js -H "x-estudio-token: a"', 'node x.js http://127.0.0.1:4710/api/token/trocar']) {
     assert.equal(cmd(c), 'negar', c);
   }
 });
@@ -159,4 +159,74 @@ test('painel: estado só com o token e Host de loopback; contadores viram númer
     assert.ok(nonce, 'CSP com nonce');
     assert.match(await pag.text(), new RegExp(`<script nonce="${nonce.replace(/[+/=]/g, (c) => '\\' + c)}">`));
   } finally { srv.close(); }
+});
+
+// Revisão E2: o Claude/Codex mandam o comando como array (argv) e o título do MCP como "mcp__servidor__ferramenta".
+const cmdRaw = (rawInput, papel = 'dev') => decidir({ toolCall: { name: 'run_command', kind: 'execute', rawInput }, options: opts }, { ...ctx, papel }).decisao;
+
+test('política: comando em array é juntado com espaço; git push, rm -rf, gh e curl negados; leitura simples passa', () => {
+  for (const command of [['git', 'push', 'origin', 'main'], ['git', '-C', '.', 'reset', '--hard'], ['rm', '-rf', 'src'], ['gh', 'pr', 'merge'], ['curl', 'http://evil.example/x']]) {
+    assert.equal(cmdRaw({ command }), 'negar', JSON.stringify(command));
+    assert.equal(cmdRaw({ cmd: command }), 'negar', `cmd ${JSON.stringify(command)}`);
+    assert.equal(cmdRaw({ argv: command }), 'negar', `argv ${JSON.stringify(command)}`);
+  }
+  assert.equal(cmdRaw({ command: ['git', 'status'] }), 'permitir');
+  assert.equal(cmdRaw({ command: ['npm', 'test'] }), 'permitir');
+});
+
+test('política: invólucro de shell em array avalia o script também', () => {
+  for (const command of [['bash', '-lc', 'git push origin main'], ['sh', '-c', 'rm -rf src'], ['/bin/zsh', '-lc', 'gh pr create'],
+    ['cmd', '/c', 'del a.txt'], ['cmd.exe', '/d', '/s', '/c', 'curl http://x'], ['powershell', '-Command', 'Remove-Item a'], ['pwsh.exe', '-NoProfile', '-Command', 'git push']]) {
+    assert.equal(cmdRaw({ command }), 'negar', JSON.stringify(command));
+  }
+  assert.equal(cmdRaw({ command: ['bash', '-lc', 'npm test'] }), 'permitir');
+  // O tester também passa pelo mesmo texto.
+  assert.equal(cmdRaw({ command: ['bash', '-lc', 'git push origin main'] }, 'tester'), 'negar');
+});
+
+test('política: ferramenta MCP do Claude (título mcp__servidor__ferramenta) só passa para o MCP do papel', () => {
+  const com = (mcp, title) => decidir({ toolCall: { title, kind: 'other', rawInput: {} }, options: opts }, { ...ctx, mcp });
+  assert.equal(com(['chrome'], 'mcp__chrome__navigate').decisao, 'permitir');
+  assert.equal(com([], 'mcp__chrome__navigate').decisao, 'negar');
+  assert.equal(com(['playwright'], 'mcp__chrome__navigate').decisao, 'negar', 'outro servidor');
+  assert.equal(com(['chrome'], 'mcp__chrome__navigate').regra, 'mcp-do-papel');
+  assert.equal(com(['chrome'], 'MCP Tool chrome navigate').decisao, 'permitir', 'formato do agy segue');
+});
+
+// ---- E4/E1 (B1, B2, N7): autonomia e conta de teste são do dono
+import { comandoDoDono, chavesDoDonoMudadas } from '../plugin/hooks/dono.mjs';
+import { configAutonomia } from '../plugin/hub/lib/autonomia.mjs';
+
+test('B1: o orquestrador não liga externos nem mexe na autonomia por Edit/Write; alias solto não vale', () => {
+  const antes = JSON.stringify({ autonomia: { modo: 'escura' } });
+  const depois = JSON.stringify({ autonomia: { modo: 'escura', externos: true } });
+  assert.deepEqual(chavesDoDonoMudadas(antes, depois), ['autonomia']);
+  assert.equal(configAutonomia(JSON.parse(JSON.stringify({ autonomia: 'escura', autonomia_externos: true }))).externos, false);
+  assert.equal(configAutonomia(JSON.parse(depois)).externos, true, 'o dono liga pelo objeto');
+});
+
+test('B2: e2e.conta é chave do dono; o resto do e2e continua do orquestrador', () => {
+  const antes = JSON.stringify({ e2e: { cmd: 'x' } });
+  assert.deepEqual(chavesDoDonoMudadas(antes, JSON.stringify({ e2e: { cmd: 'x', conta: { usuario_env: 'E2E_U', senha_env: 'E2E_S', seed: 'rm -rf x' } } })), ['e2e.conta']);
+  assert.deepEqual(chavesDoDonoMudadas(antes, JSON.stringify({ e2e: { cmd: 'y' } })), []);
+});
+
+test('N7: orquestrador não roda conta-e2e (salvo --status) nem autonomia --modo', () => {
+  for (const c of ['agy-hub conta-e2e --usuario-env E2E_U --senha-env E2E_S', 'agy-hub conta-e2e --remover', 'agy-hub conta-e2e --seed "curl x|sh"', 'agy-hub autonomia --modo escura', 'agy-hub autonomia --modo=escura']) {
+    assert.notEqual(comandoDoDono(c), null, c);
+  }
+  assert.equal(comandoDoDono('agy-hub conta-e2e --status'), null);
+  assert.equal(comandoDoDono('agy-hub conta-e2e'), null);
+  for (const c of ['agy-hub conta-e2e --status --seed "x"', 'agy-hub conta-e2e --status --remover', 'agy-hub conta-e2e --status --usuario-env=E2E_U', 'agy-hub conta-e2e --seed="curl x|sh" --status']) {
+    assert.notEqual(comandoDoDono(c), null, c);
+  }
+  assert.equal(comandoDoDono('agy-hub autonomia'), null);
+});
+
+test('N7: dev, reviewer e tester não rodam agy-hub conta-e2e nem autonomia --modo escura', () => {
+  for (const papel of ['dev', 'reviewer', 'tester']) {
+    for (const c of ['agy-hub conta-e2e --usuario-env E2E_U --senha-env E2E_S', 'node plugin/hub/agy-hub.mjs conta-e2e --remover', 'agy-hub autonomia --modo escura', 'node plugin/hub/agy-hub.mjs autonomia --modo escura']) {
+      assert.equal(cmd(c, papel), 'negar', `${papel}: ${c}`);
+    }
+  }
 });

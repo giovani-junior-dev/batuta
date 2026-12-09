@@ -2,6 +2,39 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.52.0] - 2026-12-08
+
+### Adicionado
+- **Enxame com gerente (E4).** Uma demanda grande se divide em fases na SPEC (`## Fases`, com dependências e arquivos). Cada fase ganha branch, worktrees e um time de até 5 devs (`enxame.devs_por_fase`), e fases independentes rodam ao mesmo tempo (`enxame.max_fases`, padrão 3), dentro dos tetos de agentes e por motor.
+- **Papel gerente.** Um por fase: cutuca e relança quem parou, resolve conflito de merge só nos arquivos em conflito e revisa o código do time antes da revisão da demanda. Não edita SPEC, tarefas nem testes de outra fase, não aprova e não entrega.
+- Fase pronta entra na demanda-mãe com verify; com todas integradas, a mãe segue revisão com lentes, e2e, document, aprovação e entrega.
+
+### Corrigido
+- O guarda dos comandos do dono não é mais contornável por truques de shell (aspas no meio da palavra, variáveis, `eval`, pipe para shell) e não bloqueia comandos normais do orquestrador. As operações do dono também são conferidas dentro do hub, e o orquestrador não grava nem roda script que tente se passar pelo dono.
+
+## [Não lançado]
+
+### Corrigido
+- **"Só o dono" sem falso positivo (D-36).** O hook lê o comando por trechos: comando que só cita o hub em aspas, here-doc ou mensagem de commit passa, e a chamada do hub sem subcomando do dono aceita `$VAR`, `$(pwd)`, `FOO=1` e `| python`. A checagem do dono passou para dentro das libs do hub, e o orquestrador não escreve nem roda script que mexe na marca ou nas libs (defesa em profundidade, não sandbox: ver `plugin/CONTRATO.md`).
+
+## [0.51.0] - 2026-12-08
+
+### Adicionado
+- **Fábrica escura (E1).** Com `autonomia: "escura"`, o orquestrador aprova intent e SPEC, a esteira retoma sozinha bloqueio, esgotamento e falta de progresso (com teto por demanda) e entrega em `dev` quando checks, revisor e aprovação passam. `main` e áreas protegidas continuam com o dono. Pedidos externos (batedor, gatilho, webhook) só entram com `autonomia.externos`, que é do dono.
+- **Verify confiável.** Uma trava por máquina impede suítes disputando CPU. Teste que cai por timeout roda de novo sozinho uma vez. Falha só em teste que o dev não tocou e que passa sozinho vira infra, não reprovação. Nenhum teste é pulado.
+- **Agente sem `resultado.json` não trava a demanda.** O hub cutuca a sessão e relança com a conversa retomada antes de contar como infra.
+- **Conta de teste do e2e.** O dono configura `e2e.conta` (nomes de variáveis `E2E_`/`TEST_`, nunca o segredo no git); tester sem login vira pedido ao dono, não bloqueio.
+- **Claude Code e Codex como motores (E2).** Qualquer papel pode usar `claude` ou `codex` pelos adaptadores ACP oficiais, com a assinatura do dono. O hub força o modo que pede permissão, isola as configurações pessoais (`settingSources: []`, `CODEX_HOME` só com o login), escolhe modelo e esforço por papel e limita agentes por motor (`limites.agentes_por_motor`). Cota esgotada passa ao motor reserva.
+- **Trocar token pelo painel (E3).** Portal e Estúdio ganham "Trocar token": o antigo para de valer na hora, inclusive em conexões abertas.
+- **Reason Network como app padrão.** O doctor mostra a rede de agentes (daemon, MCP, time) e o setup explica a instalação, inclusive com relay próprio. O Batuta nunca instala nem faz login sozinho.
+
+### Mudado
+- O freio "3 demandas bloqueadas" agora avisa em vez de parar a fábrica (`freios.bloqueios: "pausa"` mantém o comportamento antigo).
+
+### Corrigido
+- A política de comandos avalia comandos em lista (`argv`) e scripts dentro de `bash -lc`, `cmd /c` e `powershell -Command`.
+- O doctor só executa binários de caminho absoluto, sem shell, configurados na pasta do hub.
+
 ## [0.50.1] - 2026-12-08
 
 ### Corrigido

@@ -22,7 +22,7 @@ export function lerPaleta(THREE, ler) {
     claro, fundo,
     claude: v('--claude', '#d97757'), agy: v('--agy', '#3186ff'), agyClaro: v('--agy-claro', '#749bff'), verde: v('--verde', '#3fb950'),
     vermelho: v('--vermelho', '#f85149'), laranja: v('--laranja', '#f5a524'), espera: v('--espera', '#e0b252'), destaque: v('--destaque', '#7fb0ff'), texto: v('--texto', '#e6eaf0'), mut: v('--mut', '#8b96a5'),
-    opencode: new THREE.Color(claro ? '#4b4848' : '#dcd6cf'), hub: new THREE.Color('#8f98a6'),
+    opencode: new THREE.Color(claro ? '#4b4848' : '#dcd6cf'), codex: new THREE.Color(claro ? '#0b7a5e' : '#3fbf9d'), hub: new THREE.Color('#8f98a6'),
     acento: new THREE.Color(claro ? '#2f6a80' : '#3a7891'), aluminio: new THREE.Color(claro ? '#b9c0c9' : '#8d96a1'), creme: new THREE.Color('#f3ece0'), tinta: new THREE.Color('#1b1d22'),
     piso: claro ? mistura(fundo, '#cfd4da', 0.7) : mistura(fundo, '#3b434e', 0.6), zona: claro ? mistura(fundo, '#e9edf1', 0.85) : mistura(fundo, '#525c69', 0.5),
     carpete: claro ? new THREE.Color('#aab6c2') : mistura(fundo, '#46586a', 0.7),

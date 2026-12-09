@@ -1,26 +1,56 @@
-// Motores dos agentes do time: agy (Antigravity CLI, Gemini) e OpenCode. Cada papel escolhe motor e modelo.
+// Motores dos agentes do time: agy (Antigravity CLI, Gemini), OpenCode, Claude Code e Codex. Cada papel escolhe motor e modelo.
+// MOTORES é a única lista: servidor, Estúdio, doctor e revisão leem daqui (o Estúdio recebe do servidor, não tem cópia).
 //
 // team.json:
 //   "motores": { "padrao": "agy", "reviewer": "opencode" }
 //   "modelos": {
 //     "agy":      { "padrao": "gemini-4-hydrogen-medium", "reservas": ["gemini-4-hydrogen-high"] },
-//     "opencode": { "padrao": "opencode-go/glm-5.3-flash", "reviewer": null }
+//     "opencode": { "padrao": "opencode-go/glm-5.3-flash", "reviewer": null },
+//     "claude":   { "padrao": "sonnet", "reviewer": "opus", "esforcos": { "padrao": "medium", "reviewer": "high" } },
+//     "codex":    { "padrao": "gpt-6-luna", "esforcos": { "padrao": "medium" } }
 //   }
+// Teto de agentes por motor (cota): "limites": { "agentes_por_motor": { "claude": 2 } } (vagas.mjs).
 // O formato antigo ("modelos": { "padrao": "...", "dev": "..." }) continua valendo: é lido como modelos do agy.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { agyBin } from './acp.mjs';
+import { comandoDoAdaptador, envDoAdaptador, envRemovidoDoAdaptador } from './adaptadores.mjs';
 import { semComentarios } from './detectar.mjs';
 import { comTrava, gravarJson } from './util.mjs';
 
-export const MOTORES = ['agy', 'opencode'];
-export const PAPEIS = ['dev', 'reviewer', 'tester', 'document'];
+export const MOTORES = ['agy', 'opencode', 'claude', 'codex'];
+/** Nome na tela e marca (arquivo em estudio/public/marcas) de cada motor. O Estúdio recebe isto do servidor. */
+export const INFO_MOTORES = {
+  agy: { nome: 'Antigravity (agy)', rotulo: 'agy', marca: 'antigravity' },
+  opencode: { nome: 'OpenCode', rotulo: 'OpenCode', marca: 'opencode' },
+  claude: { nome: 'Claude Code', rotulo: 'Claude', marca: 'claude' },
+  codex: { nome: 'Codex (OpenAI)', rotulo: 'Codex', marca: 'codex' },
+};
+export const PAPEIS = ['dev', 'reviewer', 'tester', 'document', 'gerente'];
 export const MODELOS_PADRAO = {
   agy: { padrao: 'gemini-4-hydrogen-medium', reservas: ['gemini-4-hydrogen-high', 'gemini-3.8-flash-high'] },
   opencode: { padrao: 'opencode-go/glm-5.3-flash', reservas: [] },
+  claude: { padrao: 'sonnet', reservas: [] },
+  codex: { padrao: 'gpt-6-luna', reservas: [] },
 };
+/** Esforço de quem não pediu nenhum (cota: o meio-termo, não o máximo do adaptador). */
+export const ESFORCO_PADRAO = { claude: 'medium', codex: 'medium' };
+/** Motores que falam com um adaptador ACP e precisam de modo seguro, modelo e esforço por set_config_option. */
+export const MOTORES_ADAPTADOR = ['claude', 'codex'];
+
+/** Modelos conhecidos dos adaptadores (spike E2); o Estúdio oferece estes e aceita qualquer id digitado. */
+export const MODELOS_CONHECIDOS = {
+  claude: ['sonnet', 'opus', 'haiku', 'fable'],
+  codex: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna'],
+};
+
+/** Teto de agentes vivos do motor ao mesmo tempo (limites.agentes_por_motor), ou Infinity. */
+export function tetoDoMotor(team, motor) {
+  const n = Math.floor(Number(team?.limites?.agentes_por_motor?.[motor]));
+  return Number.isFinite(n) && n >= 1 ? n : Infinity;
+}
 
 /** Modelos por motor, aceitando o formato antigo (plano = agy). */
 export function normalizarModelos(m) {
@@ -53,6 +83,7 @@ export function familiaModelo(id) {
 /** Família barrada por uma falha: no agy, a cota de terceiros vale para tudo que não é Gemini. */
 export function familiaDaFalha(motor, modelo, motivo) {
   if (motor === 'agy' && TERCEIROS.test(String(motivo || ''))) return 'terceiros';
+  if (MOTORES_ADAPTADOR.includes(motor)) return '*'; // a cota da assinatura é da conta, não do modelo
   return familiaModelo(modelo);
 }
 
@@ -91,7 +122,18 @@ export function motorForaDoAr(repo, motor, modelo = null, team = null) {
 }
 // Cota esgotada: o agy mostra "Individual quota reached ... Resets in 1h17m43s" e para; o OpenCode/Gemini usam
 // RESOURCE_EXHAUSTED / "exceeded your current quota". Repetir não adianta até o reset: é trocar de motor ou esperar.
-export const COTA = /quota reached|RESOURCE_EXHAUSTED|exceeded your (?:current )?quota|usage limit reached|resets? in \d+\s*h\s*\d+\s*m/i;
+// Claude Code: "You've hit your limit", "You've reached your ...", "You're out of usage credits", "Your org is out of usage",
+// "Your usage allocation has been disabled". Codex: usageLimitExceeded (JSON-RPC -32603) e HTTP 429. Os dois ainda mandam
+// session_info_update com limit quota_exhausted | rate_limited (limiteDoUpdate).
+export const COTA = /quota reached|RESOURCE_EXHAUSTED|exceeded your (?:current )?quota|usage limit reached|resets? in \d+\s*h\s*\d+\s*m|You['’]ve (?:hit|reached) your|You['’]re out of usage credits|Your org is out of usage|Your usage allocation has been disabled|usageLimitExceeded|usage_limit_exceeded|(?:http|status)\W{0,3}429\b|too many requests/i;
+
+/** `session_info_update` com limite (Claude e Codex): { categoria: 'quota_exhausted'|'rate_limited' } ou null. */
+export function limiteDoUpdate(u) {
+  if (u?.sessionUpdate !== 'session_info_update') return null;
+  // Só campos estruturados: o texto do update (título, conteúdo) pode citar a palavra sem ser um limite.
+  const cat = u._meta?.limit?.category ?? (typeof u.limit === 'string' ? u.limit : u.limit?.category) ?? u.sessionInfo?.limit?.category ?? u._meta?.category ?? u.category;
+  return cat === 'quota_exhausted' || cat === 'rate_limited' ? { categoria: cat } : null;
+}
 
 /** "Resets in 1h17m43s" → milissegundos até o reset (null se o texto não diz). */
 export function resetDaCota(texto) {
@@ -150,11 +192,17 @@ export function limparForaDoAr(repo, motor, modelo) {
   });
 }
 
+/** Tamanho do lote paralelo de um papel: max_paralelo, limitado pelo teto de agentes do motor dele (limites.agentes_por_motor). */
+export function loteDoPapel(team, papel) {
+  const teto = tetoDoMotor(team, motorDe(team, papel));
+  return teto === Infinity ? team.max_paralelo : Math.max(1, Math.min(Number(team.max_paralelo) || teto, teto));
+}
+
 /** Motor reserva do time (team.json → motores.reserva), ou null. */
 export const motorReserva = (team) => (MOTORES.includes(team.motores?.reserva) ? team.motores.reserva : null);
 
 /** Níveis de esforço de raciocínio, do menor para o maior. */
-export const NIVEIS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const NIVEIS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 /** Níveis do orquestrador (claude --effort). */
 export const NIVEIS_ORQ = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -186,7 +234,9 @@ export function modeloDe(team, papel) {
   const motor = motorDe(team, papel);
   const cfg = normalizarModelos(team.modelos)[motor];
   const modelo = cfg[papel] || cfg.padrao;
-  const pedido = team.esforco?.[papel] || team.esforco?.padrao || null;
+  // Esforço do motor (modelos.<motor>.esforcos) vale mais que o global do time; sem nenhum, o padrão do motor (claude/codex: medium).
+  const porMotor = cfg.esforcos && typeof cfg.esforcos === 'object' ? cfg.esforcos : {};
+  const pedido = porMotor[papel] || team.esforco?.[papel] || porMotor.padrao || team.esforco?.padrao || ESFORCO_PADRAO[motor] || null;
   // Sem esforço explícito, cada id vale como está: no agy o formato antigo já traz o nível no fim ("...-medium").
   return { motor, modelo, reservas: cfg.reservas || [], esforco: NIVEIS.includes(pedido) ? pedido : null };
 }
@@ -205,8 +255,10 @@ export function opencodeBin() {
  * Como abrir o motor em modo ACP: comando, argumentos e ambiente.
  * OpenCode: sem --agent no ACP (a persona vai no prompt) e com permissões em "perguntar", para a política do hub decidir.
  */
-export function acpDe(motor, persona, servidor = null) {
+export function acpDe(motor, persona, servidor = null, { chavesApi = false } = {}) {
   const envAgente = { CI: 'true', npm_config_yes: 'true' };
+  // Claude Code e Codex: o adaptador ACP oficial, aberto por `node <pacote>/dist/index.js` (adaptadores.mjs). A persona vai no prompt.
+  if (MOTORES_ADAPTADOR.includes(motor)) return { cmd: comandoDoAdaptador(motor), args: [], env: { ...envAgente, ...envDoAdaptador(motor), ...envRemovidoDoAdaptador(chavesApi) } };
   if (motor === 'opencode') {
     // A SPEC e o resultado.json ficam no repo principal, fora do worktree: a política do hub libera só o que é do papel.
     const env = { ...envOpencodeTime(), ...envAgente };

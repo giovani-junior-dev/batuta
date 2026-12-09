@@ -11,16 +11,17 @@
 //   e o hub em posição de comando (lista de permitidos), sem envelope (-c, iex, crase, $(...), [Tipo]::...).
 // O dono usa o Estúdio (painel Freios) e o portal, por HTTP, ou o próprio terminal: hook só vale dentro da sessão do Claude.
 // Não é sandbox: barra o caminho óbvio, e o que escapar (um script que grava o arquivo) fica no registro de eventos.
-export const CHAVES_DO_DONO = ['protegidos', 'limites', 'fuso', 'autonomia', 'batedor', 'amostragem', 'resumo_diario'];
+import { normalizarShell } from '../hub/lib/shell-literal.mjs';
+import { donoNoHub, indirecaoNoHub } from './indirecao.mjs';
+export const CHAVES_DO_DONO = ['protegidos', 'limites', 'fuso', 'autonomia', 'batedor', 'amostragem', 'resumo_diario', 'e2e.conta', 'enxame'];
+// Chave com ponto = caminho dentro do team.json (e2e.conta: nomes de variável e o seed, que o hub roda).
+const valorDe = (obj, chave) => chave.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj);
 // O nome solto basta: `cd .agy-sdlc && rm pausa.json` não cita a pasta no mesmo trecho.
 const ARQ_FREIOS = /\b(pausa|parada|ausente)\.json\b/i;
 // Registro da origem das mudanças do team.json (D4): pelo nome também, com leitores liberados.
 const ARQ_ORIGEM = /team-origem/i;
 // Estado do hub na pasta da demanda (pipeline, checklist e teto da revisão, rubrica): pelo shell, só se lê.
 const ARQ_HUB_SPECS = /\b(pipeline|revisao)\.json\b|\brubrica-revisao\.md\b/i;
-// Código inline (node -e/--eval/-p, python -c...) e as libs do hub: importar retomar.mjs contornaria os freios.
-const INLINE_COD = /\b(node|nodejs|python[\d.]*|py|deno|bun)(\.exe)?\b[^;&|\n]*?\s(-e|-c|-p|--eval|--print|eval)\b/i;
-const LIB_HUB = /hub[\\/]+lib\b|agy-hub|retomar\.mjs|pipeline\.mjs|rodadas\.mjs/i;
 // Na pasta .agy-sdlc, nada destrutivo pelo shell (com ou sem glob): o hub e o dono mexem lá.
 // Verbos que apagam, movem, copiam ou gravam: os do shell e os do PowerShell 5.1, com os aliases (sc = Set-Content,
 // ac = Add-Content, ni = New-Item, rni = Rename-Item, mi = Move-Item, cpi = Copy-Item, rd/ri = Remove-Item,
@@ -254,7 +255,7 @@ export function chavesDoDonoMudadas(antes, depois) {
   const a = ler(antes) || {};
   const d = depois === null ? undefined : ler(depois);
   if (!d || typeof d !== 'object') return ['team.json ilegível'];
-  return CHAVES_DO_DONO.filter((k) => JSON.stringify(a[k] ?? null) !== JSON.stringify(d[k] ?? null));
+  return CHAVES_DO_DONO.filter((k) => JSON.stringify(valorDe(a, k) ?? null) !== JSON.stringify(valorDe(d, k) ?? null));
 }
 
 /** Palavras de um trecho de comando (aspas juntas). */
@@ -282,15 +283,6 @@ function pastaDaDemanda(cmd) {
 }
 
 const palavras = (s) => (s.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((p) => p.replace(/^["']|["']$/g, ''));
-
-/** Quantos argumentos posicionais seguem o subcomando, com a regra do hub: `--x valor` consome o valor. */
-function posicionais(tokens) {
-  let n = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i].startsWith('--')) { if (tokens[i + 1] && !tokens[i + 1].startsWith('--')) i++; } else n++;
-  }
-  return n;
-}
 
 /** Algum trecho põe variável de ambiente antes do comando (`VAR=x cmd`, `env VAR=x cmd`) ou atribui `$env:X`? */
 function comVariavel(comando) {
@@ -333,6 +325,8 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
   const verbos = verbosEmComando(cmd);
   const alvos = redirecionaPara(cmd);
   const entraNaPasta = trechos(fora).some((tr) => { const t = palavras(tr.trim()); return t.length > 1 && NAVEGA.has(t[0].toLowerCase()) && t.slice(1).some((x) => !x.startsWith('-') && citaAgy(x)); });
+  const indireto = indirecaoNoHub(cmd);
+  if (indireto) return indireto;
   if (ATRIBUI_HUB.test(cmd)) return 'HUB é o caminho do hub das instruções: não se redefine no shell. Escreva o comando do hub por extenso (node …/agy-hub.mjs).';
   if (ARQ_FREIOS.test(cmd)) return 'pausa.json, parada.json e ausente.json são do hub e do dono: leia com `HUB freios` ou `HUB ausente --status`; só o dono retoma (Estúdio → Freios).';
   // team-origem.json (D4) pelo nome, sem precisar citar a pasta (`find . -name ... -delete`, `gci -r ... | ri`,
@@ -342,7 +336,6 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
     const estranho = comandosEmPosicao(cmd).find((c) => !leitor(c) && !gitLeitor(c) && !ehHub(c));
     if (envelope || estranho || alvos.some((a) => ARQ_ORIGEM.test(a)) || comVariavel(cmd)) return 'team-origem.json é o registro do painel e do hub (de onde veio cada mudança de motor e modelo): pelo shell, só se lê (cat, type, Get-Content).';
   }
-  if (INLINE_COD.test(cmd) && (LIB_HUB.test(cmd) || LIB_HUB.test(cmd.replace(/["'`+\s]/g, '')))) return 'código inline (node -e/--eval/-p) com as libs do hub não passa: use o hub pela linha de comando (node …/agy-hub.mjs <cmd>). O que é do dono (teto de rodadas, freios) ele faz no Estúdio.';
   if (ARQ_HUB_SPECS.test(cmd) || ARQ_HUB_SPECS.test(cmd.replace(/["'`+\s]/g, ''))) {
     const envelope = ENVELOPES.find(([re]) => re.test(cmd));
     const estranho = comandosEmPosicao(cmd).find((c) => !leitor(c) && !gitLeitor(c) && !NAVEGA.has(c.nome) && !ehHub(c));
@@ -351,9 +344,12 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
   const pastaSpecs = pastaDaDemanda(cmd);
   if (pastaSpecs) return pastaSpecs;
   // As rotas do dono no Estúdio e no portal, e os arquivos com os tokens deles. A URL como o servidor a vê.
-  const rota = normalizarRota(cmd);
+  const rota0 = normalizarRota(cmd);
+  // Aspas no meio da URL (`/api/au'tonomia'`) o shell tira: a regra olha o texto cru e o sem aspas.
+  const rota = `${rota0}\n${normalizarShell(rota0)}`;
   if (/\/api\/freios\//i.test(rota) || /\b(estudio-servidor|portal)\.json\b/i.test(cmd)) return 'as rotas de freios e o token do Estúdio/portal são do dono (ele usa o painel Freios ou o portal no navegador).';
   if (/\/api\/time\b/i.test(rota)) return 'a rota /api/time é o painel Time do dono no Estúdio: mude motor, modelo e esforço no team.json (o hub avisa o dono) ou peça a ele.';
+  if (/\/api\/(autonomia|conta|e2e|token)\b/i.test(rota)) return 'as rotas de autonomia, da conta de teste e a troca do token do Estúdio são do dono (botões do painel ou o terminal dele). Leia com `HUB autonomia --status` e `HUB conta-e2e --status`.';
   if (/\/api\/(batedor|visao|intent)\b/i.test(rota)) return 'as rotas do batedor, da visão e dos intents no Estúdio são do dono (botões Batedor e Visão). Leia com `HUB batedor --status` e `HUB visao`.';
   // Caixa de entrada: Visto, Retomar e Descartar são botões do dono. O orquestrador retoma com `HUB retomar <slug>`.
   if (/\/api\/caixa\/(visto|retomar|descartar)\b/i.test(rota)) return 'as ações da caixa de entrada (Visto, Retomar, Descartar) são do dono, pelo Estúdio. Para retomar uma demanda use `HUB retomar <slug>`.';
@@ -405,22 +401,11 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
     return 'intent/ não se grava pelo shell: use Edit/Write. Intent com Origem/Sugestão só o dono aprova (Estúdio → Batedor → Aprovar).';
   }
   if (/team\.json/i.test(cmd) && (verbos.length || alvos.some((a) => /team\.json$/i.test(a)))) {
-    return 'o team.json não se grava pelo shell: protegidos, limites, fuso e autonomia são do dono (Estúdio → Freios); o resto, edite com Edit.';
+    return 'o team.json não se grava pelo shell: protegidos, limites, fuso, autonomia e e2e.conta são do dono (Estúdio → Freios); o resto, edite com Edit.';
   }
-  for (const trecho of cmd.split(/[;&|\n]+/)) {
-    if (!/agy-hub|\bHUB\b/.test(trecho)) continue;
-    const t = palavras(trecho);
-    const i = t.findIndex((p) => ['retomar', 'entregar', 'freios', 'autonomia', 'batedor', 'intent'].includes(p));
-    if (i < 0) continue;
-    const resto = t.slice(i + 1);
-    // F8: rodada à mão dispensa ativo, fila e intervalo: é do dono (botão Rodar batedor). A agendada confere tudo.
-    if (t[i] === 'intent' && resto.includes('--aprovar')) return '`intent --aprovar` é do dono: intent de fora dele (gatilho, revisão, batedor) só ele aprova, no Estúdio (Batedor → Aprovar) ou no terminal dele.';
-    if (t[i] === 'batedor' && resto.includes('--rodar') && !resto.includes('--agendado')) return '`batedor --rodar` à mão é do dono (Estúdio → Batedor → Rodar batedor). Você pode ver o estado com `batedor --status`; a rodada agendada (`--rodar --agendado`) só roda se o dono ligou o batedor.';
-    if (t[i] === 'retomar' && resto.some((p) => /^--dono\b/.test(p))) return '"retomar --dono" libera o teto de rodadas de revisão: é do dono (caixa de entrada do Estúdio → Retomar, ou o terminal dele). Mande a ele a checklist aberta e pare.';
-    if (t[i] === 'retomar' && posicionais(resto) === 0) return '`retomar` sem demanda tira a pausa e a parada geral: só o dono faz (Estúdio → Freios → Retomar, ou o terminal dele). Avise-o com o motivo.';
-    if (t[i] === 'freios' && resto.some((p) => /^--(limites|protegidos)\b/.test(p))) return 'limites e áreas protegidas são do dono: ele edita no Estúdio (Freios) ou no terminal dele.';
-    if (t[i] === 'autonomia' && resto.some((p) => /^--modo\b/.test(p))) return 'trocar o modo de autonomia é do dono: ele roda no terminal dele.';
-    if (t[i] === 'entregar' && resto.includes('--confirmado')) return '`entregar --confirmado` é do dono, em qualquer modo: peça a ele para usar Estúdio → Freios → Entregar como dono (ou o terminal dele) e deixe a pendência.';
-  }
-  return null;
+  return donoNoHub(cmd);
 }
+
+// As regras do dono casam também o texto como o shell o leria (`--se""ed`, `--con'f'irmado`, `--s\eed`): ver shell-literal.mjs
+// e indirecao.mjs (leitura por trechos: aspas, $(...), here-doc; a indireção e as operações do dono no hub).
+export { normalizarShell, indirecaoNoHub, donoNoHub };

@@ -48,7 +48,9 @@ export function validarObjeto(r, papel, opts = {}) {
   // A lente do enxame é papel "reviewer"; o papel vem como o hub chamou.
   if (typeof r.papel === 'string' && r.papel !== papel) return { ok: false, motivo: `papel ${r.papel} no lugar de ${papel}` };
   if (!['ok', 'bloqueado'].includes(r.status)) return { ok: false, motivo: 'campo status ausente ou invalido' };
-  if ((papel === 'reviewer' || papel === 'tester') && r.status === 'ok' && !['aprovado', 'reprovado'].includes(r.veredito)) {
+  // E4: o gerente da fase dá veredito como o reviewer; a sessão de vigia, de conflito ou de correção (`vigia: true`) só reporta.
+  const comVeredito = papel === 'reviewer' || papel === 'tester' || (papel === 'gerente' && r.vigia !== true && r.modo !== 'conflito' && r.modo !== 'correcao');
+  if (comVeredito && r.status === 'ok' && !['aprovado', 'reprovado'].includes(r.veredito)) {
     return { ok: false, motivo: 'campo veredito ausente ou invalido' };
   }
   // Com plano.html: sem item para algum A do plano, o resultado volta ao agente (pelo canal: "resultado recusado").

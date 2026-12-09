@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { ehSpecAprovada, foraDeDocs, git, head } from './git.mjs';
 import { PROTEGIDAS } from './ausente.mjs';
 import { raizWorktrees } from './worktrees.mjs';
+import { exigirDono } from './dono-sessao.mjs';
 import { mascarar } from './mascarar.mjs';
 import { arqRubrica } from './rodadas.mjs';
 import { traduzirErroGit } from './erros-git.mjs';
@@ -44,11 +45,13 @@ export const TOCA_PROTEGIDO = 'toca área protegida: só o dono entrega';
  * em vigor; `parada`: parada geral (dreno, imediata ou parado). Os três só o dono passa.
  */
 export function gates(p, { base, ausente, confirmado, plano = false, commits = null, protegidos = [], pausa = null, parada = null }) {
+  if (confirmado) exigirDono('entregar com --confirmado');
   const falhas = [];
   if (p.estado !== 'concluido') falhas.push(`demanda não está concluída (estado: ${p.estado})`);
   if (p.entrega) falhas.push(`já entregue em ${p.entrega.quando} (${p.entrega.via})`);
   const passou = (e) => p.historico.some((h) => h.estagio === e && h.resultado === 'pass');
-  for (const e of p.estagios) if (!passou(e)) falhas.push(`estágio ${e} sem aprovação no histórico`);
+  // Na mãe do enxame o build das fases é o estágio `enxame`; o `build` dela só roda na volta de uma reprovação.
+  for (const e of p.estagios) if (!passou(e) && !(e === 'build' && p.adw === 'enxame' && passou('enxame'))) falhas.push(`estágio ${e} sem aprovação no histórico`);
   // Depois do último build, toda revisão tem de ter passado de novo (nada mudou depois de revisado).
   if (p.estagios.includes('review') && !revisaoValida(p)) falhas.push('não há revisão aprovada depois do último build');
   // A ponta da branch tem de ser o commit revisado e aprovado.
