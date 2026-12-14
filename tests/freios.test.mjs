@@ -539,6 +539,34 @@ test('verify falhou na base depois do merge: alerta, pausa das entregas automát
   assert.ok(git(p.repo, 'log', '--oneline', 'dev').includes('todo'), 'o merge não foi desfeito pelo hub');
 });
 
+test('verify da base com sinais de carga só em teste que a demanda não tocou: reexecuta e, de novo com carga, é infra (sem pausa nem intent)', { timeout: 240000 }, () => {
+  const p = projeto();
+  p.concluir();
+  p.hub('ausente');
+  // Só no worktree do verify da base: vitest do apps/crm estourando o tempo (crm-farma); a demanda mexeu em arquivo-dev-*.txt.
+  const script = join(mkdtempSync(join(tmpdir(), 'agy-freios-carga-')), 'verify.mjs');
+  writeFileSync(script, `if (process.cwd().includes('_verify-base-')) {
+  console.log(' FAIL  src/pages/ConfigBulas.test.tsx > ConfigBulas > lista');
+  console.log('Error: Test timed out in 5000ms.');
+  console.log('Error: [vitest-worker]: Timeout calling "onTaskUpdate"');
+  process.exit(1);
+}
+`);
+  p.time({ verify: { cmd: `node "${script}"`, timeout_s: 60 } });
+  const r = p.hub('entregar', 'todo');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.entrega.verify_base, 'infra', JSON.stringify(r));
+  assert.match(r.aviso, /carga/);
+  assert.equal(lerPausa(p.repo), null, 'as entregas automáticas seguem');
+  assert.ok(!existsSync(join(p.repo, 'intent', 'corrigir-dev-depois-de-todo.md')), 'sem intent de correção');
+  const ev = p.eventos();
+  assert.equal(ev.filter((e) => e.tipo === 'verify' && e.estagio === 'base').length, 2, 'rodou duas vezes');
+  assert.ok(ev.some((e) => e.tipo === 'verify' && e.estagio === 'base' && e.reexecucao === true));
+  assert.ok(ev.some((e) => e.tipo === 'verify_infra' && e.estagio === 'base'));
+  const al = lerJsonl(join(p.repo, '.agy-sdlc', 'alertas.jsonl'));
+  assert.ok(al.some((a) => a.codigo === 'verify_base_infra') && !al.some((a) => a.codigo === 'verify_base'), JSON.stringify(al));
+});
+
 test('init: avisa a sobreposição com demanda aberta e marca a SPEC que lista arquivo protegido', { timeout: 120000 }, () => {
   const tabela = (...linhas) => `# SPEC\nStatus: approved\n\n## Arquivos e donos\n| Arquivo | Dono | Conteúdo |\n|---|---|---|\n${linhas.map((l) => `| ${l} | dev-1 | x |`).join('\n')}\n\n## Contrato\n| nada | x |\n`;
   assert.deepEqual(arquivosDaSpec(tabela('`src/a.js`', 'src/b.js')), ['src/a.js', 'src/b.js']);

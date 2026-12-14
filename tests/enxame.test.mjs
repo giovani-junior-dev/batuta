@@ -264,7 +264,7 @@ test('A11: o modelo do Estúdio esconde a fase e lista as fases da mãe; o grafo
   const g = grafoDemanda(t.repo, 'grande');
   assert.deepEqual(g.fases.map((f) => f.id), ['a', 'b']);
   const nos = g.nos.filter((n) => n.grupo);
-  assert.deepEqual(nos.map((n) => n.id).sort(), ['a/dev-1', 'b/dev-1'], 'só nasce card de quem tem sessão (run); o resto é fila');
+  assert.deepEqual(nos.map((n) => n.id).sort(), ['a/dev-1', 'a/dev-2', 'a/gerente', 'b/dev-1'], 'fase aberta mostra o grupo todo (sem sessão: na fila); a integrada, só quem teve sessão');
 });
 
 test('E4 volta da mãe: gapsDaMae marca a fase dona do arquivo apontado no gap', () => {

@@ -22,8 +22,9 @@ import { podeReaproveitar, verifyComReuso } from './lib/verify-reuso.mjs';
 import { gerarCronograma } from './lib/cronograma.mjs';
 import { agora, lerJson, lerJsonl, saida, slugValido } from './lib/util.mjs';
 import { apagarAusente, assinatura, gravarAusente, horaDeRetomar, gravarAutonomia, lerAusente, lerAutonomia, lerTrava, modoAutonomia, pendencias, specAprovada } from './lib/ausente.mjs';
-import { atualizarComBase, commitsDaBranch, faltaRevisar, gates, mergear, pontaDe, SEM_REVISAO, TOCA_PROTEGIDO } from './lib/entrega.mjs';
+import { arquivosDaEntrega, atualizarComBase, commitsDaBranch, faltaRevisar, gates, mergear, pontaDe, SEM_REVISAO, TOCA_PROTEGIDO } from './lib/entrega.mjs';
 import { conferirPulados } from './lib/rota.mjs';
+import { jaNaBase, marcarJaNaBase, registrarEntregaFora, registrarJaNaBase } from './lib/entregue-fora.mjs';
 import { limparWorktrees, prepararWorktree } from './lib/worktrees.mjs';
 import { exigirDono } from './lib/dono-sessao.mjs';
 import { alertar, listarAlertas } from './lib/alertas.mjs';
@@ -229,7 +230,7 @@ const comandos = {
     if (!existeBranch(repo, base)) throw new Error(`branch base "${base}" não existe (pr_base do team.json)`);
     const branch = `feat/${slug}`;
     garantirWorktree(repo, c.integracao, branch, base);
-    const prep = prepararWorktree(repo, c.integracao, team);
+    const prep = await prepararWorktree(repo, c.integracao, team);
     if (!prep.ok) throw new Error(prep.erro);
     // A SPEC e as tarefas entram na branch da demanda: o histórico do plano fica no repo.
     const { cpSync, mkdirSync } = await import('node:fs');
@@ -240,7 +241,8 @@ const comandos = {
     if (adw === 'enxame') cpSync(join(repo, 'specs', slug, 'fases'), join(destSpec, 'fases'), { recursive: true }); // as tarefas de cada fase também ficam no histórico
     const intentArq = join(repo, 'intent', `${slug}.md`);
     if (existsSync(intentArq)) { mkdirSync(join(c.integracao, 'intent'), { recursive: true }); cpSync(intentArq, join(c.integracao, 'intent', `${slug}.md`)); }
-    commitar(c.integracao, `docs(${slug}): intent, SPEC e tarefas aprovadas`);
+    // Só o plano: o preparo pode ter regravado arquivo rastreado (config de ferramenta, lock) e isso não é de ninguém.
+    commitar(c.integracao, `docs(${slug}): intent, SPEC e tarefas aprovadas`, { permitidos: (f) => { const n = f.replace(/\\/g, '/'); return n.startsWith(`specs/${slug}/`) || n === `intent/${slug}.md`; } });
     // R3: demanda que segue uma concluída há pouco é rodada de ajustes; da 2ª em série, o dono é avisado (não barra).
     const { seguimentoDe, SERIE_ALERTA, textoSerie } = await import('./lib/serie.mjs');
     const seg = seguimentoDe(repo, slug, team);
@@ -395,7 +397,12 @@ const comandos = {
     }
     if (flags.dono) exigirDono('`retomar --dono`');
     const slug = exigirSlug(pos[0]);
-    saida({ ok: true, ...retomarDemanda(repo, slug, { maisTentativas: Number(flags['mais-tentativas']) || 0, motivo: flags.motivo || '', dono: !!flags.dono }) });
+    try {
+      saida({ ok: true, ...retomarDemanda(repo, slug, { maisTentativas: Number(flags['mais-tentativas']) || 0, motivo: flags.motivo || '', dono: !!flags.dono }) });
+    } catch (e) {
+      if (e.codigo !== 'conflito_base') throw e;
+      saida({ ok: false, slug, codigo: e.codigo, erro: e.message, conflitos: e.conflitos }, 1); // a base não junta: continua parada
+    }
   },
 
   async saude() {
@@ -449,6 +456,7 @@ const comandos = {
 
   async status() {
     const repo = repoAdotado();
+    registrarJaNaBase(repo);
     if (pos[0]) return saida({ ok: true, pipeline: lerPipeline(repo, exigirSlug(pos[0])) });
     const { readdirSync } = await import('node:fs');
     const dir = join(repo, 'specs');
@@ -632,6 +640,7 @@ const comandos = {
   //   ausente --status                                       mostra o estado
   async ausente() {
     const repo = repoAdotado();
+    registrarJaNaBase(repo);
     const atual = lerAusente(repo);
     if (flags.status) return saida({ ok: true, ausente: atual, pendencias: atual ? pendencias(repo, atual) : [] });
     if (flags.parar) {
@@ -664,6 +673,7 @@ const comandos = {
       const { gravarModoAutonomia } = await import('./lib/autonomia.mjs');
       return saida({ ok: true, autonomia: gravarModoAutonomia(repo, flags.modo, team) });
     }
+    registrarJaNaBase(repo);
     const a = lerAutonomia(repo);
     if (flags.parar) {
       a.parado = { quando: agora(), motivo: String(flags.motivo || 'sem motivo') };
@@ -688,6 +698,8 @@ const comandos = {
 
   // Merge da demanda concluída na base, depois dos gates (estágios aprovados, revisão depois do último build,
   // autorização). Com GitHub: PR + merge da PR; sem remote: merge local --no-ff.
+  //   entregar <slug> --fora <ref> --motivo "..." [--confirmado]: o trabalho já entrou por outro caminho (branch, commit
+  //   ou PR #N que contém a ponta da branch); o hub confere e só registra a entrega, sem merge.
   async entregar() {
     if (flags.confirmado) exigirDono('`entregar --confirmado`');
     const repo = repoAdotado();
@@ -696,8 +708,19 @@ const comandos = {
     const ausente = lerAusente(repo);
     const c = caminhos(repo, slug);
     lerPipeline(repo, slug);
+    if (flags.fora === true) throw new Error('entregar --fora: falta a ref que contém o trabalho (branch, commit ou PR #N)');
     const solta = trava(repo, slug);
     try {
+      if (flags.fora !== undefined) {
+        const entrega = registrarEntregaFora(repo, slug, { ref: String(flags.fora), motivo: flags.motivo === true ? '' : flags.motivo, confirmado: !!flags.confirmado, team });
+        return saida({ ok: true, slug, entrega });
+      }
+      // O código já está na base (PR do projeto, merge à mão): registra em vez de refazer o merge.
+      const naBase = jaNaBase(repo, lerPipeline(repo, slug), team);
+      if (naBase) {
+        const entrega = marcarJaNaBase(repo, slug, naBase);
+        return saida({ ok: true, slug, entrega, aviso: `o código de ${slug} já estava em ${naBase.ref}: entrega registrada, nenhum merge feito` });
+      }
       const p = lerPipeline(repo, slug);
       const base = p.base || team.pr_base;
       const plano = modoAutonomia(team) !== 'manual' && specAprovada(repo, slug);
@@ -778,8 +801,8 @@ const comandos = {
           } else {
           // Juntas, as mudanças quebram: volta ao build com o erro, sem perder a demanda.
           p.estado = 'rodando'; p.estagio = 'build'; p.tentativa_build++;
-           const gap = descricaoGapVerify(falhasVerify, team.verify.cmd, s.saida);
-           p.gaps_pendentes = [{ dono: '*', origem: 'entrega', descricao: gap.descricao, ...(falhasVerify.length ? { falhas: gap.falhas } : {}) }];
+           const gap = descricaoGapVerify(falhasVerify, team.verify.cmd, s.saida, { log: s.log, completa: s.completa });
+           p.gaps_pendentes = [{ dono: '*', origem: 'entrega', descricao: gap.descricao, ...(gap.evidencia ? { evidencia: gap.evidencia, arquivo: gap.arquivo } : {}), ...(falhasVerify.length ? { falhas: gap.falhas } : {}) }];
           p.atualizado = agora();
           writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
           evento(repo, { slug, tipo: 'estado', estado: 'rodando', motivo: 'entrega: verify falhou com a base atualizada; de volta ao build' });
@@ -788,16 +811,19 @@ const comandos = {
         }
       }
       if (pontaDe(repo, p) !== conferido) return await devolver([mudou]);
+      // O que a demanda mudou, antes do merge (depois, base...ponta fica vazio): o verify da base usa para a regra de carga.
+      const tocados = arquivosDaEntrega(repo, base, conferido);
       const r = mergear(repo, p, base, conferido);
       delete p.espera_dono;
       p.entrega = { ...(p.entrega || {}), quando: agora(), via: r.via, pr: r.pr, commit: r.commit, base, por: flags.confirmado ? 'dono' : ausente?.merge ? 'modo ausente' : 'plano aprovado', ...(protegidos?.length ? { protegidos: protegidos.slice(0, 20) } : {}) };
       p.atualizado = agora();
       writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
       evento(repo, { slug, tipo: 'entregue', ...p.entrega });
-      // Depois do merge, o verify na base: falhou → alerta, pausa das entregas automáticas e intent de correção.
-      const vb = verificarBase(repo, { slug, base, team, verifyOk: p.verify_ok, verificar: (wt) => { const v = rodarVerify(wt, team.verify, join(c.runs, 'verify-base.log')); eventoVerify(repo, slug, 'base', v); return v; } });
+      // Depois do merge, o verify na base: falhou → alerta, pausa das entregas automáticas e intent de correção. Falha com
+      // sinais de carga só em testes que a demanda não tocou roda de novo; de novo com carga é infra (aviso, sem pausa).
+      const vb = verificarBase(repo, { slug, base, team, verifyOk: p.verify_ok, tocados, verificar: (wt, o = {}) => { const v = rodarVerify(wt, team.verify, join(c.runs, o.reexecucao ? 'verify-base-reexec.log' : 'verify-base.log')); eventoVerify(repo, slug, 'base', v, o.reexecucao ? { reexecucao: true } : {}); return v; } });
       if (vb.status !== 'sem_verify') { p.entrega.verify_base = vb.status; writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n'); }
-      saida({ ok: true, slug, entrega: p.entrega, ...(['fail', 'timeout'].includes(vb.status) ? { aviso: `o verify falhou em ${base} depois do merge: entregas automáticas pausadas; intent de correção em rascunho (intent/${vb.intent}.md). Reverter fica com o dono` } : vb.status === 'erro' ? { aviso: `não consegui rodar o verify em ${base} depois do merge: ${vb.motivo}` } : {}) });
+      saida({ ok: true, slug, entrega: p.entrega, ...(['fail', 'timeout'].includes(vb.status) ? { aviso: `o verify falhou em ${base} depois do merge: entregas automáticas pausadas; intent de correção em rascunho (intent/${vb.intent}.md). Reverter fica com o dono` } : vb.status === 'erro' ? { aviso: `não consegui rodar o verify em ${base} depois do merge: ${vb.motivo}` } : vb.status === 'infra' ? { aviso: `${vb.motivo}; entregas seguem, sem pausa nem intent de correção` } : vb.instavel ? { aviso: `verify em ${base} instável (carga): passou na reexecução` } : {}) });
     } finally { solta(); }
   },
 
@@ -1017,7 +1043,8 @@ const comandos = {
     // Sessões que ficaram sem fim (o hub foi morto antes de gravar) não podem contar horas para sempre.
     fecharSessoes(repo, slug);
     const p = lerPipeline(repo, slug);
-    if (p.estado === 'rodando') {
+    // aguardando_infra também: senão a retomada automática de infra religa por cima da parada.
+    if (p.estado === 'rodando' || p.estado === 'aguardando_infra') {
       p.estado = 'bloqueado'; p.motivo = `parado: ${motivo}`; p.atualizado = agora();
       writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
     }

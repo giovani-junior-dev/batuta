@@ -433,6 +433,19 @@ body::before { display: none; }
 .time-tabela select:disabled { color: var(--mut); opacity: .8; }
 .time-tabela select { width: 100%; height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--borda-forte); background: #141a22; color: var(--texto); font: inherit; }
 .time-tabela select:focus-visible { outline: 2px solid var(--destaque); outline-offset: 1px; }
+/* Blocos Tetos por motor, Enxame e Autonomia: o mesmo padrão do bloco Revisão (mod/revisao.css). Uma linha por campo: nome à
+   esquerda, campo escuro de largura fixa à direita (alinhado à borda dos selects da tabela). Ajuda embaixo, largura toda. */
+.time-tetos-bloco { display: grid; gap: 10px; margin: 0; padding: 12px 14px; border: 1px solid var(--borda); border-radius: 10px; min-width: 0; }
+.time-tetos-bloco legend { padding: 0 6px; font-size: 13px; color: var(--texto-2); }
+.time-tetos-bloco .campo-ajuda { max-width: none; }
+.time-tetos { display: grid; gap: 8px; }
+.time-teto { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; font-size: 13px; color: var(--texto-2); }
+.time-teto input, .time-teto select { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--borda-forte); background: #141a22; color: var(--texto); font: inherit; color-scheme: dark; flex: none; }
+.time-teto input { width: 110px; text-align: right; font-variant-numeric: tabular-nums; }
+.time-teto select { min-width: 180px; }
+.time-teto input::placeholder { color: var(--apagado); font-style: italic; opacity: 1; }
+.time-teto input:focus-visible, .time-teto select:focus-visible { outline: 2px solid var(--destaque); outline-offset: 1px; }
+.time-teto input:user-invalid { border-color: #7a2a26; }
 .time-dialogo footer { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-width: 520px) { .time-tabela th:first-child, .time-tabela .time-papel { white-space: normal; } }
 .ausente-botao:focus-visible { outline: 2px solid var(--destaque); outline-offset: 2px; }
@@ -633,3 +646,32 @@ body::before { display: none; }
 .modal-descartar .modal-sim { color: #ffb4ab; border-color: #7a2e2a; }
 /* Item aberto pela caixa de entrada, destacado no diálogo de destino */
 .caixa-alvo { outline: 2px solid var(--laranja); outline-offset: 3px; border-radius: 8px; }
+
+/* Enxame: cada fase é uma moldura (nome, estado, dependências) com o gerente como líder e os devs dentro; cor própria. */
+:root { --enxame: #b58cf0; --enxame-claro: #d4bcfa; --enxame-fundo: rgba(181, 140, 240, .07); --enxame-fio: rgba(181, 140, 240, .55); }
+#molduras { position: absolute; inset: 0; pointer-events: none; }
+.moldura-fase { position: absolute; border: 1px solid rgba(181, 140, 240, .4); border-radius: 14px; background: var(--enxame-fundo); }
+.moldura-fase.e-rodando { border-color: var(--enxame); box-shadow: 0 0 0 4px rgba(181, 140, 240, .08); }
+.moldura-fase.e-integrada { border-color: rgba(63, 185, 80, .45); background: rgba(63, 185, 80, .04); }
+.moldura-fase.e-bloqueada { border-color: #7a2a26; }
+.moldura-fase.e-pendente { border-style: dashed; }
+.mf-cabeca { position: absolute; left: 14px; top: 10px; right: 14px; display: flex; align-items: center; gap: 10px; white-space: nowrap; overflow: hidden; font-size: 12px; color: var(--mut); }
+.mf-fase { font-weight: 700; font-size: 13px; letter-spacing: .02em; color: var(--enxame-claro); }
+.mf-estado { padding: 2px 8px; border-radius: 999px; font-weight: 600; font-size: 11px; background: rgba(181, 140, 240, .14); color: var(--enxame-claro); }
+.e-integrada .mf-estado, .e-pronta .mf-estado { background: rgba(63, 185, 80, .14); color: var(--verde); }
+.e-bloqueada .mf-estado { background: rgba(248, 81, 73, .14); color: #ff8a80; }
+.e-pendente .mf-estado { background: rgba(255, 255, 255, .06); color: var(--mut); }
+.mf-dep, .mf-devs { overflow: hidden; text-overflow: ellipsis; }
+.mf-devs { margin-left: auto; color: var(--apagado); }
+.card.enxame { border-top: 2px solid rgba(181, 140, 240, .55); }
+.card.lider { border-color: var(--enxame); box-shadow: 0 0 0 3px rgba(181, 140, 240, .16), 0 8px 20px rgba(0, 0, 0, .4); }
+.card.lider .topo-card { background: linear-gradient(90deg, rgba(181, 140, 240, .16), #131820 60%); }
+.card.lider.selecionado { border-color: var(--enxame-claro); }
+.card .tag-lider { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #160c26; background: var(--enxame); }
+.card.preparando { opacity: .9; }
+.time-enxame-avisos { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 12px; line-height: 1.45; }
+.time-enxame-avisos:empty { display: none; }
+.time-enxame-avisos .aviso { color: var(--laranja-claro); }
+.time-enxame-avisos .erro { color: #ff8a80; }
+.fios path.enxame { stroke-dasharray: 4 6; }
+.fios path.enxame.ativo { stroke-dasharray: 2 10; }

@@ -3,9 +3,10 @@ import { existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { AcpClient, mcpCanal, mcpServer } from './acp.mjs';
 import { decidir } from './policy.mjs';
+import { criarAvisosDeNegacao } from './aviso-negacao.mjs';
 import { agora, anexarJsonl, gravarJson, gravarTexto, lerJson, lerJsonl } from './util.mjs';
 import { alertar } from './alertas.mjs';
-import { ARQ_SERVIDOR_OC, COTA, MOTORES_ADAPTADOR, acpDe, avisoDeCota, limiteDoUpdate, resetDaCota, ajustarEsforco, niveisAgy, separarSufixoAgy, textoPersona } from './motores.mjs';
+import { ARQ_SERVIDOR_OC, COTA, MOTORES_ADAPTADOR, ehErroAuth, mensagemQueda, acpDe, avisoDeCota, limiteDoUpdate, resetDaCota, ajustarEsforco, niveisAgy, separarSufixoAgy, textoPersona } from './motores.mjs';
 import { SESSAO_ACP } from './adaptadores.mjs';
 import { randomBytes } from 'node:crypto';
 import { mascarar } from './mascarar.mjs';
@@ -82,6 +83,8 @@ async function rodarSessao(o, abertos, info) {
   const ESPERA_API = (process.env.AGY_SDLC_ESPERA_API || '10,30,60').split(',').map(Number);
   let tentativasApi = 0;
 
+  const avisosNegacao = []; // explicações de negação do turno, ainda não entregues ao agente
+  const avisoDeNegacao = criarAvisosDeNegacao(); // uma explicação por regra por execução
   const abrir = () => {
     let servidor = null;
     if (motor === 'opencode' && process.env.AGY_SDLC_OC_SERVIDOR !== '0') {
@@ -97,6 +100,11 @@ async function rodarSessao(o, abertos, info) {
         sessao.permissoes[d.decisao]++;
         anexarJsonl(eventos, { tipo: 'permissao', ferramenta: d.ferramenta, alvo: d.alvo, decisao: d.decisao, regra: d.regra });
         if (d.decisao === 'negar' && sessao.permissoes.negar === 3) alertar(runDir, 'permissao', `3 pedidos negados; o último: ${d.ferramenta} ${String(d.alvo).slice(0, 200)} (${d.regra})`);
+        if (d.decisao === 'negar') {
+          // A recusa do ACP não leva texto: a explicação chega como orientação no próximo turno (mesma fila das mensagens do orquestrador).
+          const aviso = avisoDeNegacao(d, ctx, { resultado: resultadoArq });
+          if (aviso) { avisosNegacao.push(aviso); anexarJsonl(eventos, { tipo: 'negacao_explicada', regra: d.regra }); }
+        }
         ultimoEvento = Date.now();
         return d.optionId ? { optionId: d.optionId } : null;
       },
@@ -336,11 +344,18 @@ async function rodarSessao(o, abertos, info) {
     if (morreu && cliente.vivo && COTA.test(morreu)) { textoTurno += `\n${morreu}`; morreu = null; }
 
     if (morreu || !cliente.vivo) {
+      // Token vencido / sem login: relançar não resolve; o dono refaz o login do motor deste papel.
+      if (morreu && ehErroAuth(morreu)) {
+        anexarJsonl(eventos, { tipo: 'erro', fase: 'auth', motor, modelo: o.modelo || null, erro: morreu });
+        await alertar(runDir, 'auth', mensagemQueda(motor, o.modelo, morreu));
+        fechar({ erro: 'auth' });
+        return { ok: false, fase: 'auth', erro: mensagemQueda(motor, o.modelo, morreu), sessionId: sessao.sessionId };
+      }
       if (sessao.relancamentos >= wd.relancamentos) {
         anexarJsonl(eventos, { tipo: 'erro', fase: 'processo', erro: morreu || 'processo morreu', stderr: cliente.stderr.slice(-800) });
         await alertar(runDir, 'caiu_teto', `${morreu || 'processo morreu'}; já relançado ${sessao.relancamentos} vez(es)`);
         fechar({ erro: 'processo_morreu' });
-        return { ok: false, erro: `agy caiu e passou do teto de relancamentos: ${morreu}`, sessionId: sessao.sessionId };
+        return { ok: false, erro: mensagemQueda(motor, o.modelo, morreu), sessionId: sessao.sessionId };
       }
       sessao.relancamentos++;
       anexarJsonl(eventos, { tipo: 'relancado', motivo: morreu || 'processo morreu', n: sessao.relancamentos });
@@ -378,6 +393,15 @@ async function rodarSessao(o, abertos, info) {
         ? `Orientação do orquestrador (prioridade sobre o que você estava fazendo):\n${msgs.map((m) => `- ${m}`).join('\n')}\n\nContinue a MESMA tarefa considerando isso, sem refazer o que já está pronto. ${LEMBRETE_ENTREGA}`
         : `Continue a tarefa agora, sem refazer o que já fez. ${LEMBRETE_ENTREGA}`;
       continue;
+    }
+
+    // Negação explicada: só vale se o agente terminou sem entregar (quem já entregou não precisa de outro turno).
+    if (avisosNegacao.length) {
+      const msgs = avisosNegacao.splice(0);
+      if (!entregaDoRun({ runDir, papel, token, texto: textoFinal }).ok) {
+        proximoPrompt = `Pedido negado pela política do hub:\n${msgs.map((m) => `- ${m}`).join('\n')}\n\nContinue a MESMA tarefa por um caminho permitido, sem refazer o que já está pronto. ${LEMBRETE_ENTREGA}`;
+        continue;
+      }
     }
 
     if (travou || stop === 'cancelled') {

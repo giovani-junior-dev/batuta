@@ -70,6 +70,25 @@ test('parar: encerra o estágio em andamento e a demanda fica pronta para retoma
   assert.equal(r.estado, 'rodando');
 });
 
+test('parar: demanda em aguardando_infra vira bloqueado e a retomada de infra não a religa', { timeout: 60000 }, async () => {
+  const { repo, hub } = projeto({});
+  hub('init', 'x');
+  const arq = join(repo, 'specs', 'x', 'pipeline.json');
+  const p0 = JSON.parse(readFileSync(arq, 'utf8'));
+  p0.estado = 'aguardando_infra';
+  p0.infra = { tipo: 'infra', motivo: 'motor fora', estagio: 'build', tentativas: 0, proxima: new Date(0).toISOString() };
+  writeFileSync(arq, JSON.stringify(p0));
+  const r = hub('parar', 'x', '--motivo', 'ordem do dono');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.estado, 'bloqueado');
+  const { retomarInfra } = await import('../plugin/hub/lib/retomar-infra.mjs');
+  const chamadas = [];
+  const res = await retomarInfra(repo, 'x', { agora: Date.now(), stage: (...a) => chamadas.push(a) });
+  assert.deepEqual(res.retomadas, []);
+  assert.equal(chamadas.length, 0);
+  assert.equal(JSON.parse(readFileSync(arq, 'utf8')).estado, 'bloqueado');
+});
+
 test('Estúdio: recebe o alerta e mostra na tela (SSE)', { timeout: 60000 }, async () => {
   const { repo, hub } = projeto({});
   hub('init', 'x');

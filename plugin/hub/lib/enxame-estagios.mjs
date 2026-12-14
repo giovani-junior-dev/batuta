@@ -5,17 +5,18 @@
 // (vigia do gerente em paralelo ao build, revisão do gerente, merge na mãe) e devolve `pass` quando todas entraram na mãe.
 // Idempotente: fase integrada não repete; fase que já estava em curso (processo reiniciado) é retomada.
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agora, gravarJson, lerJson } from './util.mjs';
 import { arqPipeline, criarPipeline, evento, lerPipeline, transicionar } from './pipeline.mjs';
 import { commitar, garantirWorktree, git, head, integrar } from './git.mjs';
-import { prepararWorktree } from './worktrees.mjs';
+import { prepararWorktree, sujosDoPreparo } from './worktrees.mjs';
 import { modeloDe } from './motores.mjs';
 import { promptGerente } from './prompts.mjs';
 import { falhasDe, mascararGap } from './revisao.mjs';
 import { gapGenerico } from './rodadas.mjs';
 import { maxAgentes, usoDoProjeto } from './vagas.mjs';
+import { descricaoGapVerify, extrairFalhas, falhasDoLog } from './verify-falhas.mjs';
 import { abortarMerge, absorver, antesDoMerge, concluirMerge, conferirEdicaoDoGerente, configEnxame, custoDaFase, estadoDaFase, fasesDe, fasesProntasParaAbrir, lerFases, pastaDaFase, slugDaFase, tarefasDaFase, validarFases } from './enxame.mjs';
 
 const HUB = fileURLToPath(new URL('../agy-hub.mjs', import.meta.url));
@@ -48,7 +49,7 @@ export function estagiosDoEnxame(d) {
 
   // ------------------------------------------------------------ abrir a fase
   /** Cria a sub-demanda da fase (SPEC, tarefas, branch, worktree, pipeline). Idempotente. */
-  function abrirFase(repo, team, mae, f, custo) {
+  async function abrirFase(repo, team, mae, f, custo) {
     const slug = slugDaFase(mae, f.id);
     if (existsSync(arqPipeline(repo, slug))) return lerPipeline(repo, slug);
     const cF = caminhos(repo, slug);
@@ -59,13 +60,14 @@ export function estagiosDoEnxame(d) {
     writeFileSync(cF.spec, lerTexto(cM.spec) + escopo);
     for (const t of tarefas) writeFileSync(join(cF.tarefasDir, `dev-${t.n}.md`), t.texto);
     garantirWorktree(repo, cF.integracao, `feat/${slug}`, `feat/${mae}`);
-    const prep = prepararWorktree(repo, cF.integracao, team);
+    const prep = await prepararWorktree(repo, cF.integracao, team);
     if (!prep.ok) throw new Error(`infra: ${prep.erro}`);
     const dest = join(cF.integracao, 'specs', slug);
     mkdirSync(dest, { recursive: true });
     cpSync(cF.spec, join(dest, 'SPEC.md'));
     cpSync(cF.tarefasDir, join(dest, 'tarefas'), { recursive: true });
-    commitar(cF.integracao, `docs(${slug}): SPEC e tarefas da fase`);
+    // Só a SPEC e as tarefas: o preparo pode ter mexido em arquivo rastreado (config de ferramenta, lock) e isso não é da fase.
+    commitar(cF.integracao, `docs(${slug}): SPEC e tarefas da fase`, { permitidos: (f) => f.replace(/\\/g, '/').startsWith(`specs/${slug}/`) });
     const p = criarPipeline(repo, slug, 'fase', `feat/${mae}`, { fase_de: mae, fase_id: f.id, depende_de: f.depende_de, commit_inicial: head(cF.integracao), enxame_lote: custo?.lote || 1 });
     evento(repo, { slug: mae, tipo: 'fase_enxame', fase_id: f.id, estado: 'aberta', devs: tarefas.length });
     return p;
@@ -82,7 +84,7 @@ export function estagiosDoEnxame(d) {
     const { repo, team, mae } = ctx;
     const c = caminhos(repo, ps.slug);
     return {
-      papel: 'gerente', nome: 'gerente', cwd: c.integracao, runDir, ptyId: `${ps.slug}.${modo}.gerente`, soAcp: true,
+      papel: 'gerente', nome: 'gerente', cwd: c.integracao, runDir, ptyId: `${ps.slug}.${basename(dirname(runDir))}.gerente`, exigePolitica: true, // id do card (slug.run.agente); a regra do gerente só vale pela política do hub (ACP ou ponte de hooks)
       prompt: promptGerente({ modo, mae, fase: f.id, slug: ps.slug, wt: c.integracao, spec: c.spec, base: ps.base, tarefas, resultado: join(runDir, 'resultado.json'), hub: HUB, repo, extra }),
       permissoes: { ...d.permBase(repo, team), escrita: [runDir, ...escrita], mcp: team.mcp?.gerente || [], gerente: { mae, fase: f.id, repo, raiz: c.integracao, modo, arquivos: f.arquivos, compartilhados: f.compartilhados, ...(conflitos ? { conflitos } : {}) } },
       watchdog: { ...team.watchdog, max_min: Math.max(Number(team.watchdog?.max_min) || 90, ctx.cfg.gerente_max_min) },
@@ -122,7 +124,30 @@ export function estagiosDoEnxame(d) {
       evento(repo, { slug: ps.slug, tipo: 'gerente', modo, ok: false, motivo: 'arquivo fora da regra do gerente', arquivos: conf.violacoes.map((v) => v.arquivo).slice(0, 20) });
       return { ok: false, erro: `o gerente mexeu fora da regra (desfeito): ${conf.violacoes.slice(0, 5).map((v) => `${v.arquivo} (${v.motivo})`).join('; ')}` };
     }
-    return { ok: true };
+    return { ok: true, resumo: r.resultado?.resumo || '' };
+  }
+
+  /**
+   * Dev da fase que terminou bloqueado (o build integrou o que os outros entregaram): o gerente tenta destravar na integração,
+   * dentro da regra dele (gerente-escrita.mjs). Destravou: o hub commita e o bloqueio volta ao dev como gap ("continue a partir
+   * da integração"). Não destravou, ou já destravou MAX_DESTRAVAS vezes nesta fase: a fase para pedindo ao orquestrador que
+   * replaneje. Devolve o resultado do build reescrito para o transicionar.
+   */
+  const MAX_DESTRAVAS = 2;
+  async function destravar(ctx, f, ps, r) {
+    const { repo } = ctx;
+    const c = caminhos(repo, ps.slug);
+    const bloq = r.dev_bloqueado;
+    const replanejar = (porque) => ({ ...r, resultado: 'erro', gaps: undefined, dev_bloqueado: undefined, motivo: `${bloq.map((b) => b.descricao).join('; ')}; ${porque}: replaneje (a tarefa em specs/${ps.slug}/tarefas/ ou a SPEC da mãe) e retome a demanda-mãe` });
+    const feitas = ps.destravas || 0;
+    if (feitas >= MAX_DESTRAVAS) return replanejar(`o gerente já destravou ${feitas} vez(es) nesta fase`);
+    ps.destravas = feitas + 1; // o transicionar grava o ps
+    const g = await sessaoDeEdicao(ctx, f, ps, 'destravar', `\nDevs bloqueados:\n${bloq.map((b) => `- ${b.dono}: ${b.descricao}`).join('\n')}`);
+    if (!g.ok) return replanejar(`o gerente não destravou (${g.erro})`);
+    const cm = commitar(c.integracao, `fix(${ps.slug}): destrave do gerente (${bloq.map((b) => b.dono).join(', ')})`, { ignorar: sujosDoPreparo(repo, c.integracao) });
+    evento(repo, { slug: ps.slug, tipo: 'gerente_destravou', devs: bloq.map((b) => b.dono), commit: cm.hash || null });
+    const nota = `o gerente da fase tratou o seu bloqueio na integração${cm.hash ? ` (commit ${cm.hash})` : ''}: ${g.resumo || 'veja a SPEC da fase'}. Continue a sua tarefa a partir da integração atual, sem refazer o que ele fez.`;
+    return { ...r, dev_bloqueado: undefined, gaps: r.gaps.map((x) => (x.bloqueio ? { dono: x.dono, descricao: `${nota} (seu bloqueio: ${x.descricao})` } : x)) };
   }
 
   // ------------------------------------------------------------ estágio gerente (revisão da fase)
@@ -174,17 +199,31 @@ export function estagiosDoEnxame(d) {
       if (!m.ok) { ultimo = `conflito ao entrar na mãe: ${(m.conflitos || []).join(', ')}`; continue; }
       if (team.verify?.cmd) {
         const log = join(cM.runs, `integracao-fase-${f.id}-${volta + 1}`, 'verify.log');
-        const v = await d.rodarVerify(cM.integracao, team.verify, log); // assíncrono: as outras fases e a batida da trava da mãe seguem rodando
+        let v = await d.rodarVerify(cM.integracao, team.verify, log); // assíncrono: as outras fases e a batida da trava da mãe seguem rodando
         d.eventoVerify(repo, mae, 'enxame', v, { onde: `fase-${f.id}`, commit: head(cM.integracao) });
+        // E1: sinais de carga só em testes que nenhuma fase tocou: roda de novo, sozinha (trava). De novo assim: infra, sem gerente.
+        const tocados = d.arquivosMudados(cM.integracao, lerPipeline(repo, mae)?.base || ps.base);
+        if (v.status === 'fail' && d.falhaDeCarga(v.completa || v.saida, tocados, cM.integracao)) {
+          v = await d.rodarVerify(cM.integracao, team.verify, join(dirname(log), 'verify-reexec.log'));
+          d.eventoVerify(repo, mae, 'enxame', v, { onde: `fase-${f.id}`, commit: head(cM.integracao), reexecucao: true });
+          if (v.status === 'pass') evento(repo, { slug: mae, tipo: 'verify_instavel', estagio: 'enxame', falhas: ['carga reexecutada'], classe: 'infra', fase_id: f.id });
+          else if (d.falhaDeCarga(v.completa || v.saida, tocados, cM.integracao)) {
+            if (antes) git(cM.integracao, ['reset', '--hard', '-q', antes]);
+            evento(repo, { slug: mae, tipo: 'verify_infra', estagio: 'enxame', fase_id: f.id, arquivos: extrairFalhas(v.completa || v.saida).arquivos.slice(0, 20) });
+            return { ok: false, motivo: `infra: verify da mãe com a fase ${f.id} falhou duas vezes com sinais de carga só em testes que nenhuma fase tocou; log: ${v.log || log}` };
+          }
+        }
         if (v.status !== 'pass') {
           if (antes) git(cM.integracao, ['reset', '--hard', '-q', antes]);
           else return { ok: false, motivo: `verify da mãe ${v.status} com a fase ${f.id} e não há ponto seguro para desfazer o merge (outra fase entrou depois): confira feat/${mae}` };
           ultimo = `verify da mãe ${v.status} com a fase ${f.id}`;
           evento(repo, { slug: mae, tipo: 'fase_enxame', fase_id: f.id, estado: 'verify_falhou', status: v.status });
           if (volta >= cfg.voltas_integracao) break;
-          const g = await sessaoDeEdicao(ctx, f, ps, 'correcao', `\nSaída do verify da mãe (${v.status}):\n${String(v.saida || '').slice(-3000)}`);
+          // O que falhou vai na frente (log, arquivos, linhas de falha); o resumo da saída vem depois, cortado.
+          const gap = descricaoGapVerify(falhasDoLog(v.completa || v.saida, 5, cM.integracao), team.verify.cmd, String(v.saida || '').slice(-3000), { log: v.log || log, completa: v.completa });
+          const g = await sessaoDeEdicao(ctx, f, ps, 'correcao', `\nSaída do verify da mãe (${v.status}):\n${gap.descricao}`);
           if (!g.ok) return { ok: false, motivo: `o gerente não corrigiu o verify da mãe: ${g.erro}` };
-          commitar(cF.integracao, `fix(${ps.slug}): correção do verify da mãe (gerente)`);
+          commitar(cF.integracao, `fix(${ps.slug}): correção do verify da mãe (gerente)`, { ignorar: sujosDoPreparo(repo, cF.integracao) });
           continue;
         }
       }
@@ -229,6 +268,10 @@ export function estagiosDoEnxame(d) {
       const vig = ps.estagio === 'build' ? vigia(ctx, f, ps, parar) : null;
       let r;
       try { r = await exec(repo, ps, teamFase); } catch (e) { r = { resultado: 'erro', motivo: e.message, inicio: agora() }; }
+      if (r.dev_bloqueado?.length) {
+        if (vig) { parar.v = true; await pararVigia(ctx, f, slug, vig); } // um gerente por vez na fase
+        r = await destravar(ctx, f, ps, r);
+      }
       ps = transicionar(repo, ps, team, r);
       if (vig) { parar.v = true; await pararVigia(ctx, f, slug, vig); }
     }
@@ -281,7 +324,7 @@ export function estagiosDoEnxame(d) {
         const abrir = fasesProntasParaAbrir({ fases, estados: estados(), devs: devsDe, team, orcamento });
         for (const { id, custo } of abrir) {
           const f = fases.find((x) => x.id === id);
-          try { abrirFase(repo, team, mae, f, custo); } catch (e) { falhas.push({ id, motivo: e.message }); break; }
+          try { await abrirFase(repo, team, mae, f, custo); } catch (e) { falhas.push({ id, motivo: e.message }); break; }
           lancar(f, custo);
         }
         if (abrir.length) semVagaDesde = null;

@@ -505,7 +505,7 @@ test('Estúdio, visão: sem arquivo mostra o modelo; prévia sem gravar; salvar 
 
 test('Estúdio, batedor: cartão (estado), rodar recusado sem visão, recusar e conferir só pela página', async () => {
   const dir = pasta({ amostragem: 1 }, null);
-  entregue(dir, 'auto', {});
+  entregue(dir, 'auto', { quando: new Date(Date.now() - H).toISOString() }); // a rota usa o relógio real: a entrega fica dentro da janela de conferência
   const est = await servirRotas('batedor-estado', dir);
   const s = await servirRotas('batedor', dir);
   try {

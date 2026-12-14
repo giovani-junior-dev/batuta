@@ -114,8 +114,11 @@ export function foraDaBranch(wt, branch) {
  * `permitidos`: função dos arquivos que a tarefa do dev lista; o resto não entra e volta em `alheios`. O commit feito é
  * conferido: se um hook do projeto pôs outra coisa nele, é desfeito (a mudança fica no disco) e o erro diz o quê.
  */
-export function commitar(wt, mensagem, { so = null, permitidos = null } = {}) {
-  const { ok: livres, barrados, antigos } = mudancas(wt);
+export function commitar(wt, mensagem, { so = null, permitidos = null, ignorar = null } = {}) {
+  // `ignorar`: o que nunca entra e nem conta como alheio (o que o preparo do worktree sujou: worktrees.sujosDoPreparo).
+  const m = mudancas(wt);
+  const ignorado = (f) => !!ignorar && ignorar(f);
+  const livres = m.ok.filter((f) => !ignorado(f)); const antigos = m.antigos.filter((f) => !ignorado(f)); const { barrados } = m;
   // `permitidos`: o que o dono da tarefa pode mexer; o resto não entra no commit e volta em `alheios`. Renomear arquivo
   // alheio (git mv) também conta: o nome antigo some do commit e aparece em `alheios`. O que o dev deixou no índice sai dele.
   const alheios = permitidos ? [...livres, ...antigos].filter((f) => !permitidos(f)) : [];
@@ -129,7 +132,7 @@ export function commitar(wt, mensagem, { so = null, permitidos = null } = {}) {
   if (!ok.length) return { hash: null, arquivos: [], barrados, fora, alheios };
   const aAdicionar = ok.filter((f) => !antigosOk.includes(f)); // o nome antigo já é remoção no índice: git add não o reconhece
   if (aAdicionar.length) git(wt, ['add', '--', ...aAdicionar]);
-  const limite = so || permitidos ? ['--', ...ok] : []; // com `so` ou `permitidos`, nem o que já estava no índice entra
+  const limite = so || permitidos || ignorar ? ['--', ...ok] : []; // com `so`, `permitidos` ou `ignorar`, nem o que já estava no índice entra
   // Só fim de linha diferente (CRLF do checkout × LF da cópia) aparece no status mas some no add: nada a commitar.
   if (git(wt, ['diff', '--cached', '--quiet', ...limite], { permitirFalha: true }) !== null) return { hash: null, arquivos: [], barrados, fora, alheios };
   const antes = so && head(wt);
@@ -147,6 +150,18 @@ export function sincronizar(wtDev, branchIntegracao) {
   const r = git(wtDev, ['merge', '--no-edit', '-q', branchIntegracao], { permitirFalha: true });
   if (r === null) { git(wtDev, ['merge', '--abort'], { permitirFalha: true }); return false; }
   return true;
+}
+
+/**
+ * O dev não absorve a integração (conflito com o que outro dev já integrou): a pasta volta à integração atual para ele refazer a
+ * parte dele em cima dela. Devolve { commit, wip } (o trabalho anterior, para consulta: o commit em que a pasta estava e, se havia
+ * mudança rastreada não commitada, um commit solto com ela, de `git stash create`, sem arquivo novo) ou null se não deu.
+ */
+export function recomecarDaIntegracao(wtDev, branchIntegracao) {
+  const commit = head(wtDev);
+  const wip = (git(wtDev, ['stash', 'create'], { permitirFalha: true }) || '').trim() || null;
+  if (git(wtDev, ['reset', '--hard', '-q', branchIntegracao], { permitirFalha: true }) === null) return null;
+  return { commit, wip };
 }
 
 /** Merge da branch do dev na integração. Em conflito, aborta e devolve os arquivos. */

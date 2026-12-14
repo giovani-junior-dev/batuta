@@ -12,6 +12,8 @@ import { exigirDono } from './dono-sessao.mjs';
 import { mascarar } from './mascarar.mjs';
 import { arqRubrica } from './rodadas.mjs';
 import { traduzirErroGit } from './erros-git.mjs';
+import { timeDoPainel } from './config-origem.mjs';
+import { evento } from './pipeline.mjs';
 
 export const SEM_REVISAO = 'há commit novo depois da revisão';
 /** A falha é de código que ninguém revisou? (a demanda volta ao review em vez de ficar presa) */
@@ -94,6 +96,12 @@ export function abrirPr(repo, p, base) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
+/** Arquivos que a entrega leva para a base (base...sha), lidos antes do merge; null se o git não responder. */
+export function arquivosDaEntrega(repo, base, sha) {
+  const out = git(repo, ['diff', '--name-only', '--no-renames', `${base}...${sha}`], { permitirFalha: true });
+  return out === null ? null : out.split(/\r?\n/).map((l) => l.trim().replace(/\\/g, '/')).filter(Boolean);
+}
+
 /** Faz o merge do commit `sha` (o conferido pelos gates). Devolve { via, pr?, commit }. Lança erro com motivo claro se não der. */
 export function mergear(repo, p, base, sha) {
   const remoto = git(repo, ['remote', 'get-url', 'origin'], { permitirFalha: true });
@@ -135,8 +143,8 @@ export function mergear(repo, p, base, sha) {
     if (existsSync(temporario)) { git(repo, ['worktree', 'remove', '--force', temporario], { permitirFalha: true }); rmSync(temporario, { recursive: true, force: true }); }
     git(repo, ['worktree', 'add', '-q', temporario, base]);
     onde = temporario;
-  } else if (git(onde, ['status', '--porcelain', '--untracked-files=no'])) {
-    throw new Error(`a base ${base} está aberta em ${onde} com alterações não commitadas: não faço merge por cima`);
+  } else {
+    baseLimpa(repo, onde, base, p.slug);
   }
   try {
     const r = git(onde, ['-c', 'user.name=agy-sdlc', '-c', 'user.email=agy-sdlc@local', 'merge', '--no-ff', '-q', '-m', `merge ${p.branch} (${p.slug}, agy-sdlc)`, sha], { permitirFalha: true });
@@ -145,6 +153,37 @@ export function mergear(repo, p, base, sha) {
   } finally {
     if (temporario) git(repo, ['worktree', 'remove', '--force', temporario], { permitirFalha: true });
   }
+}
+
+export const TEAM = '.agy-sdlc/team.json';
+export const MSG_TEAM = 'chore(agy-sdlc): time salvo pelo painel do Estúdio';
+/** Arquivos rastreados com mudança (index ou pasta) em `wt`. */
+const sujosRastreados = (wt) => nomes(gitCru(wt, ['status', '--porcelain=v1', '-z', '-uno', '--no-renames', '--ignore-submodules=all'])).map((l) => l.slice(3));
+
+/**
+ * A base aberta em `onde` precisa estar limpa para o merge local. Única exceção: o team.json que o painel do Estúdio
+ * gravou (impressão bate com team-origem.json) e mais nada sujo. O hub commita só esse arquivo, na base, com mensagem
+ * fixa e sem co-autor, e registra team_commit. O orquestrador não commita na .agy-sdlc (hook); quem commita é o hub.
+ * Fora disso, lança com o que está sujo e, se for o team.json, o comando exato para o dono.
+ */
+function baseLimpa(repo, onde, base, slug) {
+  const sujos = sujosRastreados(onde);
+  if (!sujos.length) return;
+  const doPainel = sujos.includes(TEAM) && timeDoPainel(onde);
+  if (sujos.length === 1 && doPainel) {
+    try { git(onde, ['-c', 'user.name=agy-sdlc', '-c', 'user.email=agy-sdlc@local', 'commit', '-q', '-m', MSG_TEAM, '--', TEAM]); }
+    catch (e) { throw new Error(`a base ${base} está aberta em ${onde} com o ${TEAM} salvo pelo painel sem commit, e o commit do hub falhou (${e.message.slice(0, 300)}): não faço merge por cima`); }
+    evento(repo, { slug, tipo: 'team_commit', base, commit: git(onde, ['rev-parse', 'HEAD']), arquivo: TEAM });
+    return;
+  }
+  const lista = sujos.slice(0, 8).join(', ') + (sujos.length > 8 ? ` e mais ${sujos.length - 8}` : '');
+  const cmdTeam = `git -C "${onde}" commit -m "${MSG_TEAM}" -- ${TEAM}`;
+  const dica = doPainel
+    ? `. O ${TEAM} é o do painel, mas há outros arquivos sujos na base: o hub só commita o team.json sozinho. O dono commita ou guarda (git stash) os outros e roda entregar de novo`
+    : sujos.includes(TEAM)
+      ? `. O ${TEAM} não é o que o painel do Estúdio gravou (mudou à mão ou fora do painel): o dono confere e commita com ${cmdTeam} (ou salva o time de novo pelo painel)${sujos.length > 1 ? ', resolve os outros arquivos' : ''} e roda entregar de novo`
+      : '. O dono commita ou guarda (git stash) e roda entregar de novo';
+  throw new Error(`a base ${base} está aberta em ${onde} com alterações não commitadas (${lista}): não faço merge por cima${dica}`);
 }
 
 /** Atualiza a referência local da base depois do merge remoto, sem interferir em alterações do usuário. */
@@ -242,7 +281,7 @@ export function atualizarComBase(wt, base, verificar, copia = null, esperado = n
   const pais = git(wt, ['--no-replace-objects', 'rev-list', '--parents', '-n', '1', commit]);
   const v = verificar(wt);
   if (head(wt) !== commit || pais !== `${commit} ${antes} ${commitBase}`) return { status: 'intruso' };
-  if (v.status === 'fail') return { status: 'falhou', saida: v.saida };
+  if (v.status === 'fail') return { status: 'falhou', saida: v.saida, completa: v.completa, log: v.log };
   if (v.status === 'timeout') return { status: 'timeout', saida: v.saida, ...desfazerMerge(wt, antes, copia) };
   return { status: 'atualizado', commit };
 }

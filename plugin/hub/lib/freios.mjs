@@ -13,8 +13,9 @@ import { git } from './git.mjs';
 import { exigirDono } from './dono-sessao.mjs';
 import { alertarRepo } from './alertas.mjs';
 import { criarIntentRascunho } from './gatilhos.mjs';
-import { limparWorktrees, prepararWorktree, raizWorktrees } from './worktrees.mjs';
+import { limparWorktrees, prepararWorktreeSync, raizWorktrees } from './worktrees.mjs';
 import { evento, lerTeam } from './pipeline.mjs';
+import { extrairFalhas, falhaDeCarga } from './verify-falhas.mjs';
 import { TRAVA_PRESA_MS, comTrava, gravarJson, lerJson, lerJsonl } from './util.mjs';
 import { itensDaSecao, lerVisao } from './visao.mjs';
 
@@ -578,14 +579,18 @@ export function concluirParada(repo, ficou = [], agora = Date.now()) {
 /**
  * Depois do merge: roda o verify na base, num worktree temporário (preparado como os do time e apagado no fim).
  * Falhou: alerta, pausa das entregas automáticas e intent de correção em rascunho. Reverter fica com o dono.
- * `verificar(wt)` devolve { status: 'pass'|'fail'|'timeout'|'sem_verify', saida? } (rodarVerify).
- * Devolve { status, intent?, saida?, motivo? }.
+ * A regra de carga do build (falhaDeCarga) vale aqui: sinais de carga só em testes fora de `tocados` (o que a demanda mudou)
+ * rodam de novo, sozinhos (o rodarVerify pega a trava). Passou: verify_instavel infra. Carga de novo: infra, só aviso.
+ * Sem `tocados` (não deu para saber o que a demanda mudou), toda falha é regressão.
+ * `verificar(wt, { reexecucao? })` devolve { status: 'pass'|'fail'|'timeout'|'sem_verify', saida?, completa? } (rodarVerify).
+ * Devolve { status: 'pass'|'fail'|'timeout'|'erro'|'infra'|'sem_verify', instavel?, intent?, saida?, motivo? }.
  */
-export function verificarBase(repo, { slug, base, team, verificar, verifyOk = null }, agora = Date.now()) {
+export function verificarBase(repo, { slug, base, team, verificar, verifyOk = null, tocados = null }, agora = Date.now()) {
   if (!team?.verify?.cmd || team.verificar_base_depois === false) return { status: 'sem_verify' };
   const nome = `_verify-base-${slug}`;
   const wt = join(raizWorktrees(repo, team), nome, 'base');
-  let v;
+  let v; let carga = null;
+  const deCarga = (x) => x.status === 'fail' && Array.isArray(tocados) && falhaDeCarga(x.completa || x.saida, tocados, wt);
   try {
     limparWorktrees(repo, nome, team);
     const temRemote = (git(repo, ['remote'], { permitirFalha: true }) || '').split(/\r?\n/).includes('origin');
@@ -597,16 +602,30 @@ export function verificarBase(repo, { slug, base, team, verificar, verifyOk = nu
       evento(repo, { slug, tipo: 'verify', estagio: 'base', duracao_s: 0, reaproveitado: true, status: 'pass', commit: verifyOk.commit });
     } else {
       git(repo, ['worktree', 'add', '-q', '--detach', wt, ref]);
-      const prep = prepararWorktree(repo, wt, team);
+      const prep = prepararWorktreeSync(repo, wt, team);
       v = prep.ok ? verificar(wt) : { status: 'erro', saida: prep.erro };
+      if (deCarga(v)) {
+        v = verificar(wt, { reexecucao: true });
+        carga = v.status === 'pass' ? 'instavel' : deCarga(v) ? 'infra' : null;
+      }
     }
   } catch (e) {
     v = { status: 'erro', saida: String(e.message).slice(0, 600) };
   } finally {
     try { limparWorktrees(repo, nome, team); } catch { /* fica para a próxima */ }
   }
+  if (carga === 'instavel') {
+    evento(repo, { slug, tipo: 'verify_instavel', estagio: 'base', falhas: ['carga reexecutada'], classe: 'infra', motivo: 'timeout ou carga; a suíte passou rodando sozinha' });
+  } else if (carga === 'infra') {
+    const arquivos = extrairFalhas(v.completa || v.saida).arquivos.slice(0, 20);
+    const motivo = `infra: o verify em ${base} depois do merge de ${slug} falhou duas vezes com sinais de carga (timeout de worker) só em testes que a demanda não tocou (${arquivos.slice(0, 5).join(', ')})`;
+    evento(repo, { slug, tipo: 'verify_infra', estagio: 'base', falhas: ['carga reexecutada'], arquivos, motivo: 'sinais de carga duas vezes' });
+    evento(repo, { slug, tipo: 'verify_base', base, status: 'infra' });
+    alertarRepo(repo, 'verify_base_infra', `${motivo}${v.log ? `; log: ${v.log}` : ''}`, slug);
+    return { status: 'infra', motivo, arquivos };
+  }
   evento(repo, { slug, tipo: 'verify_base', base, status: v.status });
-  if (v.status === 'pass' || v.status === 'sem_verify') return { status: v.status, ...(v.reaproveitado ? { reaproveitado: true } : {}) };
+  if (v.status === 'pass' || v.status === 'sem_verify') return { status: v.status, ...(v.reaproveitado ? { reaproveitado: true } : {}), ...(carga ? { instavel: true } : {}) };
   // Sem conseguir rodar (worktree, preparo) não é prova de base quebrada: avisa, sem pausar nem abrir intent.
   if (v.status === 'erro') { alertarRepo(repo, 'verify_base', `não consegui rodar o verify em ${base} depois de entregar ${slug}: ${v.saida}`, slug); return { status: 'erro', motivo: v.saida }; }
   const motivo = `o verify falhou em ${base} depois do merge de ${slug}${v.status === 'timeout' ? ' (estourou o tempo)' : ''}`;

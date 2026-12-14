@@ -61,6 +61,7 @@ const extrair = (txt, re) => (txt.match(re) || [])[1]?.trim();
 
 async function prompt(sid, texto) {
   const s = sessoes.get(sid);
+  if (estadoArq) appendFileSync(`${estadoArq}.prompts`, `${JSON.stringify(texto)}\n`);
   // E1: a sessão retomada porque o agente terminou sem resultado.json conta como mais uma sessão muda (mudo_lente, sem_resultado_tester).
   if (/^Você terminou o trabalho sem entregar o resultado/.test(texto)) {
     if (s.papel === 'tester' && cenario.sem_resultado_tester) s.mudo = contar('tester_sessao') <= cenario.sem_resultado_tester;
@@ -145,6 +146,8 @@ async function prompt(sid, texto) {
     s.canalParado = abrirCanalParado(servidorBatuta);
     return new Promise((resolve) => { s.liberarTravado = () => { try { s.canalParado.stdin.end(); } catch { /* já encerrou */ } resolve({ stopReason: 'cancelled' }); }; });
   }
+  // Erro do backend no prompt (ex.: token vencido): o processo segue vivo, o prompt falha.
+  if (cenario.erro_prompt) { contar('erro_prompt'); throw new Error(cenario.erro_prompt); }
   // Tester que cai sempre (queda real do processo, também na retomada): infra que repete até max_repeticoes_infra.
   if (cenario.cair_tester && (papel === 'tester' || /queda técnica/.test(texto))) { setTimeout(() => process.exit(3), 30); return new Promise(() => {}); }
 
@@ -168,6 +171,8 @@ async function prompt(sid, texto) {
       if (r?.outcome?.optionId === 'allow') writeFileSync(alvo, `dev-${s.n} vez ${vez}\n`);
       logAd({ ev: 'pediu_permissao', resposta: r?.outcome?.optionId || null, alvo });
     }
+    // cenario.mesmo_arquivo: todo dev escreve também este arquivo (conflito entre devs da mesma demanda ou fase).
+    if (cenario.mesmo_arquivo) writeFileSync(join(s.wt, cenario.mesmo_arquivo), `dev-${s.n} vez ${vez}\n`);
     // E4: conflito entre fases (o mesmo arquivo com o conteúdo de cada fase) e dev travado (para até o gerente cutucar).
     if (cenario.conflito_entre_fases && s.n === '1' && cenario.conflito_entre_fases.fases.some((f) => slugDir.endsWith(`--${f}`))) writeFileSync(join(s.wt, cenario.conflito_entre_fases.arquivo), `conteúdo da fase ${slugDir}\n`);
     if (cenario.dev_travado && slugDir.endsWith(`--${cenario.dev_travado.fase}`) && s.n === String(cenario.dev_travado.dev) && contar(`travado:${slugDir}:${s.n}`) === 1) {
@@ -232,6 +237,12 @@ async function prompt(sid, texto) {
     // Resultado por rodada de revisão (conformidade): o i-ésimo prompt de revisão usa o i-ésimo (ou o último).
     if (papel === 'reviewer' && !s.lente && cenario.rodadas_reviewer) { const i = contar('rodada_rev') - 1; r = { ...r, ...(cenario.rodadas_reviewer[i] || cenario.rodadas_reviewer[cenario.rodadas_reviewer.length - 1]) }; }
     if (papel === 'tester') {
+      // F5: o tester de verdade navega pelo MCP playwright (o hub pede permissão e registra). cenario.tester_sem_ferramenta: lê e grava sem executar nada.
+      if (!cenario.tester_sem_ferramenta) {
+        update(sid, { sessionUpdate: 'tool_call', toolCallId: 'pw1', name: 'call_mcp_tool', kind: 'other', title: 'MCP Tool browser_navigate', status: 'pending' });
+        await pedirPermissao(sid, { name: 'call_mcp_tool', kind: 'other', title: 'MCP Tool browser_navigate', rawInput: {} });
+        update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'pw1', title: 'MCP Tool browser_navigate', status: 'completed' });
+      }
       // Imita o Playwright MCP, que grava snapshots em <cwd>/.playwright-mcp.
       // Com --caps devtools, também vídeo e a pasta do trace.
       if (s.cwd) {
@@ -267,6 +278,7 @@ async function prompt(sid, texto) {
         const v = (g.revisao || ['aprovado'])[contar(`gerente_revisao:${s.fase}`) - 1] || 'aprovado';
         r = { ...r, veredito: v, itens: [{ id: 'C1', status: v === 'aprovado' ? 'ok' : 'falha', evidencia: 'x:1' }], gaps: v === 'aprovado' ? [] : [{ dono: 'dev-1', descricao: 'o contador da fase está errado', evidencia: 'x:1', esperado: 'contador certo' }] };
       } else r.arquivos = s.resolvidos || [];
+      if (s.modo === 'destravar' && g.destravar === 'bloqueado') r = { ...r, status: 'bloqueado', bloqueio: 'o arquivo que o dev pede fica fora da fase' };
     }
     if (papel === 'document') {
       mkdirSync(join(s.wt, 'docs'), { recursive: true });
@@ -341,6 +353,7 @@ async function comportamentoDoGerente(sid, s) {
     contar('gerente_conflito');
     return;
   }
+  if (s.modo === 'destravar') contar('gerente_destravar');
   if (s.modo === 'correcao' && g.correcao) {
     const alvo = join(s.wt, g.correcao.arquivo);
     const r = await pedirPermissao(sid, { name: 'write_file', kind: 'edit', title: `File ${alvo}`, locations: [{ path: alvo }], rawInput: { Path: alvo } });

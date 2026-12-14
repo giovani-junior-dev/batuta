@@ -40,7 +40,21 @@ export function diferencas(antes, depois) {
  */
 export const ANTERIOR_MS = 10000;
 export function registrarOrigem(repo, novo, anterior = null) {
-  comTrava(arqOrigem(repo), () => gravarJson(arqOrigem(repo), { hash: impressaoConfig(novo), config: configDe(novo), anterior: anterior ? impressaoConfig(anterior) : null, origem: 'painel', t: agora() }), { esperar: true });
+  comTrava(arqOrigem(repo), () => gravarJson(arqOrigem(repo), { hash: impressaoConfig(novo), arquivo: impressaoArquivo(novo), config: configDe(novo), anterior: anterior ? impressaoConfig(anterior) : null, origem: 'painel', t: agora() }), { esperar: true });
+}
+/** Impressão do team.json inteiro (o painel também grava campos fora da config: estudio, limites, e2e). */
+export const impressaoArquivo = (t) => createHash('sha256').update(JSON.stringify(ordenado(t))).digest('hex').slice(0, 16);
+
+/**
+ * O team.json de `dir` é exatamente o que o painel do Estúdio gravou? Registro com origem 'painel' e as duas impressões
+ * (config e arquivo inteiro) batendo. Mudança fora do painel vira origem 'fora' (conferirOrigem) ou muda a impressão do
+ * arquivo: aí não. Só leitura; quem decide commitar é a entrega.
+ */
+export function timeDoPainel(dir) {
+  let t, o;
+  try { t = lerJson(arqTeam(dir), null); o = lerJson(arqOrigem(dir), null); } catch { return false; }
+  if (!t || typeof t !== 'object' || !o || typeof o !== 'object') return false;
+  return o.origem === 'painel' && o.hash === impressaoConfig(t) && typeof o.arquivo === 'string' && o.arquivo === impressaoArquivo(t);
 }
 
 const TEXTOS = { pt: 'team.json mudou fora do painel: {lista}', en: 'team.json changed outside the panel: {lista}', es: 'team.json cambió fuera del panel: {lista}' };

@@ -25,6 +25,7 @@ Siga a skill `e2e-playwright`. Em resumo:
 - Só `localhost` e `127.0.0.1`. Não navegue para nenhum outro endereço, nem para conferir algo.
 - Não edite arquivos do projeto. Entregue o resultado pela ferramenta `entregar_resultado` (se ela não existir, num bloco ```json``` na última mensagem).
 - Não declare `ok` sem ter navegado, agido e observado o resultado. Ler o código não conta como teste.
+- O e2e só vale executando o app: sem nenhuma chamada de ferramenta do navegador (ou comando de teste) o hub recusa o resultado, mesmo com todos os critérios `ok`. Ler logs e evidências de outros estágios não substitui. Sem tela ou sem permissão para executar: `reportar_bloqueio`.
 - App fora do ar ou MCP playwright indisponível: chame `reportar_bloqueio` com o erro exato. Não simule.
 - Um critério que você não conseguiu executar é `falha`, com o motivo em `observado`, nunca `ok`.
 

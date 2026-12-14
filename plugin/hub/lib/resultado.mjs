@@ -49,7 +49,7 @@ export function validarObjeto(r, papel, opts = {}) {
   if (typeof r.papel === 'string' && r.papel !== papel) return { ok: false, motivo: `papel ${r.papel} no lugar de ${papel}` };
   if (!['ok', 'bloqueado'].includes(r.status)) return { ok: false, motivo: 'campo status ausente ou invalido' };
   // E4: o gerente da fase dá veredito como o reviewer; a sessão de vigia, de conflito ou de correção (`vigia: true`) só reporta.
-  const comVeredito = papel === 'reviewer' || papel === 'tester' || (papel === 'gerente' && r.vigia !== true && r.modo !== 'conflito' && r.modo !== 'correcao');
+  const comVeredito = papel === 'reviewer' || papel === 'tester' || (papel === 'gerente' && r.vigia !== true && !['conflito', 'correcao', 'destravar'].includes(r.modo));
   if (comVeredito && r.status === 'ok' && !['aprovado', 'reprovado'].includes(r.veredito)) {
     return { ok: false, motivo: 'campo veredito ausente ou invalido' };
   }

@@ -90,6 +90,7 @@
       <div class="palco" id="palco">
         <div class="escala" id="escala">
         <div class="mundo" id="mundo">
+          <div id="molduras"></div>
           <svg class="fios" id="fios" aria-hidden="true"></svg>
           <div id="rotulos"></div>
           <div id="cards"></div>
@@ -168,6 +169,31 @@
         <legend data-i18n="time.tetos">Agent cap per engine (quota)</legend>
         <div id="time-tetos" class="time-tetos"></div>
         <p class="campo-ajuda" data-i18n="time.ajudaTetos">How many agents of each engine may run at once, across all demands. Empty: no cap.</p>
+      </fieldset>
+      <fieldset class="campo-com-ajuda time-tetos-bloco time-execucao">
+        <legend data-i18n="time.execucao">How each engine runs</legend>
+        <div id="time-execucao" class="time-tetos"></div>
+        <p class="campo-ajuda" data-i18n="time.ajudaExecucao">Terminal: the agent runs in its real terminal inside the card, and the hub's permission policy still applies. ACP: no terminal, only events in the card.</p>
+      </fieldset>
+      <fieldset class="campo-com-ajuda time-tetos-bloco time-enxame">
+        <legend data-i18n="time.enxame">Swarm</legend>
+        <div class="time-tetos">
+          <label class="time-teto"><span data-i18n="time.enxameFases">Phases in parallel</span> <input type="number" id="time-enxame-fases" min="1" max="10" step="1" required></label>
+          <label class="time-teto"><span data-i18n="time.enxameDevs">Devs per phase</span> <input type="number" id="time-enxame-devs" min="1" max="20" step="1" required></label>
+          <label class="time-teto"><span data-i18n="time.enxameAgentes">Total agents in the project</span> <input type="number" id="time-enxame-agentes" min="2" max="100" step="1" required></label>
+        </div>
+        <p class="campo-ajuda" data-i18n="time.ajudaEnxame">Each phase uses 1 manager plus up to N devs, and every agent counts against the project total. Engine, model and effort of the devs and of the manager come from the Devs and Manager rows above.</p>
+        <ul class="time-enxame-avisos" id="time-enxame-avisos" aria-live="polite"></ul>
+      </fieldset>
+      <fieldset class="campo-com-ajuda time-tetos-bloco time-autonomia">
+        <legend data-i18n="time.autonomia">Autonomy</legend>
+        <div class="time-tetos">
+          <label class="time-teto"><span data-i18n="time.autonomiaModo">Mode</span> <select id="time-autonomia-modo"></select></label>
+          <label class="time-teto"><span data-i18n="time.autonomiaRetomadas">Automatic resumes per demand</span> <input type="number" id="time-autonomia-retomadas" min="0" max="20" step="1"></label>
+        </div>
+        <p class="campo-ajuda" id="time-autonomia-ajuda"></p>
+        <p class="campo-ajuda" data-i18n="time.ajudaRetomadas">How many times the pipeline resumes a demand on its own after a block, exhaustion or no progress. 0: never. Outside the dark factory it only turns on when you set it here.</p>
+        <p class="campo-ajuda" data-i18n="time.autonomiaDono">Always with you, in every mode: merging into main/master and demands that touch protected areas.</p>
       </fieldset>
       <div class="campo-com-ajuda">
         <label class="time-reserva"><span data-i18n="time.reservaOrq">Orchestrator fallback when the Claude quota runs out</span>

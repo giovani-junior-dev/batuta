@@ -105,7 +105,10 @@ export class AcpClient extends EventEmitter {
       if (!this.vivo) return rej(new Error('agy acp nao esta rodando'));
       const id = this.nextId++;
       let t = null;
-      if (timeoutMs > 0) t = setTimeout(() => { if (this.pending.delete(id)) rej(new Error(`timeout ${method}`)); }, timeoutMs);
+      // O estouro só vale depois de ler o que já chegou no stdout: com o event loop preso (trabalho síncrono longo no mesmo
+      // processo), a fase dos timers roda antes da leitura de I/O e a resposta pronta perdia para o timer. O setImmediate
+      // deixa a fase de I/O passar primeiro.
+      if (timeoutMs > 0) t = setTimeout(() => setImmediate(() => { if (this.pending.delete(id)) rej(new Error(`timeout ${method}`)); }), timeoutMs);
       this.pending.set(id, { res: (v) => { if (t) clearTimeout(t); res(v); }, rej: (e) => { if (t) clearTimeout(t); rej(e); } });
       this._send({ jsonrpc: '2.0', id, method, params });
     });
@@ -114,11 +117,11 @@ export class AcpClient extends EventEmitter {
   /** agentCapabilities do último initialize (ex.: loadSession): o OpenCode só reabre sessão se anunciar. */
   capacidades = {};
 
-  async initialize() {
+  async initialize(timeoutMs = 90000) {
     const r = await this.call('initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    }, 90000);
+    }, timeoutMs);
     this.capacidades = r?.agentCapabilities || {};
     return r;
   }

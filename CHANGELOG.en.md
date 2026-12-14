@@ -2,6 +2,80 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.54.7] - 2026-12-13
+
+### Fixed
+- An orchestrator question no longer stalls silently: when the Orchestrator card opens an `AskUserQuestion`, the hook records a `pergunta_orquestrador` event (questions and options, truncated) and fires the new `pergunta_dono` alert, once per question. The hook only warns; in away mode it still denies the question as before.
+- `parar` on a demand in `aguardando_infra` now moves it to `bloqueado` (as the contract already said). Before, the automatic infra resume revived the stopped demand and ran build and verify again against the orchestrator's or owner's decision.
+
+## [0.54.6] - 2026-12-13
+
+### Fixed
+- Agents' heavy tests respect the machine verify lock: while a hub verify runs, a test or typecheck command that uses the whole machine (`vitest`, `jest`, `npm test`, `test:coverage`, `playwright test`, `node --test`, `tsc --noEmit`, `verify*.sh`, loops included) is denied with rule `teste-pesado-trava-ocupada` and an explanation to the agent: wait ~N min or run just the file with `--maxWorkers=1`. Commands limited to 1-2 workers, git and reads stay allowed. Before, one dev's test loop made another demand's integration verify fail by timeout.
+
+## [0.54.5] - 2026-12-13
+
+### Fixed
+- An infra crash names the role's real engine and model (`opencode (openai/gpt-6-sol) crashed…`), no longer "agy". An authentication failure (expired token, `HTTP 401`, `not logged in`…) does not relaunch the agent: the stage stops with `infra:` and says which login to redo (`opencode auth login` with the model's provider, `claude /login`, `codex login`, agy login); `infra` event with `fase:"auth"` and `auth` alert.
+- Verify failing on a loaded machine: Testing Library async timeouts (`findBy*`/`waitFor` with "Unable to find an element", `Timed out in waitFor`, `exceeded timeout`) count as load and go to the infra rerun instead of a code fix.
+- A request denied by the policy now reaches the agent explained: rule, reason and what the role may do (e.g. tester → Playwright MCP tools), once per rule per run (`negacao_explicada` event). In the Claude/Codex TUIs the text goes in the hook reason.
+- e2e passes only if the tester exercised the app: with no real test-tool call (browser MCP or an allowed test command) in the run, the stage returns `erro` ("e2e sem execução", `e2e_sem_execucao` event) and the demand stops for an e2e relaunch, without going back to build.
+- Read-only git commands in the demand worktree (`git diff a...b`, `git log`, `git show`…) are no longer denied as `plano-protegido`: the `...` of a range no longer counts as a `..` traversal. The manager can also list branches (`git branch --show-current`, `-a`…).
+- TUI resume: the request to the Studio retries when the keep-alive connection already closed (`fetch failed`) instead of opening a new conversation; test A6 no longer fails under load.
+
+## [0.54.4] - 2026-12-12
+
+### Fixed
+- Resume absorbs the base that moved: when a blocked demand is resumed and its base branch got commits after it started (for example, a fix for a flaky test), the hub merges the base into the integration before running again; verify runs on the new commit. In a swarm mother, phases not yet integrated also receive the updated mother. On conflict the demand stays stopped and the reason lists the files (`codigo: conflito_base`). After review (e2e onward) `entregar` still merges the base.
+- The batedor test no longer depends on the calendar date.
+
+## [0.54.3] - 2026-12-10
+
+### Fixed
+- Base verify after merge: a load failure in files the demand did not touch no longer pauses deliveries. The hub applies the same load rule as the phase verify, reruns it and reports the `verify_base_infra` alert.
+
+## [0.54.2] - 2026-12-10
+
+### Fixed
+- Agent TUI: a slow screen read no longer takes the session down. Before, the hub thought the terminal had died and tried to open another with the same id ("terminal already running"); now it reuses the live terminal or waits for the old one to close before reopening the conversation.
+- Delivery outside the hub recognizes squash merges: `entregar --fora` and the automatic detection accept the demand when merging it into the ref changes nothing, and refuse listing the files that differ.
+
+## [0.54.1] - 2026-12-10
+
+### Added
+- `verify.pastas` in `team.json`: when every file a phase changed falls under a declared folder, the phase integration verify runs only that folder's command. The parent demand and delivery still run the full verify.
+- `agy-hub entregar <slug> --fora <ref> --motivo "..."`: records that the demand was delivered another way (branch, commit or PR). The hub only accepts it after confirming the demand's code is in the ref.
+
+### Fixed
+- Heavy verifies really run one at a time on the machine: a waiter no longer gives up after 15 minutes or takes the turn of a long verify.
+- A failed verify reaches the dev with the log path, the files and the failing lines (vitest, jest, tsc, eslint), instead of an item with no file.
+- A worker timeout in a test nobody touched counts as environment: the hub reruns it on its own and doesn't send the dev to fix it.
+- The environment probe waits for the machine to calm down before counting an attempt, and the swarm parent demand resumes without probing the app.
+- A finished demand whose code is already in the base no longer shows as "needs delivery" in autonomous mode or in the Studio.
+
+## [0.54.0] - 2026-12-09
+
+### Added
+- **Claude Code and Codex in the real TUI on the card (E6).** Agents on these engines, including the swarm manager, run the harness's own interface on the Studio card, like agy. Permission stays with the hub: a hook checks the same policy as ACP mode before every tool, and the session only gets the task after that hook answers. The Team panel has "How each engine runs" (automatic, TUI or ACP per engine); automatic uses the TUI when the Studio is up.
+
+### Fixed
+- Preparing the worktree (`npm ci`) and running verify no longer freeze the hub: sessions already open keep answering instead of all dropping with "timeout initialize".
+- In the Team panel, the swarm fields no longer show red while loading.
+
+## [0.53.0] - 2026-12-09
+
+### Added
+- **Swarm and autonomy in the Team panel.** The panel has a Swarm section (phases in parallel, devs per phase and the project's total agents, with a warning when the numbers don't fit the caps) and an Autonomy section (manual, plan or dark factory, plus automatic resumes). None of it needs hand edits to `team.json` anymore.
+- **Swarm visible in the Studio.** Each phase shows in a frame with its name, state and dependencies; the manager stands out as the lead and devs appear from the moment their worktree is being prepared.
+
+### Fixed
+- A conflict between devs of the same phase no longer stalls the phase: the dev restarts on top of the integration and redoes their part, instead of the build repeating without running anyone.
+- A blocked dev no longer takes the phase down: the rest is integrated and the manager unblocks it in the integration; if it can't, the phase asks for a replan without losing the work done.
+- Files changed in the checkout or by the worktree setup no longer end up in the hub's, dev's or manager's commits.
+- The hub commits the `team.json` saved by the panel on its own during local delivery, without asking the owner to run a command.
+- `agy-hub autonomia --modo` changes only the mode and keeps resumes and externals.
+- The swarm manager's card shows in the Studio, and the agent cap fields are readable.
+
 ## [0.52.0] - 2026-12-08
 
 ### Added

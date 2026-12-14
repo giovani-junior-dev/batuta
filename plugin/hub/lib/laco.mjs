@@ -19,6 +19,7 @@ import { raizWorktrees } from './worktrees.mjs';
 import { gravarJson, lerJson } from './util.mjs';
 import { agentesDoEstagio, agentesPorMotor, cabePorMotor, maxAgentes, maxDemandas, proximaVaga, reservasAbrindo, tarefasDe, usoDoProjeto } from './vagas.mjs';
 import { motorDe, tetoDoMotor } from './motores.mjs';
+import { jaNaBase, registrarJaNaBase } from './entregue-fora.mjs';
 
 /** Depois de tantos lances do mesmo estágio sem o pipeline.json mudar, o laço desiste e chama o orquestrador. */
 export const MAX_LANCES = 3;
@@ -180,6 +181,8 @@ export function marcarOcioso(repo, slug, atualizado, agora = Date.now()) {
 /** Demanda concluída sem entrega: na fábrica escura o laço roda `entregar` (todos os gates do hub valem). Até 2 tentativas por versão. */
 export const ENTREGAS_MAX = 2;
 function decidirEntrega(d, ctx) {
+  // Código que já entrou na base por fora (PR do projeto, merge à mão): o laço registra a entrega, em qualquer modo.
+  if (d.estado === 'concluido' && !d.entrega && jaNaBase(ctx.repo, d, ctx.team)) return { slug: d.slug, atualizado: d.atualizado || null, acao: 'ja_na_base', motivo: `já está em ${d.base}` };
   if (!ehEscura(ctx.team) || d.estado !== 'concluido' || d.estagio !== 'fim' || d.entrega || d.espera_dono) return null;
   const base = { slug: d.slug, atualizado: d.atualizado || null };
   if (PROTEGIDAS.includes(d.base)) return null;
@@ -511,6 +514,9 @@ export async function executar(repo, acoes, deps = {}) {
         if (r?.ok === false) { saida.push({ ...a, executado: false, detalhe: r.motivo }); continue; }
         if (a.causa === 'laco_sem_progresso') zerarLances(repo, a.slug);
         saida.push({ ...a, executado: true, ...(r?.troca ? { troca: r.troca } : {}) });
+      } else if (a.acao === 'ja_na_base') {
+        const r = registrarJaNaBase(repo, { slugs: [a.slug] });
+        saida.push({ ...a, executado: r.length > 0 });
       } else if (a.acao === 'entregar') {
         registrarEntrega(repo, a.slug, a.atualizado);
         const r = await (deps.entregar || iniciarEntrega)(repo, a.slug);

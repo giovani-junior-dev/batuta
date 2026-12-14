@@ -3,7 +3,27 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { exigirDono } from './dono-sessao.mjs';
+import { registrarOrigem } from './config-origem.mjs';
 export const RETOMADAS_PADRAO = 3;
+/** Modos que o hub aceita (o CLI `autonomia --modo` e o painel Time do Estúdio validam por aqui). */
+export const MODOS_AUTONOMIA = ['manual', 'plano', 'escura'];
+const RETOMADAS_TETO = 20;
+
+/**
+ * Valida o que o dono pediu: { modo, retomadas_max? } → o mesmo, normalizado. retomadas_max: inteiro de 0 a 20; ausente
+ * = não mexe no valor gravado. Erro com a regra que falhou.
+ */
+export function validarAutonomia(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('autonomia inválida: use { modo, retomadas_max }');
+  if (!MODOS_AUTONOMIA.includes(v.modo)) throw new Error(`use: autonomia --modo ${MODOS_AUTONOMIA.join('|')}`);
+  const out = { modo: v.modo };
+  if (v.retomadas_max !== undefined && v.retomadas_max !== null && v.retomadas_max !== '') {
+    const n = typeof v.retomadas_max === 'string' ? Number(v.retomadas_max) : v.retomadas_max;
+    if (!Number.isInteger(n) || n < 0 || n > RETOMADAS_TETO) throw new Error(`retomadas_max: inteiro de 0 a ${RETOMADAS_TETO}`);
+    out.retomadas_max = n;
+  }
+  return out;
+}
 
 const objeto = (t) => (t?.autonomia && typeof t.autonomia === 'object' ? t.autonomia : {});
 
@@ -29,8 +49,11 @@ export function configAutonomia(team) {
 /** O dono troca o modo de autonomia (grava no team.json). Recusa dentro da sessão do orquestrador. */
 export function gravarModoAutonomia(repo, modo, team) {
   exigirDono('`autonomia --modo`');
-  if (!['plano', 'manual', 'escura'].includes(modo)) throw new Error('use: autonomia --modo plano|manual|escura');
-  team.autonomia = modo;
+  validarAutonomia({ modo });
+  const anterior = JSON.parse(JSON.stringify(team));
+  // Forma objeto ({ modo, retomadas_max, externos }) mantém os outros campos; só o modo muda.
+  team.autonomia = team.autonomia && typeof team.autonomia === 'object' ? { ...team.autonomia, modo } : modo;
+  registrarOrigem(repo, team, anterior); // o dono mudou pelo CLI: mesmo registro do painel, sem config_fora
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify(team, null, 2) + '\n');
   return modo;
 }
