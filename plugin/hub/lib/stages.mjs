@@ -4,21 +4,22 @@ import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, re
 import { dirname, join, relative } from 'node:path';
 import { rodarAgente } from './worker.mjs';
 import { estudioDoProjeto, rodarAgenteTui } from './worker-tui.mjs';
-import { adiamentos, commitar, ehDocumento, foraDaBranch, garantirWorktree, git, head, integrar, sincronizar, voltarPara } from './git.mjs';
+import { HARNESS_TUI } from './harness-tui.mjs';
+import { adiamentos, commitar, ehDocumento, foraDaBranch, garantirWorktree, git, head, integrar, recomecarDaIntegracao, sincronizar, voltarPara } from './git.mjs';
 import { itensDaCorrecao, promptCorrecao, promptDev, promptDocument, promptLente, promptReproduzir, promptReviewer, promptTester } from './prompts.mjs';
 import { esquecer, guardar, lerSessoes, retomavel } from './sessoes.mjs';
 import { pedidoDeResultado } from './canal.mjs';
 import { agora, anexarJsonl, gravarJson, lerJson, lerJsonl } from './util.mjs';
 import { gerarCronograma } from './cronograma.mjs';
-import { prepararWorktree, raizWorktrees } from './worktrees.mjs';
+import { prepararWorktree, prepararWorktreeSync, raizWorktrees, sujosDoPreparo } from './worktrees.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
 import { origensPermitidas } from './acp.mjs';
-import { familiaDaFalha, limparForaDoAr, loteDoPapel, marcarForaDoAr, modeloDe, motorDe, motorForaDoAr, motorReserva } from './motores.mjs';
+import { execucaoDe, familiaDaFalha, limparForaDoAr, loteDoPapel, marcarForaDoAr, modeloDe, motorDe, motorForaDoAr, motorReserva } from './motores.mjs';
 import { alertar } from './alertas.mjs';
 import { arqPipeline, evento, lerTeam, marcarTarefas } from './pipeline.mjs';
 import { abrirTroca, avisarTroca, avisarVolta, esforcoAjustado } from './troca-motor.mjs';
 import { protegidosDaBranch } from './freios.mjs';
-import { descricaoGapVerify, envSemEstudio, falhasDoLog, reverificarIsolado } from './verify-falhas.mjs';
+import { descricaoGapVerify, envSemEstudio, extrairFalhas, falhaDeCarga, falhasDoLog, falhouPorTimeout, reverificarIsolado } from './verify-falhas.mjs';
 import { lerVisao } from './visao.mjs';
 import { empacotarEvidencias } from './evidencias.mjs';
 import { comandoDev, pularLentosPara, testesAfetados } from './afetados.mjs';
@@ -36,6 +37,7 @@ import { comandoValido, marcarProva, provarCorrecao, provarReproducao, soDocs } 
 import { removerArquivoDeSegredos, varrerSegredos } from './segredos.mjs';
 import { comTravaDeVerify, comTravaDeVerifyAsync } from './verify-trava.mjs';
 import { ehPedidoDeLogin, resolverConta } from './e2e-conta.mjs';
+import { execucoesDoTester, MOTIVO_SEM_EXECUCAO } from './evidencia-e2e.mjs';
 import { estagiosDoEnxame } from './enxame-estagios.mjs';
 import { gapsDaMae, lerFases } from './enxame.mjs';
 
@@ -135,11 +137,12 @@ export function resumirSaida(texto, log) {
 
 export function rodarVerify(cwd, verify, log, opts) {
   if (!verify?.cmd) return { status: 'sem_verify' };
-  // opts.arquivos: só esses testes (verify.isolado); opts.pularLentos: sem os testes marcados com MARCA_LENTO.
-  const cmd = opts?.arquivos ? comandoDev({ verify }, opts.arquivos, !!opts.pularLentos, cwd) : verify.cmd;
+  // opts.arquivos: só esses testes (verify.isolado); opts.pularLentos: sem os testes marcados com MARCA_LENTO; opts.cmd: outro
+  // comando (o verify afetado da fase); opts.aviso: linha que abre o log.
+  const cmd = comandoDoVerify(cwd, verify, opts);
   const t0 = Date.now();
   // E1: uma suíte por vez na máquina (verify-trava.mjs); o verify que roda dentro dele não trava de novo.
-  const avisos = [];
+  const avisos = opts?.aviso ? [opts.aviso] : [];
   const { valor: r, esperouMs } = comTravaDeVerify(
     () => spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', timeout: (verify.timeout_s || 600) * 1000, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: { ...envSemEstudio(), AGY_SDLC_VERIFY_COM_TRAVA: '1' } }),
     { desligada: verify.trava === false, esperaMaxS: verify.espera_s, tetoS: verify.timeout_s || 600, log: (x) => avisos.push(x) },
@@ -147,26 +150,30 @@ export function rodarVerify(cwd, verify, log, opts) {
   return resultadoDoVerify(r, avisos, log, t0, esperouMs);
 }
 
+const comandoDoVerify = (cwd, verify, opts) => (opts?.cmd ? opts.cmd : opts?.arquivos ? comandoDev({ verify }, opts.arquivos, !!opts.pularLentos, cwd) : verify.cmd);
+
 function resultadoDoVerify(r, avisos, log, t0, esperouMs) {
   const completa = [...avisos, r.stdout || '', r.stderr || ''].join('\n');
   const saida = resumirSaida(completa, log);
   const duracao_s = Math.round((Date.now() - t0 - (esperouMs || 0)) / 100) / 10; // a espera pela trava não é duração do verify
   const espera_s = Math.round((esperouMs || 0) / 100) / 10;
-  if (r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM') return { status: 'timeout', saida, duracao_s, espera_s };
-  return { status: r.status === 0 ? 'pass' : 'fail', codigo: r.status, saida, completa, duracao_s, espera_s };
+  const comLog = log ? { log } : {};
+  if (r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM') return { status: 'timeout', saida, duracao_s, espera_s, ...comLog };
+  return { status: r.status === 0 ? 'pass' : 'fail', codigo: r.status, saida, completa, duracao_s, espera_s, ...comLog };
 }
 
 /**
- * O mesmo verify, sem segurar o event loop do processo (spawn e espera da trava assíncronos). Para o estágio do enxame, que tem
- * outras fases e a batida da trava da mãe rodando no mesmo processo. Devolve o mesmo formato do rodarVerify.
+ * O mesmo verify, sem segurar o event loop do processo (spawn e espera da trava assíncronos). É o dos estágios: o processo tem
+ * sessões ACP vivas (outros devs, a vigia do gerente, as outras fases do enxame) e a batida da trava da mãe. Devolve o mesmo formato do rodarVerify.
  */
-export async function rodarVerifyAsync(cwd, verify, log) {
+export async function rodarVerifyAsync(cwd, verify, log, opts) {
   if (!verify?.cmd) return { status: 'sem_verify' };
+  const cmd = comandoDoVerify(cwd, verify, opts);
   const t0 = Date.now();
-  const avisos = [];
+  const avisos = opts?.aviso ? [opts.aviso] : [];
   const { valor: r, esperouMs } = await comTravaDeVerifyAsync(() => new Promise((resolver) => {
     const saida = []; let erro = null; let estourou = false;
-    const f = spawn(verify.cmd, { cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', env: { ...envSemEstudio(), AGY_SDLC_VERIFY_COM_TRAVA: '1' } });
+    const f = spawn(cmd, { cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', env: { ...envSemEstudio(), AGY_SDLC_VERIFY_COM_TRAVA: '1' } });
     const relogio = setTimeout(() => { estourou = true; matarArvore(f); }, (verify.timeout_s || 600) * 1000);
     const junta = (b) => saida.push(b);
     f.stdout.on('data', junta); f.stderr.on('data', junta);
@@ -180,31 +187,52 @@ export async function rodarVerifyAsync(cwd, verify, log) {
  * Verify do dev: só os testes afetados pelo que ele mudou (team.verify.afetados !== false). Sem testes afetados passa e
  * registra; a integração roda a suíte inteira. Suíte completa quando os afetados passam de 60% ou um gatilho mudou.
  */
-function verifyDoDev(wt, p, team, log) {
-  if (!team.verify?.cmd || team.verify.afetados === false) return rodarVerify(wt, team.verify, log);
+async function verifyDoDev(wt, p, team, log) {
+  if (!team.verify?.cmd || team.verify.afetados === false) return rodarVerifyAsync(wt, team.verify, log);
   let mudados;
-  try { mudados = (git(wt, ['diff', '--name-only', '--no-renames', `${p.branch}...HEAD`]) || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean); } catch { return rodarVerify(wt, team.verify, log); }
+  try { mudados = (git(wt, ['diff', '--name-only', '--no-renames', `${p.branch}...HEAD`]) || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean); } catch { return rodarVerifyAsync(wt, team.verify, log); }
   const a = testesAfetados(wt, mudados);
-  if (a.completo) return rodarVerify(wt, team.verify, log);
+  if (a.completo) return rodarVerifyAsync(wt, team.verify, log);
   if (!a.arquivos.length) {
     const saida = `verify afetados: ${a.motivo} (mudados: ${mudados.join(', ') || 'nenhum'}); a integração roda a suíte completa`;
     try { mkdirSync(dirname(log), { recursive: true }); writeFileSync(log, saida); } catch { /* sem log, segue */ }
     return { status: 'pass', saida, duracao_s: 0 };
   }
-  return rodarVerify(wt, team.verify, log, { arquivos: a.arquivos, pularLentos: pularLentosPara(mudados) });
+  return rodarVerifyAsync(wt, team.verify, log, { arquivos: a.arquivos, pularLentos: pularLentosPara(mudados) });
 }
 
-// E1: o texto do verify diz que algo estourou o tempo (teste de 5 s com a máquina ocupada, suíte inteira).
-// Marcas de timeout dos corredores: node:test ("test timed out after Nms", "Promise resolution is still pending",
-// ERR_TEST_FAILURE com timed out/cancelledByParent), vitest ("Test timed out in Nms", "Hook timed out in"), jest
-// ("Exceeded timeout of N ms", "thrown: \"Exceeded timeout"), mocha ("Timeout of Nms exceeded") e ETIMEDOUT. A palavra solta
-// "timeout" (nome de teste, opção de config) não conta.
-const TEXTO_TIMEOUT = /\b(?:test|hook|suite|teste)\s+timed\s+out\b|timed out after \d+|timed out in \d+|\bETIMEDOUT\b|exceeded timeout of \d+|timeout of \d+\s*m?s exceeded|ERR_TEST_FAILURE[^\n]*(?:timed out|cancelledByParent)|cancelledByParent[^\n]*timed out/i;
-export const falhouPorTimeout = (texto) => TEXTO_TIMEOUT.test(String(texto || ''));
+/**
+ * Verify afetado da integração de uma fase do enxame: `team.verify.pastas` ({ "prefixo/": "comando" }, declarado pelo
+ * projeto) diz o verify de cada parte. Todo arquivo que a fase mudou (fora de `ignorar`: a SPEC e as tarefas dela) cai num
+ * prefixo declarado: roda só o comando desses prefixos. Senão, ou sem a declaração, ou com `verify.afetados: false`,
+ * `cmd: null` (a suíte inteira) e o motivo. A suíte inteira roda de todo jeito no verify da mãe, quando a fase entra nela.
+ * @returns {{ cmd: string|null, pastas?: string[], motivo: string }}
+ */
+export function comandoAfetado(team, mudados, ignorar = []) {
+  const v = team?.verify || {};
+  if (v.afetados === false) return { cmd: null, motivo: 'verify afetado desligado (verify.afetados: false): suíte completa' };
+  const pastas = v.pastas && typeof v.pastas === 'object' && !Array.isArray(v.pastas) ? Object.entries(v.pastas).filter(([k, c]) => k && typeof c === 'string' && c.trim()) : [];
+  if (!pastas.length) return { cmd: null, motivo: 'verify afetado indisponível: o team.json não declara verify.pastas ({ "pasta/": "comando de verify dela" }); suíte completa' };
+  const arquivos = (mudados || []).map((f) => String(f).replace(/\\/g, '/')).filter((f) => !ignorar.some((i) => f.startsWith(i)));
+  if (!arquivos.length) return { cmd: null, motivo: 'verify afetado: nenhum arquivo mudado fora da SPEC da fase; suíte completa' };
+  const usadas = [];
+  for (const f of arquivos) {
+    const p = pastas.find(([k]) => f.startsWith(k.replace(/\\/g, '/').replace(/^\.\//, '')));
+    if (!p) return { cmd: null, motivo: `verify afetado: ${f} está fora de verify.pastas; suíte completa` };
+    if (!usadas.includes(p[0])) usadas.push(p[0]);
+  }
+  const cmds = [...new Set(usadas.map((k) => v.pastas[k].trim()))];
+  return { cmd: cmds.length === 1 ? cmds[0] : cmds.map((c) => `(${c})`).join(' && '), pastas: usadas, motivo: `verify afetado: ${usadas.join(', ')}` };
+}
+
+export { falhouPorTimeout } from './verify-falhas.mjs';
 /** Há falhas lidas e todas apontam um arquivo (dá para rodar cada uma sozinha). Sem falhas lidas, não. */
 const falhasIsolaveis = (falhas) => falhas.length > 0 && falhas.every((f) => f.arquivo);
 /** Arquivos que a demanda mudou em relação à base (vazio se o git não responder). */
-const arquivosMudados = (wt, base) => { try { return (git(wt, ['diff', '--name-only', '--no-renames', `${base}...HEAD`]) || '').split(/\r?\n/).map((l) => l.trim().replace(/\\/g, '/')).filter(Boolean); } catch { return []; } };
+export const arquivosMudados = (wt, base) => { try { return (git(wt, ['diff', '--name-only', '--no-renames', `${base}...HEAD`]) || '').split(/\r?\n/).map((l) => l.trim().replace(/\\/g, '/')).filter(Boolean); } catch { return []; } };
+/** Base de "o que os devs tocaram": na fase do enxame, a base da mãe (conta o que as outras fases já levaram para ela). */
+const baseDosDevs = (repo, p) => (p.adw === 'fase' && p.fase_de ? lerJson(arqPipeline(repo, p.fase_de), null)?.base || p.base : p.base);
+export { falhaDeCarga } from './verify-falhas.mjs';
 
 /** Registra o tempo de um verify (metricas.mjs soma por estágio). */
 export function eventoVerify(repo, slug, estagio, v, extra = {}) {
@@ -306,15 +334,28 @@ export async function executar(repo, team, o) {
   }
   return r;
 }
+/**
+ * Executor da sessão (E4/E6): 'tui' | 'acp' | 'sem_estudio' (execucao=tui sem o Estúdio no ar). team.json → execucao por
+ * motor (motores.mjs → execucaoDe); auto = TUI com o Estúdio no ar. OpenCode sempre ACP. Sessão com exigePolitica (gerente
+ * da fase: lista fechada do hub e regra de escrita) só vai à TUI de Claude Code/Codex, onde a ponte de hooks aplica a política
+ * do hub; na TUI do agy valem só as listas do próprio agy, então ali ela fica no ACP.
+ */
+export function executorDe(team, motor, estudioNoAr, o = {}) {
+  const ex = execucaoDe(team, motor || 'agy');
+  if (ex === 'acp' || (o.exigePolitica && !HARNESS_TUI.includes(motor))) return 'acp';
+  if (estudioNoAr) return 'tui';
+  return ex === 'tui' ? 'sem_estudio' : 'acp';
+}
 async function executarNoMotor(repo, team, o) {
   o = { ...o, canal: team.canal !== false };
-  const modo = team.execucao || 'auto';
-  // Só o agy tem TUI do hub. OpenCode, Claude Code e Codex rodam por ACP (a TUI do OpenCode aparece no card pelo attach).
-  // soAcp (E4): a vigia do gerente precisa do `parar` do worker ACP; a TUI não o tem.
-  if (modo !== 'acp' && !o.soAcp && (o.motor || 'agy') === 'agy') {
+  // agy, Claude Code e Codex têm TUI do hub no card (E4/E6); OpenCode roda por ACP (a TUI dele aparece pelo attach).
+  // A vigia do gerente usa o `parar` (ACP e TUI têm).
+  const motor = o.motor || 'agy';
+  if (execucaoDe(team, motor) !== 'acp') {
     const est = await estudioDoProjeto(repo);
-    if (est) return rodarAgenteTui(o, est);
-    if (modo === 'tui') return { ok: false, erro: 'nao abriu sessao: execucao=tui mas o Estúdio não está no ar (agy-hub estudio --detach)' };
+    const ex = executorDe(team, motor, !!est, o);
+    if (ex === 'tui') return rodarAgenteTui(o, est);
+    if (ex === 'sem_estudio') return { ok: false, erro: 'nao abriu sessao: execucao=tui mas o Estúdio não está no ar (agy-hub estudio --detach)' };
   }
   return rodarAgente(o);
 }
@@ -360,6 +401,11 @@ async function executarComRepeticao(repo, team, p, c, estagio, nome, runInicial,
     const r = await executar(repo, team, o);
     if (o.aoTerminar) o.aoTerminar(o.runDir);
     if (r.pelaResposta) evento(repo, { slug: p.slug, tipo: 'resultado_pela_resposta', estagio, agente: nome, tentativa: p.tentativa_build, run });
+    // Falha de autenticação: repetir não resolve (token vencido); para na hora como infra, com o login a refazer na mensagem.
+    if (r.fase === 'auth') {
+      evento(repo, { slug: p.slug, tipo: 'infra', estagio, agente: nome, tentativa: p.tentativa_build, repeticao: k + 1, run, motivo: r.erro, fase: 'auth' });
+      return { ...r, ok: false, erro: `infra: ${r.erro}`, run, runDir: o.runDir };
+    }
     if (r.ok || r.fase === 'recusa' || !INFRA_REPETIVEL.test(r.erro || '')) return { ...r, run, runDir: o.runDir };
     const info = { slug: p.slug, tipo: 'infra', estagio, agente: nome, tentativa: p.tentativa_build, repeticao: k + 1, run, motivo: r.erro, ...(r.fase ? { fase: r.fase } : {}) };
     evento(repo, info);
@@ -396,10 +442,9 @@ function guardarSessaoDoRun(repo, slug, team, agente, r, { cwd, rodada, extra = 
 
 /** A sessão guardada do agente serve para esta rodada? { retomar: { sessionId } | null, anterior }. Registra por que não. */
 async function executorPrevisto(repo, team, motor) {
-  const modo = team.execucao || 'auto';
-  if (modo === 'acp' || (motor || 'agy') !== 'agy') return 'acp';
-  if (modo === 'tui') return 'tui';
-  return (await estudioDoProjeto(repo)) ? 'tui' : 'acp';
+  if (execucaoDe(team, motor || 'agy') === 'acp') return 'acp';
+  const ex = executorDe(team, motor || 'agy', !!(await estudioDoProjeto(repo)));
+  return ex === 'sem_estudio' ? 'tui' : ex;
 }
 
 async function decidirRetomada(repo, slug, team, agente, { motor, cwd, confere }) {
@@ -452,19 +497,30 @@ async function construir(repo, p, team, estadoTarefas) {
     const wt = c.dev(tar.n);
     const { criado } = garantirWorktree(repo, wt, c.branchDev(tar.n), p.branch);
     if (refazer && !criado) voltarPara(wt, headRefazer);
-    if (!criado && !sincronizar(wt, p.branch)) return { n: tar.n, falha: `conflito ao atualizar dev-${tar.n} com ${p.branch}` };
-    const prep = prepararWorktree(repo, wt, team);
+    const agente = `dev-${tar.n}`;
+    // Conflito ao absorver a integração (outro dev já integrou o mesmo trecho): o dev recomeça da integração atual e refaz a parte
+    // dele. Sem isso a tentativa falhava aqui, sem rodar agente nenhum, e repetia igual até o thrash.
+    let recomeco = null;
+    if (!criado && !sincronizar(wt, p.branch)) {
+      const antes = recomecarDaIntegracao(wt, p.branch);
+      if (!antes) return { n: tar.n, falha: `conflito ao atualizar dev-${tar.n} com ${p.branch}` };
+      evento(repo, { slug: p.slug, tipo: 'dev_recomecou', agente, tentativa: t, commit_anterior: antes.commit, wip: antes.wip, base: p.branch });
+      const consulta = [antes.commit, antes.wip].filter(Boolean).map((h) => `git show ${h}`).join(' e ');
+      recomeco = { dono: agente, descricao: `sua entrega anterior conflitou com o que os outros devs já integraram e não entrou. A sua pasta foi reposta na integração atual (${p.branch}): refaça a sua parte em cima dela, sem desfazer o que já está lá. O trabalho anterior fica para consulta (${consulta}).` };
+    }
+    const prep = await prepararWorktree(repo, wt, team);
     if (!prep.ok) return { n: tar.n, ok: false, erro: `infra: ${prep.erro}` };
     encerrarProcessosEm(wt); // sobra de tentativa anterior segurando arquivos
     // Correção: a mesma conversa do dev, só com os itens dele. Sem conversa que sirva, a tarefa inteira como sempre (K3).
-    const agente = `dev-${tar.n}`;
-    const meus = gaps.filter((g) => g.dono === agente || g.dono === '*');
-    const dec = !refazer && meus.length ? await decidirRetomada(repo, p.slug, team, agente, { motor: motorDe(team, 'dev'), cwd: wt }) : { retomar: null, anterior: null };
+    const gapsDoDev = recomeco ? [...gaps, recomeco] : gaps;
+    const meus = gapsDoDev.filter((g) => g.dono === agente || g.dono === '*');
+    // Recomeço: a conversa guardada fala de uma pasta que não existe mais; vai a tarefa inteira.
+    const dec = !refazer && !recomeco && meus.length ? await decidirRetomada(repo, p.slug, team, agente, { motor: motorDe(team, 'dev'), cwd: wt }) : { retomar: null, anterior: null };
     const delta = dec.retomar && dec.anterior?.commit ? (git(wt, ['diff', '--name-only', '--no-renames', `${dec.anterior.commit}..HEAD`], { permitirFalha: true }) || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
     const r = await executarComRepeticao(repo, team, p, c, 'build', agente, run, (rr) => {
       const runDir = runDirDe(c, rr, agente);
       const resultadoArq = join(runDir, 'resultado.json');
-      const completo = promptDev({ slug: p.slug, n: tar.n, tentativa: t, wt, spec: c.spec, tarefa: tar.texto, gaps, orientacao, refazer, licoes, resultado: resultadoArq, fase: fase === null ? null : { n: fase, itens: itensDaFase(plano, fase).filter((i) => i.tipo === 'tarefa' && i.dono === agente) } });
+      const completo = promptDev({ slug: p.slug, n: tar.n, tentativa: t, wt, spec: c.spec, tarefa: tar.texto, gaps: gapsDoDev, orientacao, refazer, licoes, resultado: resultadoArq, fase: fase === null ? null : { n: fase, itens: itensDaFase(plano, fase).filter((i) => i.tipo === 'tarefa' && i.dono === agente) } });
       return {
         papel: 'dev', nome: agente, cwd: wt, runDir, ptyId: `${p.slug}.${rr}.dev-${tar.n}`,
         prompt: dec.retomar ? promptCorrecao({ itens: itensDaCorrecao(meus), delta, resultado: resultadoArq }) : completo,
@@ -477,6 +533,8 @@ async function construir(repo, p, team, estadoTarefas) {
   });
 
   const gapsNovos = [];
+  // E4: na fase, dev bloqueado não para o build: o que os outros entregaram integra, e o bloqueio vai ao gerente (destravar).
+  const bloqueados = [];
   for (const r of res) {
     if (r.falha) { gapsNovos.push({ dono: `dev-${r.n}`, descricao: r.falha }); continue; }
     if (!r.ok) {
@@ -484,8 +542,13 @@ async function construir(repo, p, team, estadoTarefas) {
       gapsNovos.push({ dono: `dev-${r.n}`, descricao: `entrega incompleta: ${r.erro}` });
       continue;
     }
-    if (r.resultado.status === 'bloqueado') return { resultado: 'erro', motivo: comNegacao(`dev-${r.n} bloqueado: ${r.resultado.bloqueio || r.resultado.resumo}`, r), inicio, run };
+    if (r.resultado.status === 'bloqueado') {
+      const motivo = comNegacao(`dev-${r.n} bloqueado: ${r.resultado.bloqueio || r.resultado.resumo}`, r);
+      if (p.adw !== 'fase') return { resultado: 'erro', motivo, inicio, run };
+      bloqueados.push({ dono: `dev-${r.n}`, descricao: motivo, bloqueio: true });
+    }
   }
+  const comBloqueio = (x) => (bloqueados.length ? { ...x, gaps: [...(x.gaps || []), ...bloqueados], dev_bloqueado: bloqueados } : x);
 
   // Commit + verify por dev, depois merge na integração.
   const detalhes = [];
@@ -493,10 +556,10 @@ async function construir(repo, p, team, estadoTarefas) {
   for (const r of res.filter((x) => x.ok && x.resultado?.status === 'ok')) {
     const wt = c.dev(r.n);
     const permitidos = team.barrar_arquivos_alheios === false ? null : permitidosDaTarefa(tarefas.find((x) => x.n === r.n)?.texto);
-    const cm = commitar(wt, `feat(${p.slug}): dev-${r.n} tentativa ${t}`, { permitidos });
+    const cm = commitar(wt, `feat(${p.slug}): dev-${r.n} tentativa ${t}`, { permitidos, ignorar: sujosDoPreparo(repo, wt) });
     estadoTarefas[`dev-${r.n}`] = { estado: 'aguardando_veredito', rodada: t }; // o processo já saiu; a conversa fica guardada até o veredito
     guardarSessaoDoRun(repo, p.slug, team, `dev-${r.n}`, r, { cwd: wt, rodada: t, extra: { commit: cm.hash || head(wt), itens: Array.isArray(r.resultado?.itens) ? r.resultado.itens.slice(0, 60) : [] } });
-    const v = verifyDoDev(wt, p, team, join(r.runDir || runDirDe(c, run, `dev-${r.n}`), 'verify.log'));
+    const v = await verifyDoDev(wt, p, team, join(r.runDir || runDirDe(c, run, `dev-${r.n}`), 'verify.log'));
     eventoVerify(repo, p.slug, 'build', v, { onde: `dev-${r.n}`, commit: cm.hash });
     detalhes.push({ dev: `dev-${r.n}`, commit: cm.hash, arquivos: cm.arquivos, barrados: cm.barrados, verify: v.status });
     const adiados = team.barrar_adiamentos === false ? [] : adiamentos(wt, p.branch);
@@ -507,13 +570,14 @@ async function construir(repo, p, team, estadoTarefas) {
     // Verify isolado é só indício: os testes de um dev podem depender dos arquivos de outro. Quem decide é o verify da integração.
     if (v.status === 'fail') suspeitos.push(`dev-${r.n}`);
   }
-  if (gapsNovos.length) return { resultado: 'fail', motivo: `${gapsNovos.length} problema(s) no build`, gaps: gapsNovos, inicio, run, detalhes };
+  if (gapsNovos.length) return comBloqueio({ resultado: 'fail', motivo: `${gapsNovos.length} problema(s) no build`, gaps: gapsNovos, inicio, run, detalhes });
 
   for (const tar of tarefas) {
     const m = integrar(c.integracao, c.branchDev(tar.n), `merge dev-${tar.n} (${p.slug}, tentativa ${t})`);
     if (!m.ok) gapsNovos.push({ dono: `dev-${tar.n}`, descricao: `conflito de merge em: ${m.conflitos.join(', ')} — toque só nos seus arquivos` });
   }
-  if (gapsNovos.length) return { resultado: 'fail', motivo: 'conflito ao integrar', gaps: gapsNovos, inicio, run, detalhes };
+  if (gapsNovos.length) return comBloqueio({ resultado: 'fail', motivo: 'conflito ao integrar', gaps: gapsNovos, inicio, run, detalhes });
+  if (bloqueados.length) return comBloqueio({ resultado: 'fail', motivo: bloqueados.map((b) => b.descricao).join('; '), inicio, run, detalhes });
 
   // F7: docs só muda documento; bug só passa com o mesmo teste da reprodução passando (quem roda é o hub, não o agente).
   const barra = barraDoTipo(repo, p, team, c, run, inicio, detalhes);
@@ -522,16 +586,31 @@ async function construir(repo, p, team, estadoTarefas) {
   // Só árvore limpa vira verify_ok: o verify tem que ter visto exatamente o HEAD.
   // O plano.html (caixas marcadas pelo hub) não conta como sujeira: ele muda a cada marca e não entra no verify.
   const integracaoLimpa = (git(c.integracao, ['status', '--porcelain'], { permitirFalha: true }) ?? 'x').split(/\r?\n/).filter((l) => l.trim() && !/docs\/planos\/[^/]+\/plano\.html$/.test(l)).length === 0;
-  const vi = rodarVerify(c.integracao, team.verify, join(runDirDe(c, run, 'integracao'), 'verify.log'));
-  eventoVerify(repo, p.slug, 'build', vi, { onde: 'integracao', commit: head(c.integracao) });
+  // E4: na fase do enxame, o verify afetado (verify.pastas) quando a fase só toca parte do projeto; a mãe roda a suíte inteira.
+  const af = p.adw === 'fase' ? comandoAfetado(team, arquivosMudados(c.integracao, p.base), [`specs/${p.slug}/`, `specs/${p.fase_de}/`, 'docs/planos/']) : null;
+  const optsVerify = af ? { aviso: af.motivo, ...(af.cmd ? { cmd: af.cmd } : {}) } : undefined;
+  const modo = af?.cmd ? { modo: 'afetado', pastas: af.pastas } : {};
+  const vi = await rodarVerifyAsync(c.integracao, team.verify, join(runDirDe(c, run, 'integracao'), 'verify.log'), optsVerify);
+  eventoVerify(repo, p.slug, 'build', vi, { onde: 'integracao', commit: head(c.integracao), ...modo });
   let vf = vi;
-  // E1: timeout sem arquivo isolável (a suíte inteira disputou CPU): roda a suíte de novo, inteira e sozinha, uma vez.
-  if (vf.status === 'fail' && falhouPorTimeout(vf.completa || vf.saida) && !falhasIsolaveis(falhasDoLog(vf.completa || vf.saida, 5, c.integracao))) {
-    const v2 = rodarVerify(c.integracao, team.verify, join(runDirDe(c, run, 'integracao'), 'verify-reexec.log'));
-    eventoVerify(repo, p.slug, 'build', v2, { onde: 'integracao', commit: head(c.integracao), reexecucao: true });
+  const textoDe = (v) => v.completa || v.saida;
+  const tocados = arquivosMudados(c.integracao, baseDosDevs(repo, p));
+  // E1: timeout sem arquivo isolável (a suíte inteira disputou CPU), ou falha com sinais de carga só em testes que os devs não
+  // tocaram: roda de novo, inteiro e sozinho (sob a trava), uma vez.
+  const deCarga = (v) => v.status === 'fail' && falhaDeCarga(textoDe(v), tocados, c.integracao);
+  if (vf.status === 'fail' && ((falhouPorTimeout(textoDe(vf)) && !falhasIsolaveis(falhasDoLog(textoDe(vf), 5, c.integracao))) || deCarga(vf))) {
+    const v2 = await rodarVerifyAsync(c.integracao, team.verify, join(runDirDe(c, run, 'integracao'), 'verify-reexec.log'), optsVerify);
+    eventoVerify(repo, p.slug, 'build', v2, { onde: 'integracao', commit: head(c.integracao), reexecucao: true, ...modo });
     if (v2.status === 'pass') {
-      evento(repo, { slug: p.slug, tipo: 'verify_instavel', estagio: 'build', falhas: ['timeout reexecutado'], run, classe: 'infra', motivo: 'timeout; a suíte passou rodando sozinha' });
-      return { resultado: 'pass', motivo: 'verify instável (infra): timeout; a suíte passou rodando sozinha', inicio, run, detalhes, motores: motoresDoBuild(c.runs, tarefas.map((x) => `dev-${x.n}`), team) };
+      evento(repo, { slug: p.slug, tipo: 'verify_instavel', estagio: 'build', falhas: ['timeout reexecutado'], run, classe: 'infra', motivo: 'timeout ou carga; a suíte passou rodando sozinha' });
+      return { resultado: 'pass', motivo: 'verify instável (infra): timeout ou carga; a suíte passou rodando sozinha', inicio, run, detalhes, motores: motoresDoBuild(c.runs, tarefas.map((x) => `dev-${x.n}`), team) };
+    }
+    // De novo com carga e só em teste alheio: a máquina segue sem fôlego (outras suítes, devs rodando testes). Não é do dev:
+    // erro de infra, o hub espera e retoma o estágio (retomar-infra), sem gap.
+    if (deCarga(v2)) {
+      const arqs = extrairFalhas(textoDe(v2)).arquivos.slice(0, 5).join(', ');
+      evento(repo, { slug: p.slug, tipo: 'verify_infra', estagio: 'build', falhas: ['carga reexecutada'], arquivos: extrairFalhas(textoDe(v2)).arquivos.slice(0, 20), run, motivo: 'sinais de carga duas vezes' });
+      return { resultado: 'erro', motivo: `infra: verify da integração falhou duas vezes com sinais de carga (timeout de worker) só em testes que os devs não tocaram (${arqs}); log: ${v2.log || ''}`, inicio, run, detalhes };
     }
     vf = v2;
   }
@@ -551,16 +630,18 @@ async function construir(repo, p, team, estadoTarefas) {
       }
     }
     const donos = suspeitos.length ? suspeitos : ['*'];
-    const gap = descricaoGapVerify(falhas, team.verify.cmd, vf.saida);
-    return { resultado: 'fail', motivo: gap.motivo, gaps: donos.map((dono) => ({ dono, descricao: gap.descricao, ...(falhas.length ? { falhas: gap.falhas } : {}) })), inicio, run, detalhes };
+    const gap = descricaoGapVerify(falhas, optsVerify?.cmd || team.verify.cmd, vf.saida, { log: vf.log, completa: vf.completa });
+    const ev = gap.evidencia ? { evidencia: gap.evidencia, arquivo: gap.arquivo } : {};
+    return { resultado: 'fail', motivo: gap.motivo, gaps: donos.map((dono) => ({ dono, descricao: gap.descricao, ...ev, ...(falhas.length ? { falhas: gap.falhas } : {}) })), inicio, run, detalhes };
   }
   // Suíte completa verde neste commit: aprovação e entrega reaproveitam (verify-reuso.mjs).
   if (plano) {
     // Marcas do hub (F5b): V de verify com o comando rodado e T `[wip]` dos devs que entregaram (a revisão as fecha).
-    if (vi.status === 'pass') marcasDoVerify(repo, p, { plano, fase, cmd: team.verify.cmd, log: relative(repo, join(runDirDe(c, run, 'integracao'), 'verify.log')).replaceAll('\\', '/'), run });
+    if (vi.status === 'pass' && !af?.cmd) marcasDoVerify(repo, p, { plano, fase, cmd: team.verify.cmd, log: relative(repo, join(runDirDe(c, run, 'integracao'), 'verify.log')).replaceAll('\\', '/'), run });
     marcasDoBuild(repo, p, { plano, fase, detalhes, run });
   }
-  const verify_ok = vi.status === 'pass' && integracaoLimpa ? { commit: head(c.integracao), arvore: git(c.integracao, ['rev-parse', 'HEAD^{tree}']), quando: agora(), duracao_s: vi.duracao_s ?? 0, estagio: 'build' } : undefined;
+  // Só a suíte completa vira verify_ok (o verify afetado da fase não prova o resto).
+  const verify_ok = vi.status === 'pass' && integracaoLimpa && !af?.cmd ? { commit: head(c.integracao), arvore: git(c.integracao, ['rev-parse', 'HEAD^{tree}']), quando: agora(), duracao_s: vi.duracao_s ?? 0, estagio: 'build' } : undefined;
   return { resultado: 'pass', motivo: `${tarefas.length} dev(s) integrados; verify: ${vi.status}`, ...(verify_ok ? { verify_ok } : {}), inicio, run, detalhes, motores: motoresDoBuild(c.runs, tarefas.map((x) => `dev-${x.n}`), team) };
 }
 
@@ -593,7 +674,7 @@ export async function agenteUnico(repo, p, team, papel, montarPrompt, extra = {}
     let verificacao = { saida: 'team.json sem verify configurado' };
     try {
       execFileSync('git', ['worktree', 'add', '--detach', verifyDir, 'HEAD'], { cwd: c.integracao, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      verificacao = rodarVerify(verifyDir, team.verify || {});
+      verificacao = await rodarVerifyAsync(verifyDir, team.verify || {});
     } catch (e) { verificacao = { saida: String(e.stderr || e.message) }; }
     finally {
       try { execFileSync('git', ['worktree', 'remove', '--force', verifyDir], { cwd: c.integracao, windowsHide: true, stdio: 'ignore' }); } catch { /* worktree não criado ou já removido */ }
@@ -821,7 +902,7 @@ export async function e2e(repo, p, team) {
   const inicio = agora();
   if (!team.run?.cmd) return { resultado: 'erro', motivo: 'team.json sem "run" (como subir o app para o e2e)', inicio };
   const c = caminhos(repo, p.slug);
-  const prep = prepararWorktree(repo, c.integracao, team);
+  const prep = await prepararWorktree(repo, c.integracao, team);
   if (!prep.ok) return { resultado: 'erro', motivo: prep.erro, inicio };
   encerrarProcessosEm(c.integracao); // app de e2e anterior ou servidor esquecido ainda de pé
   let commitTestado = null; // o commit que este e2e testa: lido antes de subir o app, é o que a aprovação grava
@@ -880,6 +961,11 @@ export async function e2e(repo, p, team) {
         { run, escrita: [tmp], origens: origensPermitidas([url]), segredos: estudio ? [estudio.token] : [], arquivoSegredos, aoTerminar: (runDir) => guardarPlaywright(c.integracao, runDir, estudio?.token) });
       a = ocultarToken(a, estudio?.token, join(runDirDe(c, a.run, 'tester'), 'resultado.json'));
       if (!a.r) return a;
+    }
+    // F5: sem nenhuma chamada de ferramenta de teste no run, o e2e não exercitou o app: erro (relança), não falha de código.
+    if (!execucoesDoTester(runDirDe(c, a.run, 'tester'))) {
+      evento(repo, { slug: p.slug, tipo: 'e2e_sem_execucao', run: a.run });
+      return { resultado: 'erro', sem_execucao: true, motivo: MOTIVO_SEM_EXECUCAO, inicio: a.inicio, run: a.run };
     }
     guardarLicoes(repo, team, a.r.licoes, { slug: p.slug, run: a.run, papel: 'tester' }, runDirDe(c, a.run, 'tester'));
     const criterios = a.r.criterios || [];
@@ -979,7 +1065,7 @@ export async function reproduzir(repo, p, team) {
   const wt = c.dev(tar.n);
   const { criado } = garantirWorktree(repo, wt, c.branchDev(tar.n), p.branch);
   if (!criado && !sincronizar(wt, p.branch)) return { resultado: 'erro', motivo: `conflito ao atualizar ${agente} com ${p.branch}`, inicio };
-  const prep = prepararWorktree(repo, wt, team);
+  const prep = await prepararWorktree(repo, wt, team);
   if (!prep.ok) return { resultado: 'erro', motivo: `infra: ${prep.erro}`, inicio };
   encerrarProcessosEm(wt); // sobra de tentativa anterior segurando arquivos
   const anteriores = reproducoesSemProva(p);
@@ -1015,7 +1101,7 @@ export async function reproduzir(repo, p, team) {
   const valido = comandoValido(rep.comando, rep.teste, isolado);
   if (!valido.ok) return semProva(valido.motivo, `O hub não roda comando livre: ${valido.motivo}. Reporte de novo com reportar_reproducao.`);
   const base = head(c.integracao);
-  const prova = provarReproducao({ repo, base, wt, teste: rep.teste, comando: rep.comando, isolado, preparar: (dir) => prepararWorktree(repo, dir, team) });
+  const prova = provarReproducao({ repo, base, wt, teste: rep.teste, comando: rep.comando, isolado, preparar: (dir) => prepararWorktreeSync(repo, dir, team) });
   try { const dir = join(r.runDir, 'prova'); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'reproducao-base.log'), `$ ${rep.comando}\n# base ${base}\n# ok: ${prova.ok}${prova.motivo ? ` (${prova.motivo})` : ''}\n${prova.saida}\n`); } catch { /* sem evidência em arquivo: a saída segue no gap */ }
   evento(repo, { slug: p.slug, tipo: 'reproducao', ok: prova.ok, teste: rep.teste, base, ...(prova.motivo ? { motivo: prova.motivo } : {}) });
   if (!prova.ok) {
@@ -1061,5 +1147,5 @@ function barraDoTipo(repo, p, team, c, run, inicio, detalhes) {
 }
 
 // E4 enxame: o estágio da mãe (`enxame`) e o da fase (`gerente`) recebem de cá o que é daqui (enxame-estagios.mjs não importa este arquivo).
-const { enxame, gerente } = estagiosDoEnxame({ caminhos, build, agenteUnico, executar, novoRun, lerTarefas, permBase, rodarVerify: rodarVerifyAsync, eventoVerify });
+const { enxame, gerente } = estagiosDoEnxame({ caminhos, build, agenteUnico, executar, novoRun, lerTarefas, permBase, rodarVerify: rodarVerifyAsync, eventoVerify, arquivosMudados, falhaDeCarga });
 export const ESTAGIOS = { reproduzir, build, review, e2e, document: documentar, enxame, gerente };

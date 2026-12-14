@@ -51,12 +51,12 @@
 
   const estado = { grafo: null, demandas: [], slug: params.get('slug') || lembrado('slug', null), sel: 'orq', aba: 'terminal', pos: {}, arrastando: null, detalhe: null, detalheEm: 0, maximo: null, zoom: Math.min(2, Math.max(0.25, Number(lembrado('zoom', 1)) || 1)), panorama: null };
   const el = (tag, cls, texto) => { const e = document.createElement(tag); if (cls) e.className = cls; if (texto !== undefined) e.textContent = texto; return e; };
-  const COR_ESTADO = { ativo: 'laranja', ok: 'verde', erro: 'vermelho', bloqueado: 'vermelho', reprovado: 'vermelho', atencao: 'vermelho', aprovando: 'laranja', monitorando: 'azul', fila: '' };
-  const COR_TEXTO = { ativo: 'var(--laranja-claro)', ok: 'var(--verde)', erro: '#ff8a80', bloqueado: '#ff8a80', reprovado: '#ff8a80', atencao: '#ff8a80', aprovando: 'var(--laranja-claro)', monitorando: 'var(--destaque)', fila: 'var(--mut)' };
+  const COR_ESTADO = { preparando: 'azul', ativo: 'laranja', ok: 'verde', erro: 'vermelho', bloqueado: 'vermelho', reprovado: 'vermelho', atencao: 'vermelho', aprovando: 'laranja', monitorando: 'azul', fila: '' };
+  const COR_TEXTO = { preparando: 'var(--destaque)', ativo: 'var(--laranja-claro)', ok: 'var(--verde)', erro: '#ff8a80', bloqueado: '#ff8a80', reprovado: '#ff8a80', atencao: '#ff8a80', aprovando: 'var(--laranja-claro)', monitorando: 'var(--destaque)', fila: 'var(--mut)' };
   const MARCAS = { Claude: 'claude', agy: 'antigravity', OpenCode: 'opencode', Codex: 'codex' }; // rótulo do motor no card → arquivo em marcas/
   const ALT_MARCA = { claude: 'Claude', antigravity: 'Antigravity', opencode: 'OpenCode', codex: 'Codex' };
   const marcaDe = (n) => MARCAS[n?.motor] || null;
-  const pulsa = (s) => s === 'ativo' || s === 'aprovando';
+  const pulsa = (s) => s === 'ativo' || s === 'aprovando' || s === 'preparando';
   const ponto = (s) => { const p = el('span', `ponto ${COR_ESTADO[s] || ''} ${pulsa(s) ? 'pulsa' : ''}`); return p; };
 
   // ---------- barras laterais ----------
@@ -100,9 +100,10 @@
       const c = curva(a, b);
       const p = document.createElementNS(NS, 'path');
       p.setAttribute('d', c.d); p.setAttribute('fill', 'none');
-      p.setAttribute('stroke', f.ativo ? 'var(--laranja)' : (f.retorno ? '#7a2a26' : 'var(--fio)'));
+      p.setAttribute('stroke', f.ativo ? 'var(--laranja)' : (f.retorno ? '#7a2a26' : f.enxame ? 'var(--enxame-fio)' : 'var(--fio)'));
       p.setAttribute('stroke-width', f.ativo ? '2.5' : '2');
-      if (f.ativo) p.setAttribute('class', 'ativo');
+      // Fio do enxame (gerente → devs da fase): a cor da fase; ativo segue o tracejado que corre.
+      if (f.ativo || f.enxame) p.setAttribute('class', `${f.ativo ? 'ativo' : ''} ${f.enxame ? 'enxame' : ''}`.trim());
       caminhos.push(p);
       if (f.ativo && !estado.arrastando) {
         // Mensagem em trânsito: notas correm pelo fio, de quem fala para quem ouve.
@@ -119,6 +120,35 @@
     }
     svg.replaceChildren(...caminhos);
     rotulos.replaceChildren(...novosRotulos);
+    desenharMolduras(g, nos);
+  }
+
+  // ---------- molduras do enxame ----------
+  // Cada fase da demanda-mãe vira uma moldura em volta do gerente (líder) e dos devs dela, com nome, estado e dependências.
+  // Acompanha o arraste: é redesenhada junto dos fios. Texto da fase (id) é dado: textContent.
+  const ESTADOS_FASE = ['pendente', 'rodando', 'pronta', 'bloqueada', 'integrada'];
+  function desenharMolduras(g, nos) {
+    const host = $('#molduras');
+    if (!host) return;
+    const out = [];
+    for (const f of g.fases || []) {
+      const membros = Object.values(nos).filter((n) => n.grupo === f.id);
+      if (!membros.length) continue;
+      const x = Math.min(...membros.map((n) => n.x)) - 18, y = Math.min(...membros.map((n) => n.y)) - 50;
+      const w = Math.max(...membros.map((n) => n.x + n.w)) + 18 - x, h = Math.max(...membros.map((n) => n.y + n.h)) + 18 - y;
+      const estadoF = ESTADOS_FASE.includes(f.estado) ? f.estado : 'pendente';
+      const m = el('section', `moldura-fase e-${estadoF}`);
+      m.setAttribute('aria-label', t('enxame.aria', { id: f.id }));
+      Object.assign(m.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+      const cab = el('div', 'mf-cabeca');
+      cab.append(el('span', 'mf-fase', t('enxame.fase', { id: f.id })), el('span', 'mf-estado', t(`enxame.estado.${estadoF}`)));
+      if (f.dependeDe?.length) cab.append(el('span', 'mf-dep', t('enxame.depende', { lista: f.dependeDe.join(', ') })));
+      const nDevs = membros.filter((n) => !n.lider).length;
+      cab.append(el('span', 'mf-devs', t('enxame.devs', { n: nDevs })));
+      m.append(cab);
+      out.push(m);
+    }
+    host.replaceChildren(...out);
   }
 
   // ---------- terminais (xterm ligado ao pty do Estúdio) ----------
@@ -453,11 +483,13 @@
       assumir.onclick = (e) => { e.stopPropagation(); alternarAssumido(n.id); };
       extras.push(assumir);
     }
-    topo.append(logo, pt, titulo, sub, status, ajuda, ...extras, fixar, max);
+    // Gerente do enxame: a marca de líder da fase ao lado do nome.
+    const lider = n.lider ? el('span', 'tag-lider') : null;
+    topo.append(logo, pt, ...(lider ? [lider] : []), titulo, sub, status, ajuda, ...extras, fixar, max);
     const corpo = el('div', 'corpo-card');
     const alca = el('div', 'alca'); alca.setAttribute('aria-hidden', 'true'); alca.title = t('card.redimensionar');
     card.append(topo, corpo, alca);
-    const ref = { card, topo, logo, marca, assumir, pt, titulo, sub, status, ajuda, fixar, corpo, tela: null, linhas: null, ptyAtual: null };
+    const ref = { card, topo, logo, marca, assumir, lider, pt, titulo, sub, status, ajuda, fixar, corpo, tela: null, linhas: null, ptyAtual: null };
     max.onclick = (e) => { e.stopPropagation(); alternarMaximo(n.id); };
     topo.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) alternarMaximo(n.id); });
     card.addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) selecionar(n.id); });
@@ -619,7 +651,7 @@
     }
     const linhas = (n.linhas || []).slice(n.tipo === 'hub' ? -4 : -8).map((l) => el('div', `t-${l.tipo}`, l.t));
     if (n.estado === 'ativo') linhas.push(el('span', 'cursor', '▍'));
-    if (!linhas.length) linhas.push(el('div', 't-meta', n.estado === 'fila' ? t('card.fila') : (n.tipo === 'agente' ? t('card.tuiAqui') : '—')));
+    if (!linhas.length) linhas.push(el('div', 't-meta', n.estado === 'fila' ? t('card.fila') : n.estado === 'preparando' ? t('card.preparando') : (n.tipo === 'agente' ? t('card.tuiAqui') : '—')));
     if (n.podeAbrirTui) {
       const b = el('button', 'botao pequeno abrir-tui', t('card.abrirTui'));
       b.type = 'button';
@@ -633,7 +665,8 @@
   // (continuam na lista "Sessões" da lateral, com o resultado no inspetor). "Mostrar encerradas" traz todos de volta.
   let verEncerradas = lembrado('ver-encerradas', false);
   const ATENCAO = ['erro', 'bloqueado', 'atencao', 'reprovado'];
-  const noPalco = (n) => verEncerradas || n.tipo !== 'agente' || n.estado === 'ativo' || ATENCAO.includes(n.estado) || n.id === estado.sel;
+  // Enxame: o grupo da fase aberta fica inteiro no palco (gerente e devs, inclusive preparando ou na fila).
+  const noPalco = (n) => verEncerradas || n.tipo !== 'agente' || n.estado === 'ativo' || ATENCAO.includes(n.estado) || n.id === estado.sel || (!!n.grupo && !!n.faseAberta);
   const nosDoPalco = () => (estado.grafo?.nos || []).filter(noPalco);
   function atualizarCards() {
     const g = estado.grafo;
@@ -645,7 +678,7 @@
       const ref = cards.get(n.id) || montarCard(n);
       const c = ref.card;
       if (estado.maximo !== n.id) { c.style.left = `${n.x}px`; c.style.top = `${n.y}px`; c.style.width = `${n.w}px`; c.style.height = `${n.h}px`; }
-      c.className = `card marca-${marcaDe(n) || 'hub'} ${n.estado === 'fila' ? 'fila' : ''} ${n.estado === 'ativo' ? 'ativo' : ''} ${['erro', 'bloqueado', 'atencao', 'reprovado'].includes(n.estado) ? 'alerta' : ''} ${estado.sel === n.id ? 'selecionado' : ''} ${estado.maximo === n.id ? 'maximo' : ''} ${n.fixo ? 'fixo' : ''}`;
+      c.className = `card marca-${marcaDe(n) || 'hub'} ${n.grupo ? 'enxame' : ''} ${n.lider ? 'lider' : ''} ${n.estado === 'fila' ? 'fila' : ''} ${n.estado === 'preparando' ? 'preparando' : ''} ${n.estado === 'ativo' ? 'ativo' : ''} ${['erro', 'bloqueado', 'atencao', 'reprovado'].includes(n.estado) ? 'alerta' : ''} ${estado.sel === n.id ? 'selecionado' : ''} ${estado.maximo === n.id ? 'maximo' : ''} ${n.fixo ? 'fixo' : ''}`;
       // O motor do agente pode mudar no mesmo card (cota → reserva, Trocar motor): a logo acompanha.
       const marcaAgora = marcaDe(n);
       if (marcaAgora !== ref.marca) {
@@ -660,6 +693,7 @@
         ref.assumir.setAttribute('aria-pressed', String(!!n.assumido));
         c.classList.toggle('assumido', !!n.assumido);
       }
+      if (ref.lider) ref.lider.textContent = t('enxame.lider');
       ref.titulo.textContent = tituloDe(n);
       ref.ajuda.setAttribute('aria-label', t('ajuda.botao', { nome: tituloDe(n) }));
       ref.fixar.setAttribute('aria-pressed', String(!!n.fixo));
@@ -1377,7 +1411,46 @@
       lb.append(document.createTextNode(`${NOMES_MOTOR[m] || m} `), inp);
       return lb;
     }));
+    // E4/E6: como cada motor com TUI roda (auto = terminal no card com o Estúdio no ar; acp = sem terminal).
+    $('#time-execucao').replaceChildren(...Object.keys(cfg.execucao || {}).map((m) => {
+      const lb = el('label', 'time-teto');
+      const sel = el('select');
+      sel.dataset.motor = m; sel.setAttribute('aria-label', `${NOMES_MOTOR[m] || m} · ${t('time.execucao')}`);
+      sel.replaceChildren(...(cfg.execucoes || ['auto', 'tui', 'acp']).map((v) => Object.assign(el('option', '', t(`time.execucao.${v}`)), { value: v })));
+      sel.value = cfg.execucao[m];
+      lb.append(document.createTextNode(`${NOMES_MOTOR[m] || m} `), sel);
+      return lb;
+    }));
   };
+  // ---------- seção Enxame do painel Time ----------
+  // Mesmas contas do servidor (enxameDoTime) com o que está no diálogo agora: teto do motor dos devs (menos 1 se o gerente
+  // divide o motor) e quantas fases cheias cabem no total. O servidor valida de novo ao salvar.
+  let enxameCarregado = null;
+  const enxameDoDialogo = () => ({ max_fases: Number($('#time-enxame-fases').value), devs_por_fase: Number($('#time-enxame-devs').value), max_agentes: Number($('#time-enxame-agentes').value) });
+  function avisarEnxame() {
+    const lista = $('#time-enxame-avisos');
+    if (!lista) return;
+    const e = enxameDoDialogo();
+    const motorDo = (papel) => document.querySelector(`#time-linhas tr[data-chave="${papel}"] .time-motor`)?.value;
+    const tetoDe = (m) => Number(document.querySelector(`#time-tetos input[data-motor="${m}"]`)?.value) || Infinity;
+    const itens = [];
+    if (![e.max_fases, e.devs_por_fase, e.max_agentes].every(Number.isInteger)) { lista.replaceChildren(); return; }
+    if (e.devs_por_fase + 1 > e.max_agentes) itens.push(['erro', t('time.erroEnxameCabe', { n: e.devs_por_fase + 1, total: e.max_agentes })]);
+    const mDev = motorDo('dev');
+    if (mDev) {
+      const teto = tetoDe(mDev) - (mDev === motorDo('gerente') ? 1 : 0);
+      if (teto < e.devs_por_fase) itens.push(['aviso', t('time.avisoTetoDev', { motor: NOMES_MOTOR[mDev] || mDev, teto: Math.max(0, teto), devs: e.devs_por_fase })]);
+    }
+    const cabem = Math.floor(e.max_agentes / (e.devs_por_fase + 1));
+    if (cabem < e.max_fases) itens.push(['aviso', t('time.avisoFasesEsperam', { cabem, max: e.max_fases })]);
+    lista.replaceChildren(...itens.map(([tipo, txt]) => el('li', tipo, txt)));
+  }
+  // ---------- seção Autonomia do painel Time ----------
+  let autonomiaCarregada = null;
+  const ajudaAutonomia = () => { const m = $('#time-autonomia-modo')?.value; const p = $('#time-autonomia-ajuda'); if (p) p.textContent = m ? t(`time.autonomiaAjuda.${m}`) : ''; };
+  $('#time-autonomia-modo')?.addEventListener('change', ajudaAutonomia);
+  $('#time-form')?.addEventListener('input', avisarEnxame);
+  $('#time-form')?.addEventListener('change', avisarEnxame);
   const abrirTime = async () => {
     const dlg = $('#time-dialogo');
     const status = $('#time-status');
@@ -1457,6 +1530,19 @@
     $('#time-linhas').replaceChildren(...linhas);
     $('#time-reserva').value = cfg.reserva || '';
     $('#time-navegador-visivel').checked = cfg.navegadorVisivel === true;
+    // Enxame: guarda o que veio para só mandar se o dono mexeu (o padrão do hub pode não fechar a conta do total).
+    enxameCarregado = cfg.enxame ? { max_fases: cfg.enxame.max_fases, devs_por_fase: cfg.enxame.devs_por_fase, max_agentes: cfg.enxame.max_agentes } : null;
+    if (enxameCarregado) { $('#time-enxame-fases').value = enxameCarregado.max_fases; $('#time-enxame-devs').value = enxameCarregado.devs_por_fase; $('#time-enxame-agentes').value = enxameCarregado.max_agentes; }
+    avisarEnxame();
+    // Autonomia: o modo vem dos modos do hub; manda só o que mudou (retomadas só se o dono mexeu no número).
+    autonomiaCarregada = cfg.autonomia || null;
+    if (autonomiaCarregada) {
+      const sel = $('#time-autonomia-modo');
+      sel.replaceChildren(...autonomiaCarregada.modos.map((m) => Object.assign(el('option', '', t(`time.autonomia.${m}`)), { value: m })));
+      sel.value = autonomiaCarregada.modo;
+      $('#time-autonomia-retomadas').value = autonomiaCarregada.retomadas_max;
+    }
+    ajudaAutonomia();
     const selOrq = $('#time-esforco-orq');
     selOrq.replaceChildren(Object.assign(el('option', '', t('time.esforcoOrqPadrao')), { value: '' }), ...cfg.niveisOrq.map((n) => Object.assign(el('option', '', n), { value: n })));
     selOrq.value = cfg.esforcoOrq || '';
@@ -1726,12 +1812,20 @@
     ev.preventDefault();
     if ($('#time-salvar').disabled) return;
     const tetos = Object.fromEntries([...document.querySelectorAll('#time-tetos input')].map((i) => [i.dataset.motor, i.value === '' ? 0 : Number(i.value)]));
-    const corpo = { porPapel: {}, padrao: { modelos: {} }, tetos, reserva: $('#time-reserva').value, navegadorVisivel: $('#time-navegador-visivel').checked, esforcoOrq: $('#time-esforco-orq').value || null };
+    const execucao = Object.fromEntries([...document.querySelectorAll('#time-execucao select')].map((s) => [s.dataset.motor, s.value]));
+    const corpo = { porPapel: {}, padrao: { modelos: {} }, tetos, execucao, reserva: $('#time-reserva').value, navegadorVisivel: $('#time-navegador-visivel').checked, esforcoOrq: $('#time-esforco-orq').value || null };
     for (const tr of $('#time-linhas').children) {
       const motor = tr.querySelector('.time-motor').value;
       const modelo = tr.querySelector('.time-modelo').value;
       const esforco = tr.querySelector('.time-esforco').value || null;
       if (tr.dataset.chave === 'padrao') { corpo.padrao.motor = motor; corpo.padrao.esforco = esforco; if (modelo) corpo.padrao.modelos[motor] = modelo; } else corpo.porPapel[tr.dataset.chave] = { motor, modelo, esforco };
+    }
+    const enx = enxameDoDialogo();
+    if (enxameCarregado && Object.keys(enx).some((k) => enx[k] !== enxameCarregado[k])) corpo.enxame = enx;
+    if (autonomiaCarregada) {
+      const modo = $('#time-autonomia-modo').value; const ret = $('#time-autonomia-retomadas').value;
+      const mudouRet = ret !== '' && Number(ret) !== autonomiaCarregada.retomadas_max;
+      if (modo !== autonomiaCarregada.modo || mudouRet) corpo.autonomia = { modo, ...(mudouRet ? { retomadas_max: Number(ret) } : {}) };
     }
     try {
       await api('api/time', { method: 'POST', body: JSON.stringify(corpo) });

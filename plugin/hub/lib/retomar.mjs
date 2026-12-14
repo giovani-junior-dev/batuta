@@ -1,19 +1,85 @@
 // Retomar uma demanda bloqueada ou esgotada: a mesma regra para o `agy-hub retomar <slug>` (orquestrador e dono no
 // terminal) e para o botão Retomar da caixa de entrada no Estúdio (só o dono).
-import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { lerTrava } from './ausente.mjs';
 import { fecharSessoes } from './freios.mjs';
 import { arqPipeline, evento, lerPipeline } from './pipeline.mjs';
-import { agora } from './util.mjs';
+import { agora, lerJson } from './util.mjs';
 import { exigirDono } from './dono-sessao.mjs';
+import { foraDaBranch, git, head } from './git.mjs';
+import { raizWorktrees } from './worktrees.mjs';
+import { fasesDe } from './enxame.mjs';
 
-const erro = (codigo, msg) => Object.assign(new Error(msg), { codigo });
+const erro = (codigo, msg, extra = {}) => Object.assign(new Error(msg), { codigo, ...extra });
+
+// Depois da revisão o commit está conferido (commit_revisado/commit_aprovado): juntar a base aqui faria a entrega devolver a
+// demanda ao review. Nesses estágios quem junta a base é o `entregar` (atualizarComBase), que também roda o verify.
+const POS_REVISAO = new Set(['e2e', 'document', 'aprovar', 'fim']);
+
+/**
+ * Merge de `ref` na branch de `wt`, como o `integrar`. Recusa (conflito ou arquivo solto no caminho): aborta, a pasta volta
+ * ao commit de antes, e devolve os arquivos. { ok: true } | { ok: false, conflitos }.
+ */
+function juntar(wt, ref, mensagem) {
+  let recusa = null;
+  try { execFileSync('git', ['-c', 'user.name=agy-sdlc', '-c', 'user.email=agy-sdlc@local', 'merge', '--no-ff', '--no-edit', '-q', '-m', mensagem, ref], { cwd: wt, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); } catch (e) { recusa = String(e.stderr || e.message); }
+  if (recusa === null) return { ok: true };
+  const conflitos = (git(wt, ['diff', '--name-only', '--diff-filter=U'], { permitirFalha: true }) || '').split(/\r?\n/).filter(Boolean);
+  if (!conflitos.length) conflitos.push(...recusa.split(/\r?\n/).filter((l) => /^\t/.test(l)).map((l) => `${l.trim()} (mudança não commitada no caminho)`));
+  if (!conflitos.length) conflitos.push(`o git recusou o merge: ${recusa.trim().split(/\r?\n/)[0].slice(0, 200)}`);
+  git(wt, ['merge', '--abort'], { permitirFalha: true });
+  return { ok: false, conflitos };
+}
+
+/** Integração pronta para receber merge: existe, está na branch dela e sem merge parado no meio. */
+function integracaoPronta(wt, branch) {
+  return existsSync(wt) && !foraDaBranch(wt, branch) && git(wt, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { permitirFalha: true }) === null;
+}
+
+const contem = (wt, commit) => git(wt, ['merge-base', '--is-ancestor', commit, 'HEAD'], { permitirFalha: true }) !== null;
+
+/**
+ * A base de entrega andou depois que a demanda começou (outra demanda entrou, um teste instável foi corrigido nela): junta a
+ * ponta da base local na integração antes de o estágio rodar de novo; senão o verify repete no commit antigo e bloqueia igual.
+ * O cache do verify é por commit (verify_ok.commit): o merge muda o HEAD e o verify roda de novo.
+ * Mãe de enxame: as fases ainda não integradas absorvem a mãe atualizada (conflito numa fase fica para o gerente, na
+ * integração dela, como em integrarNaMae). Devolve { base, de, para } | null (nada a fazer) | { base, conflitos }.
+ */
+function absorverBase(repo, p) {
+  if (POS_REVISAO.has(p.estagio)) return null;
+  const base = p.base || lerJson(join(repo, '.agy-sdlc', 'team.json'), {}).pr_base;
+  const raiz = raizWorktrees(repo);
+  const wt = join(raiz, p.slug, 'integracao');
+  if (!base || !p.branch || !integracaoPronta(wt, p.branch)) return null;
+  const ponta = git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${base}^{commit}`], { permitirFalha: true });
+  if (!ponta || contem(wt, ponta)) return null;
+  const de = head(wt);
+  const m = juntar(wt, ponta, `merge ${base} na integração (retomar)`);
+  if (!m.ok) return { base, conflitos: m.conflitos };
+  const para = head(wt);
+  evento(repo, { slug: p.slug, tipo: 'base_absorvida', base, de, para });
+  if (p.adw === 'enxame') for (const f of fasesDe(repo, p.slug)) absorverNaFase(repo, raiz, p, f, para);
+  return { base, de, para };
+}
+
+/** A fase em curso parte da mãe atualizada. Conflito: aborta e registra; integrarNaMae junta de novo com o gerente. */
+function absorverNaFase(repo, raiz, mae, f, pontaMae) {
+  const wt = join(raiz, f.slug, 'integracao');
+  if (f.integrada_em || !f.branch || !integracaoPronta(wt, f.branch) || contem(wt, pontaMae)) return;
+  const de = head(wt);
+  const m = juntar(wt, pontaMae, `merge ${mae.branch} em ${f.branch} (retomar)`);
+  if (m.ok) evento(repo, { slug: f.slug, tipo: 'base_absorvida', base: mae.branch, de, para: head(wt) });
+  else evento(repo, { slug: f.slug, tipo: 'base_conflito', base: mae.branch, conflitos: m.conflitos.slice(0, 20) });
+}
 
 /**
  * Bloqueada (ou esgotada com `maisTentativas`) volta a andar. Devolve { slug, estado, estagio }.
  * Erro com `codigo`: 'estado' (não está parada), 'tentativas' (esgotada sem mais tentativas) ou 'teto' (teto de
- * rodadas de revisão sem `dono`: só o dono libera, pela caixa do Estúdio ou por "retomar <slug> --dono" no terminal dele).
+ * rodadas de revisão sem `dono`: só o dono libera, pela caixa do Estúdio ou por "retomar <slug> --dono" no terminal dele) ou
+ * 'conflito_base' (a base andou e não junta na integração: continua parada, com os arquivos no motivo e em `conflitos`).
+ * Antes de voltar a andar, a integração absorve a base que andou (absorverBase); `base_absorvida` no retorno quando juntou.
  */
 export function retomarDemanda(repo, slug, { maisTentativas = 0, motivo = '', dono = false, auto = false } = {}) {
   if (dono) exigirDono('liberar o teto de rodadas de revisão (retomar --dono)');
@@ -34,11 +100,23 @@ export function retomarDemanda(repo, slug, { maisTentativas = 0, motivo = '', do
   p.estado = p.estagio === 'fim' ? 'concluido' : p.estagio === 'aprovar' ? 'aguardando_aprovacao' : 'rodando';
   if (maisTentativas) p.tentativa_extra = (p.tentativa_extra || 0) + Number(maisTentativas);
   if (auto) { p.retomadas_auto = (p.retomadas_auto || 0) + 1; delete p.infra; } // E1: a retomada automática do laço tem teto por demanda
+  // Com a trava viva há processo do hub na integração (stage, entrega, verify): não mexe nela agora.
+  const vivo = !!lerTrava(join(repo, 'specs', slug, '.lock'))?.vivo;
+  const absorvida = vivo ? null : absorverBase(repo, p);
+  if (absorvida?.conflitos) {
+    const parada = lerPipeline(repo, slug); // a retomada não vale: nada do que mudou acima é gravado
+    const lista = absorvida.conflitos.slice(0, 10).join(', ') + (absorvida.conflitos.length > 10 ? ` e mais ${absorvida.conflitos.length - 10}` : '');
+    parada.motivo = `retomar: conflito ao juntar ${absorvida.base} atualizada na integração (${lista}); merge desfeito. Resolva o conflito na branch ${p.branch} (merge de ${absorvida.base}) e retome`;
+    parada.atualizado = agora();
+    writeFileSync(arqPipeline(repo, slug), JSON.stringify(parada, null, 2) + '\n');
+    evento(repo, { slug, tipo: 'estado', estado: parada.estado, motivo: parada.motivo });
+    throw erro('conflito_base', parada.motivo, { conflitos: absorvida.conflitos });
+  }
   p.ultimos_gaps = null;
   delete p.motivo;
   p.atualizado = agora();
   writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
-  if (!lerTrava(join(repo, 'specs', slug, '.lock'))?.vivo) fecharSessoes(repo, slug); // órfãs não contam horas
+  if (!vivo) fecharSessoes(repo, slug); // órfãs não contam horas
   evento(repo, { slug, tipo: 'retomado', de: anterior, estagio: p.estagio, motivo: motivo || '', ...(auto ? { auto: true, retomadas_auto: p.retomadas_auto } : {}) });
-  return { slug, estado: p.estado, estagio: p.estagio };
+  return { slug, estado: p.estado, estagio: p.estagio, ...(absorvida ? { base_absorvida: absorvida } : {}) };
 }

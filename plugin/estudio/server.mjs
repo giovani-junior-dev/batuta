@@ -21,10 +21,15 @@ import { configReason, estadoReason, instrucoes as instrucoesReason } from '../h
 import { agyBin } from '../hub/lib/acp.mjs';
 import { lerTeam } from '../hub/lib/pipeline.mjs';
 import { retomarInfra } from '../hub/lib/retomar-infra.mjs';
+import { registrarJaNaBase } from '../hub/lib/entregue-fora.mjs';
 import { criarLaco } from './laco-casca.mjs';
 import { metricas } from '../hub/lib/metricas.mjs';
 import { criarIntentRascunho } from '../hub/lib/gatilhos.mjs';
-import { ARQ_SERVIDOR_OC, INFO_MOTORES, MODELOS_CONHECIDOS, MOTORES, MOTORES_ADAPTADOR, NIVEIS, NIVEIS_ORQ, PAPEIS, ajustarEsforco, envOpencodeTime, motorDe, niveisAgy, normalizarModelos, opencodeBin, separarSufixoAgy } from '../hub/lib/motores.mjs';
+import { ARQ_SERVIDOR_OC, INFO_MOTORES, MODELOS_CONHECIDOS, MOTORES, MOTORES_ADAPTADOR, NIVEIS, NIVEIS_ORQ, PAPEIS, ajustarEsforco, envOpencodeTime, motorDe, niveisAgy, normalizarModelos, opencodeBin, separarSufixoAgy, tetoDoMotor } from '../hub/lib/motores.mjs';
+import { configEnxame } from '../hub/lib/enxame.mjs';
+import { maxAgentes } from '../hub/lib/vagas.mjs';
+import { configAutonomia, MODOS_AUTONOMIA, validarAutonomia } from '../hub/lib/autonomia.mjs';
+import { exigirDono } from '../hub/lib/dono-sessao.mjs';
 import { conferirOrigem, registrarOrigem } from '../hub/lib/config-origem.mjs';
 import { deveAcordar, estagioRodando, lerAusente, pendencias, retomarAusente } from '../hub/lib/ausente.mjs';
 import { textoAlerta } from '../hub/lib/alertas.mjs';
@@ -33,6 +38,8 @@ import * as despertador from '../hub/lib/despertador.mjs';
 import { criarOrqEstado, naCaixa as estaNaCaixa } from './orq-estado.mjs';
 import { raizWorktrees } from '../hub/lib/worktrees.mjs';
 import { confiarPasta } from '../hub/lib/worker-tui.mjs';
+import { HARNESS_TUI, argsSeguros, binDoHarness, envDoHarness, lerReabrir, ponteValida, raizTui } from '../hub/lib/harness-tui.mjs';
+import { EXECUCOES, MOTORES_TUI, execucaoDe } from '../hub/lib/motores.mjs';
 import * as navegador from '../hub/lib/navegador.mjs';
 import { nomeDoProjeto } from '../hub/lib/projetos.mjs';
 import { arquivoModulo, carregarRotas, paginaComModulos } from './modulos.mjs';
@@ -190,6 +197,8 @@ export function configTime(repo) {
   return {
     papeis: PAPEIS, motores: MOTORES, infoMotores: INFO_MOTORES, tetos: team.limites?.agentes_por_motor && typeof team.limites.agentes_por_motor === 'object' ? team.limites.agentes_por_motor : {}, niveis: NIVEIS, niveisOrq: NIVEIS_ORQ,
     reserva: MOTORES.includes(team.motores?.reserva) ? team.motores.reserva : '',
+    // E4/E6: executor por motor com TUI (auto = TUI com o Estúdio no ar; acp = adaptador sem terminal no card).
+    execucao: Object.fromEntries(MOTORES_TUI.map((m) => [m, execucaoDe(team, m)])), execucoes: EXECUCOES,
     navegadorVisivel: team.e2e?.navegador_visivel === true,
     padrao: {
       motor: motorPadrao,
@@ -207,7 +216,39 @@ export function configTime(repo) {
       return [p, { motor, auto: false, modelo: v.modelo, esforco: NIVEIS.includes(esf[p]) ? esf[p] : (proprio ? v.esforco : null), efetivo: proprio || modelos[motor].padrao }];
     })),
     esforcoOrq: NIVEIS_ORQ.includes(team.estudio?.esforco_orq) ? team.estudio.esforco_orq : null,
+    enxame: enxameDoTime(team),
+    autonomia: { ...configAutonomia(team), modos: MODOS_AUTONOMIA },
   };
+}
+
+// Seção Enxame do painel: cada fase usa 1 gerente + até devs_por_fase devs; o total do projeto é max_agentes.
+const FAIXA_ENXAME = { max_fases: [1, 10], devs_por_fase: [1, 20], max_agentes: [2, 100] };
+/** Os valores que o hub usa (configEnxame, maxAgentes) e os avisos do que não cabe: [{ codigo, ... }]. */
+function enxameDoTime(team) {
+  const { max_fases, devs_por_fase } = configEnxame(team);
+  const max_agentes = maxAgentes(team);
+  const avisos = [];
+  // Gerente e devs no mesmo motor dividem o teto do motor (como em custoDaFase).
+  const mDev = motorDe(team, 'dev');
+  const teto = tetoDoMotor(team, mDev) - (mDev === motorDe(team, 'gerente') ? 1 : 0);
+  if (teto < devs_por_fase) avisos.push({ codigo: 'tetoDev', motor: mDev, teto: Math.max(0, teto), devs: devs_por_fase });
+  const cabem = Math.floor(max_agentes / (devs_por_fase + 1));
+  if (cabem < max_fases) avisos.push({ codigo: 'fasesEsperam', cabem, max_fases });
+  return { max_fases, devs_por_fase, max_agentes, avisos };
+}
+/** Valida o que o painel mandou; null se não veio. Erro com a regra que falhou. */
+function validarEnxame(b) {
+  if (b === undefined) return null;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) throw new Error('enxame inválido');
+  const nomes = { max_fases: 'fases em paralelo', devs_por_fase: 'devs por fase', max_agentes: 'total de agentes' };
+  const v = {};
+  for (const [k, [min, max]] of Object.entries(FAIXA_ENXAME)) {
+    const n = typeof b[k] === 'string' && b[k].trim() !== '' ? Number(b[k]) : b[k];
+    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${nomes[k]}: inteiro de ${min} a ${max}`);
+    v[k] = n;
+  }
+  if (v.devs_por_fase + 1 > v.max_agentes) throw new Error(`devs por fase + 1 gerente (${v.devs_por_fase + 1}) passa do total de agentes (${v.max_agentes})`);
+  return v;
 }
 
 /**
@@ -227,6 +268,10 @@ export function salvarTime(repo, b, catalogo = null) {
     if (!niveis?.length) return base; // fora do catálogo (ou modelo fixo): grava como veio
     return `${base}-${ajustarEsforco(esf || 'medium', niveis)}`;
   };
+  const enxame = validarEnxame(b.enxame); // antes de mexer em qualquer coisa: inválido não grava nada
+  // Autonomia (chave do dono): a validação é a do hub; dentro da sessão do orquestrador, recusa.
+  const autonomia = b.autonomia === undefined ? null : validarAutonomia(b.autonomia);
+  if (autonomia) exigirDono('o modo de autonomia');
   const guardarEsforco = (chave, v) => { const n = nivel(v); if (n === undefined) return; if (n) esforco[chave] = n; else delete esforco[chave]; };
   if (b.reserva !== undefined) {
     if (b.reserva !== '' && !MOTORES.includes(b.reserva)) throw new Error('motor reserva inválido');
@@ -264,6 +309,16 @@ export function salvarTime(repo, b, catalogo = null) {
       modelos[v.motor] = { ...(modelos[v.motor] || {}), [papel]: v.motor === 'agy' ? idAgy(v.modelo, esforco[papel] || esforco.padrao) : v.modelo };
     }
   }
+  // E4/E6: execucao por motor. Texto antigo (vale para todos) vira objeto por motor só quando o painel muda algum.
+  let execucao;
+  if (b.execucao !== undefined) {
+    if (!b.execucao || typeof b.execucao !== 'object' || Array.isArray(b.execucao)) throw new Error('execução inválida');
+    execucao = Object.fromEntries(MOTORES_TUI.filter((m) => typeof t.execucao === 'string' || t.execucao?.[m]).map((m) => [m, execucaoDe(t, m)]).filter(([, v]) => v !== 'auto'));
+    for (const [m, v] of Object.entries(b.execucao)) {
+      if (!MOTORES_TUI.includes(m) || !EXECUCOES.includes(v)) throw new Error('execução inválida');
+      if (v === 'auto') delete execucao[m]; else execucao[m] = v;
+    }
+  }
   const estudio = { ...(t.estudio || {}) };
   if (b.esforcoOrq !== undefined) {
     if (b.esforcoOrq && !NIVEIS_ORQ.includes(b.esforcoOrq)) throw new Error('esforço do orquestrador inválido');
@@ -273,6 +328,11 @@ export function salvarTime(repo, b, catalogo = null) {
   if (tetos !== undefined) { novo.limites = { ...(t.limites || {}), agentes_por_motor: tetos }; if (!Object.keys(tetos).length) delete novo.limites.agentes_por_motor; if (!Object.keys(novo.limites).length) delete novo.limites; }
   // F7: navegador visível do tester no desktop (team.json → e2e.navegador_visivel). Continua --isolated; na VPS é ignorado.
   if (b.navegadorVisivel !== undefined) novo.e2e = { ...(t.e2e || {}), navegador_visivel: b.navegadorVisivel === true };
+  // Enxame: só as três chaves do painel; o resto (vigia_espera_s, espera_vaga_s...) fica como está.
+  if (enxame) { novo.enxame = { ...(t.enxame && typeof t.enxame === 'object' ? t.enxame : {}), max_fases: enxame.max_fases, devs_por_fase: enxame.devs_por_fase }; novo.max_agentes = enxame.max_agentes; }
+  // Autonomia vira objeto (o texto antigo "escura" é o modo); externos e uma retomada explícita já gravada ficam.
+  if (autonomia) novo.autonomia = { ...(t.autonomia && typeof t.autonomia === 'object' ? t.autonomia : {}), ...autonomia };
+  if (execucao !== undefined) { if (Object.keys(execucao).length) novo.execucao = execucao; else delete novo.execucao; }
   if (Object.keys(esforco).length) novo.esforco = esforco; else delete novo.esforco;
   if (!Object.keys(estudio).length) delete novo.estudio;
   conferirOrigem(repo); // o que mudou fora do painel antes deste salvar alerta agora, não some no registro do painel
@@ -476,6 +536,17 @@ export function envPty(extra = {}) {
   const permitidas = ['CI', 'npm_config_yes'];
   const env = extra && typeof extra === 'object' ? extra : {};
   return envLimpo(Object.fromEntries(permitidas.filter((k) => Object.hasOwn(env, k)).map((k) => [k, env[k]])));
+}
+
+/**
+ * Env do pty de Claude Code / Codex (E4/E6): o do agy (CI, npm_config_yes) + BATUTA_PONTE (já conferido) + o env do motor
+ * decidido aqui (harness-tui → envDoHarness: CODEX_HOME do time, sem CLAUDE.md, sem chaves de API). null remove.
+ */
+export function envPtyHarness(motor, extra = {}) {
+  const env = envPty(extra);
+  if (typeof extra?.BATUTA_PONTE === 'string') env.BATUTA_PONTE = extra.BATUTA_PONTE;
+  for (const [k, v] of Object.entries(envDoHarness(motor))) { if (v === null || v === undefined) delete env[k]; else env[k] = v; }
+  return env;
 }
 
 export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pastaRotas = join(AQUI, 'rotas'), aoEncerrar = () => process.exit(0) } = {}) {
@@ -683,6 +754,8 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   let retomandoInfra = false;
   if (!modoTeste()) setInterval(() => { // modo de teste (G5/N1) só lê: sem despertador, retomada de infra nem de modo ausente
     try { tocarDespertador(); } catch { /* arquivo em uso: no próximo minuto */ }
+    // Demanda concluída cujo código já entrou na base por fora: o hub registra (ja_na_base) e ela sai das listas.
+    try { registrarJaNaBase(repo); } catch { /* git ocupado: no próximo minuto */ }
     try {
       if (!retomandoInfra && lerTeam(repo).laco !== 'hub' && demandas(repo).some((d) => d.estado === 'aguardando_infra')) {
         retomandoInfra = true;
@@ -776,7 +849,9 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       const ocEncerrado = n.motor === 'OpenCode' && n.estado !== 'ativo' && !terminais.get(id)?.vivo;
       n.pty = !ocEncerrado && (terminais.has(id) || existsSync(telaDe(id) || '')) ? id : null;
       if (n.estado !== 'ativo' && ocupado(terminais.get(id))) { n.estado = 'ativo'; n.statusChave = n.assumido ? 'assumido' : 'ativo'; n.status = 'trabalhando'; }
-      n.podeAbrirTui = ['agy', 'OpenCode'].includes(n.motor) && !n.pty && !!n.sessionId && n.estado !== 'ativo';
+      // Claude Code / Codex: só a sessão que rodou na TUI (E4/E6) tem conversa para reabrir no card.
+      const tuiHarness = ['Claude', 'Codex'].includes(n.motor) && !n.pty && !!n.sessionId && (() => { const b = pastaRun(g.slug, n.run, n.id); try { return !!b && lerJson(join(b, 'sessao.json'), {}).modo === 'tui'; } catch { return false; } })();
+      n.podeAbrirTui = (['agy', 'OpenCode'].includes(n.motor) || tuiHarness) && !n.pty && !!n.sessionId && n.estado !== 'ativo';
     }
     return g;
   };
@@ -1092,7 +1167,23 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         if (!base || !existsSync(base)) return json(res, 404, { erro: 'sessão não encontrada' });
         const s = lerJson(join(base, 'sessao.json'), {});
         const ehOc = s.motor === 'opencode' && /^ses_[A-Za-z0-9]+$/.test(s.sessionId || '');
-        if (MOTORES_ADAPTADOR.includes(s.motor)) return json(res, 409, { erro: 'sessão de adaptador ACP (Claude Code ou Codex): não há terminal para reabrir; o histórico está em eventos.jsonl' });
+        if (MOTORES_ADAPTADOR.includes(s.motor)) {
+          // E4/E6: sessão da TUI do Claude Code/Codex reabre com a mesma ponte (a política do hub vale no histórico). O pedido
+          // vem da pasta do run em ~/.agy-sdlc/tui (fora do alcance do agente) e passa pela mesma conferência do /api/pty.
+          if (s.modo !== 'tui') return json(res, 409, { erro: 'sessão de adaptador ACP (Claude Code ou Codex): não há terminal para reabrir; o histórico está em eventos.jsonl' });
+          const cfgOk = typeof s.tuiCfg === 'string' && dentro(s.tuiCfg, raizTui());
+          const pedido = cfgOk ? lerReabrir(s.tuiCfg) : null;
+          if (!pedido?.args || pedido.motor !== s.motor || !argsSeguros(s.motor, pedido.args) || (pedido.env?.BATUTA_PONTE !== undefined && !ponteValida(pedido.env.BATUTA_PONTE))) return json(res, 409, { erro: 'sessão sem conversa para reabrir' });
+          const cwdH = s.cwd && existsSync(s.cwd) && (dentro(s.cwd, repo) || dentro(s.cwd, raizWorktrees(repo))) ? s.cwd : repo;
+          const idH = `${b.slug}.${b.run}.${b.agente}`;
+          if (terminais.get(idH)?.vivo) return json(res, 200, { ok: true, id: idH, jaAberto: true });
+          const [hExe, ...hPre] = binDoHarness(s.motor);
+          const termH = new Terminal(idH, { rotulo: `${b.agente} · histórico`, cmd: hExe, args: [...hPre, ...pedido.args], cwd: cwdH, env: envPtyHarness(s.motor, pedido.env || {}), sobDemanda: false });
+          termH.arquivo = telaDe(idH);
+          terminais.set(idH, termH);
+          termH.iniciar();
+          return json(res, 200, { ok: true, id: idH });
+        }
         if (!ehOc && !/^[0-9a-f-]{36}$/.test(s.sessionId || '')) return json(res, 409, { erro: 'sessão sem conversa para reabrir' });
         const cwd = s.cwd && existsSync(s.cwd) && (dentro(s.cwd, repo) || dentro(s.cwd, raizWorktrees(repo))) ? s.cwd : repo;
         const id = `${b.slug}.${b.run}.${b.agente}`;
@@ -1113,14 +1204,24 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         return term ? json(res, 200, { ...term.resumo(), tela: term.tela(Number(url.searchParams.get('n') || 8000)) }) : json(res, 404, { erro: 'terminal não existe' });
       }
       if (req.method === 'POST' && url.pathname === '/api/pty') {
-        // Só o binário do agy, numa pasta dentro do projeto: é assim que o hub abre a TUI de cada agente.
+        // Só o binário do motor (agy, Claude Code, Codex), numa pasta dentro do projeto: é assim que o hub abre a TUI de cada agente.
         const b = await lerCorpo(req);
         if (!ID_PTY.test(b.id || '') || b.id === 'orq') return json(res, 400, { erro: 'id inválido' });
         if (!Array.isArray(b.args) || b.args.length > 40 || b.args.some((a) => typeof a !== 'string' || a.length > 2000)) return json(res, 400, { erro: 'args inválidos' });
         if (typeof b.cwd !== 'string' || !(dentro(b.cwd, repo) || dentro(b.cwd, raizWorktrees(repo)))) return json(res, 400, { erro: 'cwd fora do projeto' });
+        // E4/E6: Claude Code e Codex também. O binário e o env do motor são decididos aqui, nunca pelo pedido; args que
+        // abririam o harness sem a política do hub são recusados, e a ponte tem de estar em ~/.agy-sdlc/tui.
+        const motor = b.motor === undefined ? 'agy' : b.motor;
+        if (!MOTORES_TUI.includes(motor)) return json(res, 400, { erro: 'motor inválido' });
+        const harness = HARNESS_TUI.includes(motor);
+        if (harness && !argsSeguros(motor, b.args)) return json(res, 400, { erro: 'args recusados: abririam o harness sem a política do hub' });
+        if (harness && b.env?.BATUTA_PONTE !== undefined && !ponteValida(b.env.BATUTA_PONTE)) return json(res, 400, { erro: 'ponte fora da pasta do hub' });
         const atual = terminais.get(b.id);
         if (atual?.vivo) return json(res, 409, { erro: 'terminal já está rodando', ...atual.resumo() });
-        const term = new Terminal(b.id, { rotulo: b.rotulo || b.id, cmd: agyExe, args: [...agyPre, ...b.args], cwd: b.cwd, env: envPty(b.env), sobDemanda: false });
+        const [hExe, ...hPre] = harness ? binDoHarness(motor) : [agyExe, ...agyPre];
+        const term = harness
+          ? new Terminal(b.id, { rotulo: b.rotulo || b.id, cmd: hExe, args: [...hPre, ...b.args], cwd: b.cwd, env: envPtyHarness(motor, b.env), sobDemanda: false })
+          : new Terminal(b.id, { rotulo: b.rotulo || b.id, cmd: agyExe, args: [...agyPre, ...b.args], cwd: b.cwd, env: envPty(b.env), sobDemanda: false });
         if (Number.isInteger(b.cols) && Number.isInteger(b.rows)) { term.cols = b.cols; term.rows = b.rows; }
         term.arquivo = telaDe(b.id);
         if (atual) term.buffer = atual.buffer + '\r\n\x1b[33m─── relançado ───\x1b[0m\r\n';

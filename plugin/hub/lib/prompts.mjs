@@ -21,7 +21,7 @@ const FORMATO = {
   "console_erros": ["erros do console, se houver"],
   "licoes": ["regra geral do projeto em uma frase, que vale para as próximas demandas; opcional, até 3, 300 caracteres cada; problema desta entrega é gap, não lição"] }`,
   document: `{ "papel": "document", "status": "ok" | "bloqueado", "resumo": "...", "arquivos": ["docs/progress.md", "..."] }`,
-  gerente: `{ "papel": "gerente", "modo": "vigia" | "revisao" | "conflito" | "correcao", "status": "ok" | "bloqueado", "resumo": "...",
+  gerente: `{ "papel": "gerente", "modo": "vigia" | "revisao" | "conflito" | "correcao" | "destravar", "status": "ok" | "bloqueado", "resumo": "...",
   "vigia": true,  // só no modo vigia
   "veredito": "aprovado" | "reprovado",  // só no modo revisao
   "itens": [{ "id": "C1 | A2 ...", "status": "ok" | "falha", "evidencia": "arquivo:linha" }],  // modo revisao
@@ -391,7 +391,9 @@ Não edite arquivo nenhum nesta etapa. Merge e conflito com a mãe é outra sess
   }
   const quando = modo === 'conflito'
     ? 'O hub juntou a demanda-mãe nesta fase e o merge parou com conflito. Os arquivos em conflito têm marcas (<<<<<<<, =======, >>>>>>>). Resolva cada um mantendo o que a SPEC da fase pede e o que a mãe já trouxe, e remova todas as marcas.'
-    : 'O verify da demanda-mãe falhou depois de a fase entrar nela. Corrija a causa dentro desta pasta (código da fase), sem enfraquecer nem remover teste.';
+    : modo === 'destravar'
+      ? 'Um ou mais devs da fase pararam bloqueados (motivo abaixo); o que os outros entregaram já está nesta pasta. Se a SPEC da fase pede o que o dev não pôde fazer (arquivo fora da lista dele, por exemplo) e a sua regra deixa, faça você essa parte aqui; o dev volta depois e continua a tarefa dele em cima disto. Se o bloqueio não é seu de resolver (pede mudar a SPEC, as tarefas, um teste que a SPEC não dá a esta fase, ou histórico do git), não edite nada: grave status "bloqueado" dizendo em "bloqueio" o que o orquestrador precisa replanejar.'
+      : 'O verify da demanda-mãe falhou depois de a fase entrar nela. Corrija a causa dentro desta pasta (código da fase), sem enfraquecer nem remover teste.';
   return `${cab}
 ## O que fazer (${modo})
 ${quando}

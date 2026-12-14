@@ -11,6 +11,7 @@ import { lerTeam } from './pipeline.mjs';
 import { git } from './git.mjs';
 import { aprovadoPeloDono, exigeDono } from './aprovacao.mjs';
 import { ehEscura, modoAutonomia } from './autonomia.mjs';
+import { jaNaBase } from './entregue-fora.mjs';
 
 export const arqAusente = (repo) => join(repo, '.agy-sdlc', 'ausente.json');
 // Autonomia do plano (dono presente): SPEC aprovada autoriza conduzir o plano inteiro sem pedir licença.
@@ -124,7 +125,9 @@ export function pendencias(repo, ausente, { plano = false, comDono = false } = {
   const tocaProtegido = (d) => { try { team ||= lerTeam(repo); return !!protegidosDaBranch(repo, d.base, d.branch || `feat/${d.slug}`, team)?.length; } catch { return false; } };
   // O gate já barrou por área protegida/git (espera_dono) e a branch não mudou: é do dono, não insiste.
   const esperaDono = (d) => { if (!d.espera_dono) return false; try { return (git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${d.branch || `feat/${d.slug}`}^{commit}`], { permitirFalha: true }) || null) === (d.espera_dono.ponta ?? null); } catch { return true; } };
-  const podeEntregar = (d) => !d.entrega && !pausa && !parada && !esperaDono(d) && (plano ? !PROTEGIDAS.includes(d.base) : !!ausente?.merge) && !tocaProtegido(d);
+  // Código que já entrou na base por fora (PR do projeto, merge à mão): não há o que entregar; o hub grava `ja_na_base`.
+  const naBase = (d) => { try { team ||= lerTeam(repo); return !!jaNaBase(repo, d, team); } catch { return false; } };
+  const podeEntregar = (d) => !d.entrega && !pausa && !parada && !esperaDono(d) && (plano ? !PROTEGIDAS.includes(d.base) : !!ausente?.merge) && !tocaProtegido(d) && !naBase(d);
   const escura = plano && (() => { try { return ehEscura(lerTeam(repo)); } catch { return false; } })();
   let ativa = false; // alguma demanda em andamento: não inicia outra (uma por vez; planejar pode)
   for (const d of demandas(repo)) {

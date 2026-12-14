@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { cpus, loadavg } from 'node:os';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +7,7 @@ import { alertarRepo } from './alertas.mjs';
 import { sondarSaude } from './ambiente.mjs';
 import { evento, lerTeam } from './pipeline.mjs';
 import { gravarJson } from './util.mjs';
+import { travaOcupada } from './verify-trava.mjs';
 
 const INFRA_PADRAO = { max_retomadas: 3, esperas_min: [2, 5, 15], sentinela_s: 10, max_sondas: 8 };
 const pipelineDe = (repo, slug) => join(repo, 'specs', slug, 'pipeline.json');
@@ -22,6 +24,17 @@ export async function saudeDe(repo, slug, { buscar = fetch } = {}) {
   const url = (team.run.health || `http://127.0.0.1:${port}/`).replaceAll('{port}', String(port));
   const r = await sondarSaude(url, { buscar });
   return { ok: r.ok, status: r.status, url, ...(r.erro ? { erro: r.erro } : {}) };
+}
+
+/**
+ * A máquina está ocupada com verify: trava de verify viva (outra suíte rodando) ou carga de CPU acima de `carga_max` por
+ * núcleo (padrão 1; loadavg, que no Windows é sempre 0). Sonda feita assim mede a carga, não o ambiente: espera sem contar.
+ */
+export function maquinaOcupada(team) {
+  if (team.verify?.trava !== false && travaOcupada()) return 'trava de verify ocupada';
+  const max = Number(team.infra?.carga_max) || 1;
+  const carga = loadavg()[0] / Math.max(1, cpus().length);
+  return carga > max ? `carga ${carga.toFixed(2)} por núcleo` : null;
 }
 
 function slugsInfra(repo) {
@@ -54,9 +67,20 @@ export async function retomarInfra(repo, slug, opts = {}) {
       esperando.push({ slug: atual, proxima: p.infra.proxima });
       continue;
     }
-    // O app só existe durante o e2e (o hub o sobe e o mata) e o review nem sobe app: sondar o health não diz nada. Falha de
-    // ambiente vinda do e2e ou do review retoma o estágio direto e gasta uma retomada. Das outras (porta, EPERM em build...), sonda.
-    if (p.infra.tipo === 'ambiente' && !['e2e', 'review'].includes(p.infra.estagio)) {
+    // O app só existe durante o e2e (o hub o sobe e o mata), o review nem sobe app e a mãe do enxame (estágio enxame) também
+    // não: sondar o health não diz nada. Falha de ambiente vinda deles retoma o estágio direto e gasta uma retomada. Das outras
+    // (porta, EPERM em build...), sonda, mas só com a máquina livre: com a trava de verify ocupada ou a carga alta, a sonda
+    // espera a próxima vez sem contar.
+    if (p.infra.tipo === 'ambiente' && !['e2e', 'review', 'enxame'].includes(p.infra.estagio)) {
+      const ocupada = (opts.ocupada || maquinaOcupada)(team);
+      if (ocupada) {
+        p.infra.proxima = new Date(agora + cfg.esperas_min[0] * 60000).toISOString();
+        p.infra.espera = ocupada;
+        p.atualizado = new Date(agora).toISOString();
+        gravarPipeline(repo, atual, p);
+        esperando.push({ slug: atual, proxima: p.infra.proxima, motivo: ocupada });
+        continue;
+      }
       const saude = await (opts.sondar || ((r, s) => saudeDe(r, s)))(repo, atual);
       if (!saude?.ok) {
         p.infra.sondas = (Number(p.infra.sondas) || 0) + 1;

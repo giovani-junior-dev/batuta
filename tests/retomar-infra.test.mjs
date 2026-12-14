@@ -36,7 +36,7 @@ test('retomarInfra respeita proxima e retoma quando vence', async () => {
 
 test('retomarInfra avança espera de ambiente sem gastar retomada quando health falha', async () => {
   const repo = projeto({ tipo: 'ambiente', motivo: 'health', estagio: 'build', tentativas: 1, proxima: new Date(0).toISOString() });
-  const resultado = await retomarInfra(repo, 'demo', { agora: 0, sondar: async () => ({ ok: false, status: 502 }), stage() {} });
+  const resultado = await retomarInfra(repo, 'demo', { agora: 0, ocupada: () => null, sondar: async () => ({ ok: false, status: 502 }), stage() {} });
   const p = JSON.parse(readFileSync(join(repo, 'specs', 'demo', 'pipeline.json'), 'utf8'));
   assert.deepEqual(resultado.esperando.map((x) => x.slug), ['demo']);
   assert.equal(p.infra.tentativas, 1);
@@ -177,11 +177,11 @@ test('G1: ambiente fora do e2e com health sempre falho esgota por sondas, bloque
   const lerP = () => JSON.parse(readFileSync(join(repo, 'specs', 'demo', 'pipeline.json'), 'utf8'));
   const sondar = async () => ({ ok: false, status: 502 });
   for (let n = 1; n <= 2; n++) {
-    const r = await retomarInfra(repo, 'demo', { agora: n, sondar, stage() {} });
+    const r = await retomarInfra(repo, 'demo', { agora: n, ocupada: () => null, sondar, stage() {} });
     assert.equal(r.esperando.length, 1); assert.equal(lerP().infra.sondas, n); assert.equal(lerP().infra.tentativas, 0);
     const p = lerP(); p.infra.proxima = new Date(0).toISOString(); writeFileSync(join(repo, 'specs', 'demo', 'pipeline.json'), JSON.stringify(p));
   }
-  const fim = await retomarInfra(repo, 'demo', { agora: 3, sondar, stage() {} });
+  const fim = await retomarInfra(repo, 'demo', { agora: 3, ocupada: () => null, sondar, stage() {} });
   assert.deepEqual(fim.esgotadas, ['demo']);
   assert.equal(lerP().estado, 'bloqueado'); assert.match(lerP().motivo, /infra esgotada: ambiente não voltou/);
   const { itensDoProjeto } = await import('../plugin/hub/lib/caixa.mjs');

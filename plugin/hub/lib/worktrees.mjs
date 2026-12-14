@@ -11,7 +11,7 @@
 //   }
 // "de" é relativo à raiz do repo; "para" é relativo ao worktree. Pastas viram junction (Windows) ou symlink.
 // Nada é sobrescrito: se o destino já existe, fica como está.
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { gravarJson, lerJson } from './util.mjs';
@@ -26,27 +26,59 @@ export function raizWorktrees(repo, team) {
 const par = (x) => (typeof x === 'string' ? { de: x, para: x } : { de: x?.de, para: x?.para || x?.de });
 
 /**
- * Prepara o worktree uma vez (marca em .agy-sdlc/preparados.json). Devolve { ok, feito[], erro? }.
+ * Prepara o worktree uma vez (marca em .agy-sdlc/preparados.json). Devolve Promise<{ ok, feito[], erro? }>.
  * Erro aqui é de infraestrutura, não do agente: o estágio para com o motivo.
+ * Assíncrono de propósito: o `cmd` (npm ci, minutos) roda no mesmo processo do estágio que conduz as sessões ACP. Com um
+ * spawnSync aqui o event loop parava e os initialize das sessões já abertas estouravam todos juntos.
  */
-export function prepararWorktree(repo, wt, team) {
+export async function prepararWorktree(repo, wt, team) {
+  const ini = inicioDoPreparo(repo, wt, team);
+  if (ini.fim) return ini.fim;
+  const { cfg, feito } = ini;
+  if (cfg.cmd) {
+    const r = await rodarCmd(cfg.cmd, wt, (cfg.timeout_s || 600) * 1000);
+    if (r.status !== 0) return { ok: false, feito, erro: erroDoCmd(cfg.cmd, r) };
+    feito.push(`cmd ${cfg.cmd}`);
+  }
+  return concluirPreparo(repo, wt, feito);
+}
+
+/**
+ * O mesmo preparo, síncrono. Só para quem não tem sessão de agente viva no processo (prova da reprodução, verify da base
+ * depois da entrega): no caminho do estágio, use prepararWorktree.
+ */
+export function prepararWorktreeSync(repo, wt, team) {
+  const ini = inicioDoPreparo(repo, wt, team);
+  if (ini.fim) return ini.fim;
+  const { cfg, feito } = ini;
+  if (cfg.cmd) {
+    const r = spawnSync(cfg.cmd, { cwd: wt, shell: true, encoding: 'utf8', windowsHide: true, timeout: (cfg.timeout_s || 600) * 1000, maxBuffer: MAX_SAIDA });
+    if (r.status !== 0) return { ok: false, feito, erro: erroDoCmd(cfg.cmd, r) };
+    feito.push(`cmd ${cfg.cmd}`);
+  }
+  return concluirPreparo(repo, wt, feito);
+}
+
+const MAX_SAIDA = 16 * 1024 * 1024;
+const erroDoCmd = (cmd, r) => `preparar: "${cmd}" saiu com ${r.status ?? r.signal ?? r.error?.message}: ${String((r.stderr || '') + (r.stdout || '')).slice(-600)}`;
+
+/** Links e cópias (rápidos, síncronos). { fim } quando já acabou (sem preparo, já feito ou erro); senão { cfg, feito }. */
+function inicioDoPreparo(repo, wt, team) {
   const cfg = team?.preparar;
-  if (!cfg) return { ok: true, feito: [] };
-  const reg = join(repo, '.agy-sdlc', 'preparados.json');
-  const feitos = lerJson(reg, {});
-  const chave = resolve(wt).toLowerCase();
-  if (feitos[chave]) return { ok: true, feito: [], ja: true };
+  if (!cfg) return { fim: { ok: true, feito: [] } };
+  const feitos = lerJson(join(repo, '.agy-sdlc', 'preparados.json'), {});
+  if (feitos[resolve(wt).toLowerCase()]) return { fim: { ok: true, feito: [], ja: true } };
   const feito = [];
   for (const item of cfg.links || []) {
     const { de, para } = par(item);
     if (!de || !para) continue;
     const src = resolve(repo, de), dst = join(wt, para);
     if (existsSync(dst)) continue;
-    if (!existsSync(src)) return { ok: false, feito, erro: `preparar: não existe a origem do link ${src}` };
+    if (!existsSync(src)) return { fim: { ok: false, feito, erro: `preparar: não existe a origem do link ${src}` } };
     mkdirSync(dirname(dst), { recursive: true });
     const pasta = statSync(src).isDirectory();
     try { symlinkSync(src, dst, pasta ? 'junction' : 'file'); } catch (e) {
-      if (pasta) return { ok: false, feito, erro: `preparar: não consegui ligar ${dst} → ${src}: ${e.message}` };
+      if (pasta) return { fim: { ok: false, feito, erro: `preparar: não consegui ligar ${dst} → ${src}: ${e.message}` } };
       copyFileSync(src, dst); // link de arquivo exige privilégio no Windows: copia
     }
     feito.push(`link ${para}`);
@@ -56,19 +88,80 @@ export function prepararWorktree(repo, wt, team) {
     if (!de || !para) continue;
     const src = resolve(repo, de), dst = join(wt, para);
     if (existsSync(dst)) continue;
-    if (!existsSync(src)) return { ok: false, feito, erro: `preparar: não existe o arquivo ${src}` };
+    if (!existsSync(src)) return { fim: { ok: false, feito, erro: `preparar: não existe o arquivo ${src}` } };
     mkdirSync(dirname(dst), { recursive: true });
     copyFileSync(src, dst);
     feito.push(`copia ${para}`);
   }
-  if (cfg.cmd) {
-    const r = spawnSync(cfg.cmd, { cwd: wt, shell: true, encoding: 'utf8', windowsHide: true, timeout: (cfg.timeout_s || 600) * 1000, maxBuffer: 16 * 1024 * 1024 });
-    if (r.status !== 0) return { ok: false, feito, erro: `preparar: "${cfg.cmd}" saiu com ${r.status ?? r.signal ?? r.error?.message}: ${String((r.stderr || '') + (r.stdout || '')).slice(-600)}` };
-    feito.push(`cmd ${cfg.cmd}`);
-  }
-  feitos[chave] = { quando: new Date().toISOString(), feito };
+  return { cfg, feito };
+}
+
+function concluirPreparo(repo, wt, feito) {
+  // O que o preparo deixou mudado no worktree (cmd que regrava arquivo rastreado, cópia que não é ignorada): não é trabalho de
+  // ninguém e o hub nunca o commita (sujosDoPreparo). Worktree recém-criado: tudo o que aparece no status veio do preparo.
+  const sujou = statusDe(wt);
+  // Relê o registro na hora de gravar: outro preparo do mesmo processo pode ter gravado enquanto o cmd deste rodava.
+  const reg = join(repo, '.agy-sdlc', 'preparados.json');
+  const feitos = lerJson(reg, {});
+  feitos[resolve(wt).toLowerCase()] = { quando: new Date().toISOString(), feito, sujou };
   gravarJson(reg, feitos);
   return { ok: true, feito };
+}
+
+/**
+ * spawn com shell, no formato do spawnSync de antes: { status, signal, error, stdout, stderr }. Estourou o tempo: mata a
+ * árvore (no Windows o shell saía e o filho ficava) e devolve signal SIGTERM, como o spawnSync. Guarda até MAX_SAIDA por saída.
+ */
+function rodarCmd(cmd, cwd, timeoutMs) {
+  return new Promise((resolver) => {
+    let f;
+    try { f = spawn(cmd, { cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' }); } catch (e) { resolver({ status: null, signal: null, error: e, stdout: '', stderr: '' }); return; }
+    const out = { stdout: [], stderr: [] }, tam = { stdout: 0, stderr: 0 };
+    const junta = (k) => (b) => { if (tam[k] >= MAX_SAIDA) return; out[k].push(b); tam[k] += b.length; };
+    f.stdout.on('data', junta('stdout'));
+    f.stderr.on('data', junta('stderr'));
+    let estourou = false, erro = null, acabou = false;
+    const relogio = setTimeout(() => { estourou = true; matarArvore(f); }, timeoutMs);
+    const fim = (status, signal) => {
+      if (acabou) return;
+      acabou = true;
+      clearTimeout(relogio);
+      resolver({ status: estourou ? null : status, signal: estourou ? 'SIGTERM' : signal, error: erro, stdout: Buffer.concat(out.stdout).toString('utf8'), stderr: Buffer.concat(out.stderr).toString('utf8') });
+    };
+    f.on('error', (e) => { erro = e; if (f.pid === undefined) fim(null, null); });
+    f.on('close', fim);
+  });
+}
+
+function matarArvore(proc) {
+  try {
+    if (process.platform === 'win32') spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+    else process.kill(-proc.pid, 'SIGTERM');
+  } catch { try { proc.kill(); } catch { /* já saiu */ } }
+}
+
+/** Caminhos no `git status` do worktree ("pasta/" para pasta nova inteira). */
+function statusDe(wt) {
+  let raw = '';
+  try { raw = execFileSync('git', ['status', '--porcelain=v1', '-z'], { cwd: wt, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return []; }
+  const partes = raw.split('\0').filter(Boolean);
+  const out = [];
+  for (let i = 0; i < partes.length; i++) {
+    out.push(partes[i].slice(3).replace(/\\/g, '/'));
+    if (/[RC]/.test(partes[i].slice(0, 2))) i++; // o nome antigo da renomeação vem na entrada seguinte
+  }
+  return out;
+}
+
+/**
+ * Função que diz se um caminho foi sujo pelo preparo deste worktree (null se nada): o hub tira esses arquivos de todo commit que
+ * faz no worktree. Sem isso, um arquivo que o preparo regrava (config de ferramenta, lock) entrava no commit da fase ou do dev.
+ */
+export function sujosDoPreparo(repo, wt) {
+  const lista = lerJson(join(repo, '.agy-sdlc', 'preparados.json'), {})[resolve(wt).toLowerCase()]?.sujou;
+  if (!Array.isArray(lista) || !lista.length) return null;
+  const itens = lista.map((x) => String(x).toLowerCase());
+  return (f) => { const n = String(f).replace(/\\/g, '/').toLowerCase(); return itens.some((x) => (x.endsWith('/') ? n.startsWith(x) : n === x)); };
 }
 
 /**

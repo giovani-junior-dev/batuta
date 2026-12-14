@@ -64,6 +64,21 @@ export const motorDe = (team, papel) => {
   return MOTORES.includes(m) ? m : 'agy';
 };
 
+/** Executores válidos por motor. auto = TUI se o Estúdio está no ar, senão ACP. */
+export const EXECUCOES = ['auto', 'tui', 'acp'];
+/** Motores que têm TUI do hub no card (o OpenCode aparece no card pelo attach, mas roda por ACP). */
+export const MOTORES_TUI = ['agy', 'claude', 'codex'];
+/**
+ * Executor do motor (team.json → execucao): texto vale para todos; objeto { padrao?, agy?, claude?, codex? } por motor.
+ * Sem nada, auto. OpenCode é sempre acp.
+ */
+export function execucaoDe(team, motor) {
+  if (!MOTORES_TUI.includes(motor || 'agy')) return 'acp';
+  const e = team?.execucao;
+  const v = e && typeof e === 'object' ? (EXECUCOES.includes(e[motor || 'agy']) ? e[motor || 'agy'] : e.padrao) : e;
+  return EXECUCOES.includes(v) ? v : 'auto';
+}
+
 // Marca de "fora do ar" (cota esgotada ou API caindo), por motor e família de modelo, em .agy-sdlc/motor-fora-do-ar.json:
 //   { "agy:terceiros": { desde, ate, motivo, motor, familia, modelo, impressao } }
 // A cota é do modelo, não do motor: no agy, "Third-party quota reached" barra Claude, GPT... e o Gemini segue no ar.
@@ -126,6 +141,24 @@ export function motorForaDoAr(repo, motor, modelo = null, team = null) {
 // "Your usage allocation has been disabled". Codex: usageLimitExceeded (JSON-RPC -32603) e HTTP 429. Os dois ainda mandam
 // session_info_update com limit quota_exhausted | rate_limited (limiteDoUpdate).
 export const COTA = /quota reached|RESOURCE_EXHAUSTED|exceeded your (?:current )?quota|usage limit reached|resets? in \d+\s*h\s*\d+\s*m|You['’]ve (?:hit|reached) your|You['’]re out of usage credits|Your org is out of usage|Your usage allocation has been disabled|usageLimitExceeded|usage_limit_exceeded|(?:http|status)\W{0,3}429\b|too many requests/i;
+
+// Credencial vencida/ausente: relançar não adianta, o dono precisa refazer o login do motor certo.
+export const AUTH = /authentication token has expired|token (?:has )?expired|expired token|unauthori[sz]ed|(?:http|status|code|error)\W{0,3}401\b|invalid api[ _-]?key|not logged in|login required|please (?:log ?in|sign in)/i;
+export const ehErroAuth = (texto) => AUTH.test(String(texto || ''));
+
+/** Nome do motor (e modelo) para mensagens: "opencode (openai/gpt-6-sol)". */
+export const rotuloMotor = (motor, modelo) => `${motor || 'agy'}${modelo ? ` (${modelo})` : ''}`;
+
+/** Mensagem da queda de infra: nomeia o motor real; erro de auth diz qual login refazer. */
+export function mensagemQueda(motor, modelo, erro, teto = true) {
+  const m = rotuloMotor(motor, modelo);
+  if (ehErroAuth(erro)) {
+    const provedor = String(modelo || '').split('/')[0];
+    const login = { opencode: `rode \`opencode auth login\`${provedor && String(modelo).includes('/') ? ` (provedor ${provedor})` : ''}`, claude: 'rode `claude /login`', codex: 'rode `codex login`' }[motor] || 'refaça o login do agy';
+    return `${m}: falha de autenticação (${erro}). ${login[0].toUpperCase()}${login.slice(1)}.`;
+  }
+  return `${m} caiu${teto ? ' e passou do teto de relancamentos' : ''}: ${erro}`;
+}
 
 /** `session_info_update` com limite (Claude e Codex): { categoria: 'quota_exhausted'|'rate_limited' } ou null. */
 export function limiteDoUpdate(u) {

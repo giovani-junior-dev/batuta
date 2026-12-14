@@ -23,6 +23,7 @@ export function fasesDoEnxame(repo, mae) {
 
 const NOME_MOTOR = Object.fromEntries(MOTORES.map((m) => [m, INFO_MOTORES[m].rotulo]));
 
+const devsDaPasta = (d) => (existsSync(d) ? readdirSync(d).filter((f) => /^dev-\d+\.md$/.test(f)).map((f) => f.replace('.md', '')) : []);
 const subdirs = (d) => (existsSync(d) ? readdirSync(d).filter((f) => statSync(join(d, f)).isDirectory()) : []);
 const PAPEL_ESTAGIO = { reviewer: 'review', tester: 'e2e', document: 'document' };
 
@@ -53,8 +54,10 @@ function lentesDaRevisao(runsDir) {
   return ids.filter((id) => runs[id] && runs[id] === atual);
 }
 
+/** Último run (por mtime) do agente; `estagio` pode ser uma lista: o gerente do enxame tem um run por modo. */
 function ultimoRun(runsDir, estagio, agente) {
-  const runs = subdirs(runsDir).filter((r) => r === estagio || r.startsWith(`${estagio}-`)).filter((r) => existsSync(join(runsDir, r, agente)));
+  const prefixos = [].concat(estagio);
+  const runs = subdirs(runsDir).filter((r) => prefixos.some((e) => r === e || r.startsWith(`${e}-`))).filter((r) => existsSync(join(runsDir, r, agente)));
   runs.sort((a, b) => statSync(join(runsDir, a, agente)).mtimeMs - statSync(join(runsDir, b, agente)).mtimeMs);
   return runs.pop() || null;
 }
@@ -165,7 +168,19 @@ export function bloqueioDe(ev, estado) {
   return estado === 'bloqueado' || teve('pergunta') ? 'pergunta' : 'infra';
 }
 
-const STATUS = { ativo: 'trabalhando', ok: 'entregou', erro: 'erro', bloqueado: 'bloqueado', reprovado: 'reprovou', fila: 'na fila', aprovando: 'aprovando', atencao: 'precisa de você', monitorando: 'monitorando', integrando: 'integrando' };
+// Gerente do enxame: o hub grava runs/<modo>-N/gerente (vigia junto do build, gerente-N na revisão, conflito e correção na
+// entrada da fase na mãe). O card mostra o mais recente; o modo do run diz quando ele pode estar vivo.
+const RUNS_GERENTE = ['vigia', 'gerente', 'conflito', 'correcao'];
+const modoDoRun = (run) => RUNS_GERENTE.find((m) => run === m || String(run).startsWith(`${m}-`)) || null;
+/** Estágio da fase em que o gerente do modo do run trabalha (o "agora" que o estadoAgente compara), ou null. */
+const estagioDoGerente = (pf, run) => {
+  const modo = modoDoRun(run);
+  if (modo === 'vigia') return pf.estado === 'rodando' && pf.estagio === 'build' ? modo : null;
+  if (modo === 'gerente') return pf.estado === 'rodando' && pf.estagio === 'gerente' ? modo : null;
+  return pf.estado === 'concluido' && !pf.integrada_em ? modo : null; // conflito/correção: a fase pronta entrando na mãe
+};
+
+const STATUS = { preparando: 'preparando', ativo: 'trabalhando', ok: 'entregou', erro: 'erro', bloqueado: 'bloqueado', reprovado: 'reprovou', fila: 'na fila', aprovando: 'aprovando', atencao: 'precisa de você', monitorando: 'monitorando', integrando: 'integrando' };
 
 /** Estado completo de uma demanda para o Estúdio. */
 export function grafoDemanda(repo, slug, agora = Date.now()) {
@@ -188,10 +203,13 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   const agente = (id, papel, estagio, sub, extra = {}, alvo = { runsDir, p }, pasta = id) => {
     const run = ultimoRun(alvo.runsDir, estagio, pasta);
     const base = run ? join(alvo.runsDir, run, pasta) : null;
-    const st = base ? estadoAgente(base, alvo.p.estagio, estagio, rodando) : { ev: [], resultado: null, sessao: {}, estado: 'fila' };
+    // Lista de estágios (gerente): o estágio do nó é o modo do run, e o "agora" vem da fase.
+    const [atual, doNo] = Array.isArray(estagio) ? [run ? estagioDoGerente(alvo.p, run) : null, modoDoRun(run)] : [alvo.p.estagio, estagio];
+    const { semSessao, ...resto } = extra; // semSessao: estado do card antes de a sessão existir (padrão: na fila)
+    const st = base ? estadoAgente(base, atual, doNo, rodando) : { ev: [], resultado: null, sessao: {}, estado: semSessao || 'fila' };
     const linhas = linhasDeEventos(st.ev);
     nos.push({
-      ...extra, ...(st.ev.some((e) => e.tipo === 'revisao_mesmo_motor') ? { mesmoMotor: true } : {}),
+      ...resto, ...(st.ev.some((e) => e.tipo === 'revisao_mesmo_motor') ? { mesmoMotor: true } : {}),
       id, tipo: 'agente', papel, titulo: id, sub, motor: NOME_MOTOR[st.sessao.motor || motorDe(team, papel)] || 'agy', persona: `sdlc-${papel}`, estado: st.estado, status: STATUS[st.estado], statusChave: st.estado === 'ativo' && st.sessao.assumido ? 'assumido' : st.estado, assumido: st.estado === 'ativo' && !!st.sessao.assumido,
       run, w: 460, h: 290, modelo: comEsforco(st.sessao.modelo, st.sessao.esforco), pids: st.sessao.pids || [], pty: st.sessao.pty || null, sessionId: st.sessao.sessionId || null, modo: st.sessao.modo || (run ? 'acp' : null),
       linhas: linhas.slice(-6), passos: st.ev.filter((e) => e.tipo === 'passo').length,
@@ -223,16 +241,24 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
     const pf = lerJson(join(dirF, 'pipeline.json'), null);
     if (!pf) return;
     const alvo = { runsDir: join(dirF, 'runs'), p: pf };
-    const x0 = 20 + (gi % 3) * 940; const y0 = 760 + Math.floor(gi / 3) * 900;
-    const membros = [['gerente', 'gerente', 'gerente', `fase ${g.id}`], ...g.devs.map((d) => [d.nome, 'dev', 'build', `fase ${g.id}`])];
-    membros.forEach(([nome, papel, estagio, sub], i) => {
+    // Moldura da fase: o gerente (líder) em cima, os devs em linhas de 3 embaixo. 1000 px entre fases cabe a moldura.
+    // Começa abaixo do hub da mãe (que desce uma linha por tarefa dev-N.md da própria mãe).
+    const x0 = 36 + (gi % 3) * 1000; const y0 = Math.max(800, 20 + devs.length * 320 + 150 + 110) + Math.floor(gi / 3) * 920;
+    // Os devs da fase: os que o hub já marcou no pipeline e os das tarefas da fase (antes de o build começar).
+    const nomes = [...new Set([...g.devs.map((d) => d.nome), ...devsDaPasta(join(dirF, 'tarefas'))])].sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
+    // Sem sessão ainda: com a fase aberta, o card fica na tela. No build com a mãe rodando, o dev está preparando o
+    // worktree (dependências, .env) antes de a sessão abrir; fora disso, na fila.
+    const preparando = rodando && pf.estado === 'rodando' && pf.estagio === 'build';
+    const membros = [['gerente', 'gerente', RUNS_GERENTE, { lider: true }], ...nomes.map((d) => [d, 'dev', 'build', preparando && pf.tarefas?.[d]?.estado !== 'aprovada' ? { semSessao: 'preparando' } : {}])];
+    membros.forEach(([nome, papel, estagio, mais], i) => {
       const id = `${g.id}/${nome}`;
-      agente(id, papel, estagio, sub, { grupo: g.id }, alvo, nome);
+      agente(id, papel, estagio, `fase ${g.id}`, { grupo: g.id, faseAberta: !g.integrada, ...mais }, alvo, nome);
       const no = nos[nos.length - 1];
-      Object.assign(no, { w: 300, h: 190, x: x0 + (i % 3) * 310, y: y0 + Math.floor(i / 3) * 200 });
-      if (i) fios0.push({ de: `${g.id}/gerente`, para: id, ativo: no.estado === 'ativo', rotulo: '' });
+      const k = i - 1;
+      Object.assign(no, { w: 300, h: 190 }, i ? { x: x0 + (k % 3) * 310, y: y0 + 230 + Math.floor(k / 3) * 210 } : { x: x0 + 310, y: y0 });
+      if (i) fios0.push({ de: `${g.id}/gerente`, para: id, ativo: no.estado === 'ativo', rotulo: '', enxame: true });
     });
-    fios0.push({ de: 'hub', para: `${g.id}/gerente`, ativo: false, rotulo: g.estado });
+    fios0.push({ de: 'hub', para: `${g.id}/gerente`, ativo: false, rotulo: '' });
   });
 
   // Fios: caminho do pipeline; "ativo" = mensagem em trânsito agora.
@@ -262,7 +288,8 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
 
   // Cards nascem com as sessões: o orquestrador sempre; cada agente só quando a sessão dele foi criada;
   // o hub quando o build começou (alguma sessão de dev existe ou já há estágio no histórico).
-  const temSessao = (n) => n.tipo !== 'agente' || !!n.run;
+  // Enxame: membro de fase aberta fica na tela mesmo sem sessão (preparando ou na fila).
+  const temSessao = (n) => n.tipo !== 'agente' || !!n.run || (!!n.grupo && n.faseAberta);
   const hubVisivel = p.historico.length > 0 || nos.some((n) => n.papel === 'dev' && n.run);
   const visiveis = nos.filter((n) => n.id === 'orq' || (n.id === 'hub' ? hubVisivel : temSessao(n)));
   const ids = new Set(visiveis.map((n) => n.id));

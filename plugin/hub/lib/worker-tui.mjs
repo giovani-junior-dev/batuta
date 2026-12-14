@@ -8,11 +8,13 @@ import { agora, anexarJsonl, gravarJson, gravarTexto, lerJson, lerJsonl } from '
 import { alertar } from './alertas.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
 import { execFileSync } from 'node:child_process';
-import { agyBin } from './acp.mjs';
+import { agyBin, mcpServer } from './acp.mjs';
+import { HARNESS_TUI, NIVEIS_HARNESS, TELA, arqReabrir, canalDoHarness, prepararHarness } from './harness-tui.mjs';
+import { passosDaPonte, ultimaResposta } from './ponte-tui.mjs';
 import { mascarar } from './mascarar.mjs';
 import { idsPlanoDoRun, recusaNoTexto, validarObjeto } from './resultado.mjs';
-import { COTA, ajustarEsforco, avisoDeCota, niveisAgy, resetDaCota, separarSufixoAgy } from './motores.mjs';
-import { randomBytes } from 'node:crypto';
+import { COTA, INFO_MOTORES, ajustarEsforco, avisoDeCota, niveisAgy, resetDaCota, separarSufixoAgy, textoPersona } from './motores.mjs';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { gravarArquivoDeSegredos, notaDeSegredos, semSegredos } from './segredos.mjs';
 import { registrarSessaoCanal, removerSessaoCanal, garantirCanalAgy } from './canal-sessao.mjs';
@@ -135,8 +137,12 @@ async function rodarSessaoTui(o, estudio, info) {
   const token = canalAtivo ? randomBytes(16).toString('hex') : null;
   const canalScript = fileURLToPath(new URL('../mcp-batuta.mjs', import.meta.url));
   let canalRegistrado = false;
+  // E4/E6: Claude Code e Codex. O canal vai por sessão (env do servidor batuta), sem registro por pasta.
+  const motor = o.motor || 'agy';
+  const harness = HARNESS_TUI.includes(motor);
   try { unlinkSync(join(runDir, 'entrega-canal.json')); } catch { /* sem entrega anterior */ }
-  if (canalAtivo) {
+  if (canalAtivo && harness) canalRegistrado = true;
+  else if (canalAtivo) {
     try {
       garantirCanalAgy({ script: canalScript });
       registrarSessaoCanal({ cwd, runDir, papel, token });
@@ -145,7 +151,12 @@ async function rodarSessaoTui(o, estudio, info) {
   }
   if (!canalRegistrado) { try { unlinkSync(join(runDir, 'entrega-canal.json')); } catch { /* sem entrega anterior */ } }
   const { ptyId } = o;
-  const sessao = { papel, nome, persona, cwd, commitInicio: o.commitInicio || null, modo: 'tui', pty: ptyId, modelo: o.modelo || null, esforco: null, inicio: agora(), fim: null, sessionId: null, cutucadas: 0, relancamentos: 0 };
+  const sessao = { papel, nome, persona, motor, cwd, commitInicio: o.commitInicio || null, modo: 'tui', pty: ptyId, modelo: o.modelo || null, esforco: null, inicio: agora(), fim: null, sessionId: null, cutucadas: 0, relancamentos: 0 };
+  // Persona: Claude Code e Codex não carregam personas por nome; vai no começo da tarefa (como no ACP). Conversa retomada já a tem.
+  if (harness) {
+    const comPersona = (t) => `${textoPersona(persona)}\n\n---\n\n${t}`;
+    o = { ...o, prompt: o.retomar?.sessionId ? o.prompt : comPersona(o.prompt), promptNovo: o.promptNovo ? comPersona(o.promptNovo) : o.promptNovo };
+  }
   const salvarSessao = () => gravarJson(join(runDir, 'sessao.json'), sessao);
   // Pedidos do controle.jsonl já atendidos: os que a sessão anterior deste run leu (troca, mensagem). Run novo começa
   // do zero: o que o dono gravou enquanto a sessão abria vale para ela.
@@ -161,14 +172,47 @@ async function rodarSessaoTui(o, estudio, info) {
   anexarJsonl(eventos, { tipo: 'inicio', papel, nome, persona, cwd, modo: 'tui' });
 
   const api = async (caminho, corpo) => {
-    const r = await fetch(`${estudio.base}${caminho}`, { method: corpo ? 'POST' : 'GET', headers: { 'x-estudio-token': estudio.token, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined, signal: AbortSignal.timeout(15000) });
+    // Conexão keep-alive que o servidor fechou por ociosidade (5 s no padrão do Node) chega como 'fetch failed' (ECONNRESET)
+    // sem o pedido ter sido atendido: vale de novo numa conexão nova. Erro de HTTP (status) e timeout nunca repetem.
+    let r;
+    for (let t = 0; ; t++) {
+      try { r = await fetch(`${estudio.base}${caminho}`, { method: corpo ? 'POST' : 'GET', headers: { 'x-estudio-token': estudio.token, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined, signal: AbortSignal.timeout(15000) }); break; } catch (e) {
+        if (t >= 2 || e?.name === 'TimeoutError' || e?.name === 'AbortError') throw e;
+        await dormir(200 * (t + 1));
+      }
+    }
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.erro || `estúdio HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(j.erro || `estúdio HTTP ${r.status}`), { status: r.status });
     return j;
   };
   // Tela sem links (OSC 8) nem cores: com a status line e os links do agy, o texto cru enche o trecho lido e esconde o rodapé.
   const limparTela = (t) => String(t || '').replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '');
-  const tela = async () => { try { const r = await api(`/api/pty/tela?id=${encodeURIComponent(ptyId)}&n=12000`); return { ...r, tela: limparTela(r.tela) }; } catch { return { vivo: false, tela: '' }; } };
+  // Leitura que falhou (Estúdio ocupado, timeout, 5xx) não diz nada do pty: vivo null. Tratar como morto fazia o laço
+  // relançar um terminal vivo e cair em "terminal já está rodando" (409). Só o 404 (o Estúdio não conhece o id) é morto.
+  const tela = async () => {
+    try { const r = await api(`/api/pty/tela?id=${encodeURIComponent(ptyId)}&n=12000`); return { ...r, tela: limparTela(r.tela) }; } catch (e) {
+      return e.status === 404 ? { vivo: false, fim: 'sem terminal', tela: '' } : { vivo: null, tela: '', erro: e.message };
+    }
+  };
+  // Nunca dois pty da mesma sessão. O Estúdio recusa (409) abrir um id com terminal vivo; aqui o worker decide:
+  // reusar = o terminal vivo é a mesma conversa deste run (o card a reabriu depois da queda): segue nele. Senão (sobra de
+  // outra rodada, TUI que não reabriu, kill ainda em curso), encerra, espera o processo sair e abre de novo.
+  const esperarSair = async (s = 20) => {
+    const fim = Date.now() + s * 1000;
+    while (Date.now() < fim) { if ((await tela()).vivo === false) return true; await dormir(500); }
+    return false;
+  };
+  const abrirPty = async (corpo, { reusar = false } = {}) => {
+    try { await api('/api/pty', corpo); return 'novo'; } catch (e) {
+      if (e.status !== 409) throw e;
+      if (reusar) { anexarJsonl(eventos, { tipo: 'pty_reaproveitado', motivo: 'o terminal da sessão já está aberto (reaberto pelo card)' }); return 'vivo'; }
+      anexarJsonl(eventos, { tipo: 'pty_encerrado', motivo: 'terminal anterior com o mesmo id ainda vivo' });
+      await api('/api/pty/encerrar', { id: ptyId }).catch(() => {});
+      if (!(await esperarSair())) throw new Error('o terminal anterior com o mesmo id não encerrou');
+      await api('/api/pty', corpo);
+      return 'novo';
+    }
+  };
   const colar = async (texto) => {
     await api('/api/pty/escrever', { id: ptyId, dados: `\x1b[200~${texto}\x1b[201~` });
     await dormir(700);
@@ -177,14 +221,64 @@ async function rodarSessaoTui(o, estudio, info) {
 
   // Permissões da sessão: o que o papel precisa, e o resto negado (o agy aplica).
   // Leitura: o projeto inteiro (a SPEC fica no checkout principal, fora do worktree do agente).
-  const allow = [...(o.permissoes?.leitura || []).map((p) => `read_file(${p})`), `write_file(${cwd})`, `write_file(${runDir})`, ...(o.permissoes?.escrita || []).map((p) => `write_file(${p})`), ...(o.permissoes?.mcp || []).map((m) => `mcp(${m}/*)`), ...(canalRegistrado ? ['mcp(batuta/*)'] : [])];
-  const deny = NEGAR_CMD.map((c) => `command(${c})`);
-  gravarJson(settingsArq, { permissions: { allow: [...new Set(allow)], deny } });
-  confiarPasta(cwd);
+  // Claude Code e Codex: a política do hub pela ponte de hooks (harness-tui.mjs), configuração fora do projeto.
+  let h = null;
+  if (harness) {
+    const mcps = [...(o.permissoes?.mcp || []).map((n) => mcpServer(n, { saida: join(runDir, n), origens: o.permissoes?.origens, visivel: o.permissoes?.navegador_visivel === true })), ...(canalRegistrado ? [canalDoHarness({ runDir, papel, cwd, token })] : [])];
+    h = prepararHarness({ motor, ptyId, runDir, cwd, papel, permissoes: o.permissoes, mcps, modelo: o.modelo || null, esforco: o.esforco || null, nome });
+    sessao.tuiCfg = h.cfg; sessao.esforco = h.esforco;
+    if (o.esforco) {
+      anexarJsonl(eventos, { tipo: 'esforco', pedido: o.esforco, aplicado: h.esforco, niveis: NIVEIS_HARNESS[motor] });
+      if (h.esforco && h.esforco !== o.esforco) anexarJsonl(eventos, { tipo: 'esforco-ajustado', pedido: o.esforco, aplicado: h.esforco, niveis: NIVEIS_HARNESS[motor] });
+    }
+  } else {
+    const allow = [...(o.permissoes?.leitura || []).map((p) => `read_file(${p})`), `write_file(${cwd})`, `write_file(${runDir})`, ...(o.permissoes?.escrita || []).map((p) => `write_file(${p})`), ...(o.permissoes?.mcp || []).map((m) => `mcp(${m}/*)`), ...(canalRegistrado ? ['mcp(batuta/*)'] : [])];
+    const deny = NEGAR_CMD.map((c) => `command(${c})`);
+    gravarJson(settingsArq, { permissions: { allow: [...new Set(allow)], deny } });
+    confiarPasta(cwd);
+  }
+  // Padrões de tela do motor: o agy como sempre; Claude/Codex só para ocupado e pergunta (o progresso vem da ponte).
+  const RE = harness
+    ? { pronto: /(?!)/, ocupado: TELA[motor].ocupado, pergunta: TELA[motor].pergunta }
+    : { pronto: PRONTO, ocupado: /esc to (cancel|interrupt)|Generating|Running command|Working/i, pergunta: PERGUNTA };
 
-  const transcript = () => (sessao.sessionId ? lerJsonl(join(BRAIN(), sessao.sessionId, '.system_generated', 'logs', 'transcript.jsonl')) : []);
+  const transcript = () => {
+    if (harness) return passosDaPonte(lerJsonl(h.eventos), (arq) => ultimaResposta(arq || inicios().at(-1)?.transcript));
+    return sessao.sessionId ? lerJsonl(join(BRAIN(), sessao.sessionId, '.system_generated', 'logs', 'transcript.jsonl')) : [];
+  };
+  const inicios = () => (harness ? lerJsonl(h.eventos).filter((e) => e.ev === 'inicio') : []);
+  // Abertura do Claude Code / Codex: só segue depois do aperto de mão (SessionStart da ponte). Sem ele, a política não está
+  // ativa e a sessão não recebe tarefa (fail closed).
+  const abrirHarness = async (retomar, esperado = null, { reusar = false } = {}) => {
+    const antes = inicios().length;
+    if (!retomar && motor === 'claude') sessao.sessionId = randomUUID();
+    const args = h.args(retomar && !!sessao.sessionId, sessao.sessionId);
+    if ((await abrirPty({ id: ptyId, cwd, motor, args, rotulo: `${nome} · ${INFO_MOTORES[motor].rotulo}`, cols: 120, rows: 34, env: h.env }, { reusar })) === 'vivo') return;
+    gravarJson(arqReabrir(h.cfg), { motor, cwd, env: h.env, args: sessao.sessionId ? h.args(true, sessao.sessionId) : null }, { privado: true });
+    const fim = Date.now() + (wd.abrir_s || 90) * 1000;
+    let confiou = 0;
+    while (Date.now() < fim) {
+      const t = await tela();
+      if (!t.vivo && t.fim) throw new Error(`a TUI do ${INFO_MOTORES[motor].nome} saiu ao abrir (código ${t.codigo})`);
+      // Confiança de pasta do Claude Code: é o worktree que o hub criou (C10). O Codex abre a pasta como untrusted.
+      if (motor === 'claude' && confiou < 2 && TELA.claude.confianca.test((t.tela || '').slice(-3000))) { confiou++; await api('/api/pty/escrever', { id: ptyId, dados: '\r' }).catch(() => {}); await dormir(1500); continue; }
+      const novo = inicios().slice(antes)[0];
+      if (novo) {
+        if (esperado && novo.session_id && novo.session_id !== esperado) throw new Error(`o ${INFO_MOTORES[motor].nome} abriu outra conversa (${novo.session_id}) em vez de ${esperado}`);
+        sessao.sessionId = novo.session_id || sessao.sessionId;
+        salvarSessao();
+        gravarJson(arqReabrir(h.cfg), { motor, cwd, env: h.env, args: h.args(true, sessao.sessionId) }, { privado: true });
+        anexarJsonl(eventos, { tipo: 'ponte', sessionId: sessao.sessionId });
+        await dormir(1200); // a caixa de entrada desenha depois do SessionStart
+        return;
+      }
+      await dormir(800);
+    }
+    throw new Error(`a ponte de hooks do ${INFO_MOTORES[motor].nome} não respondeu em ${wd.abrir_s || 90} s: sem a política do hub a sessão não abre`);
+  };
   let modeloArgs = null;
-  const abrirTui = async (retomar, esperado = null) => {
+  const abrirTui = async (retomar, esperado = null, { reusar = false } = {}) => {
+    if (harness) return abrirHarness(retomar, esperado, { reusar });
     // Modelo e esforço por papel (team.json → modelos.<papel>, esforco.<papel>); sem isso o agy usaria o padrão global.
     if (!modeloArgs) {
       modeloArgs = argsModeloAgy(o.modelo, o.esforco, o.esforco ? idsModelosAgy() : []);
@@ -196,7 +290,7 @@ async function rodarSessaoTui(o, estudio, info) {
       }
     }
     const args = ['--agent', persona, '--settings', settingsArq, '--log-file', logArq, ...modeloArgs.args, ...(retomar && sessao.sessionId ? ['--conversation', sessao.sessionId] : [])];
-    await api('/api/pty', { id: ptyId, cwd, args, rotulo: `${nome} · ${persona}`, cols: 120, rows: 34, env: { CI: 'true', npm_config_yes: 'true' } });
+    if ((await abrirPty({ id: ptyId, cwd, args, rotulo: `${nome} · ${persona}`, cols: 120, rows: 34, env: { CI: 'true', npm_config_yes: 'true' } }, { reusar })) === 'vivo') return;
     const fim = Date.now() + 90000;
     while (Date.now() < fim) {
       if ((!sessao.sessionId || esperado) && existsSync(logArq)) {
@@ -232,6 +326,7 @@ async function rodarSessaoTui(o, estudio, info) {
       } catch (e) {
         anexarJsonl(eventos, { tipo: 'sessao_nao_retomada', motivo: e.message });
         await api('/api/pty/encerrar', { id: ptyId }).catch(() => {}); // a TUI que não reabriu sai antes da nova
+        await esperarSair();
         sessao.sessionId = null; sessao.retomada = false;
         gravarTexto(logArq, '');
         gravarTexto(join(runDir, 'prompt.md'), paraArquivo(o.promptNovo || o.prompt));
@@ -247,7 +342,8 @@ async function rodarSessaoTui(o, estudio, info) {
 
   const enviar = async (texto, rotulo) => {
     const antes = transcript().filter((s) => s.type === 'USER_INPUT').length;
-    await colar(texto);
+    // O terminal pode cair no meio do colar (409): o laço vê o pty morto e relança.
+    try { await colar(texto); } catch (e) { if ((await tela()).vivo) throw e; return false; }
     for (let i = 0; i < 20; i++) {
       await dormir(1000);
       if (transcript().filter((s) => s.type === 'USER_INPUT').length > antes) { anexarJsonl(eventos, { tipo: 'passo', ferramenta: 'prompt', titulo: rotulo, status: 'completed' }); return true; }
@@ -270,6 +366,12 @@ async function rodarSessaoTui(o, estudio, info) {
 
   while (true) {
     await dormir(3000);
+    // E4/E6: o hub encerra a sessão (a vigia do gerente acaba quando o build acaba), como o `parar` do worker ACP: fecha sem cobrar resultado.
+    if (o.parar?.()) {
+      anexarJsonl(eventos, { tipo: 'parado', motivo: 'encerrado pelo hub' });
+      await fechar({});
+      return { ok: true, parado: true, resultado: { papel, status: 'ok', vigia: true, resumo: 'encerrado pelo hub' }, sessionId: sessao.sessionId };
+    }
     if (!assumido && Date.now() - inicio > wd.max_min * 60000) { anexarJsonl(eventos, { tipo: 'erro', fase: 'tempo', erro: `passou de ${wd.max_min} min` }); await alertar(runDir, 'tempo', `passou de ${wd.max_min} min`); await fechar({ erro: 'tempo_maximo' }); return { ok: false, erro: 'tempo_maximo', sessionId: sessao.sessionId }; }
 
     // Passos novos do transcript viram eventos (painel, cronograma e inspetor).
@@ -310,12 +412,13 @@ async function rodarSessaoTui(o, estudio, info) {
     }
 
     const t = await tela();
+    if (t.vivo === null) continue; // o Estúdio não respondeu: lê de novo na próxima volta (o max_min segue valendo)
     if (!t.vivo) {
-      if (sessao.relancamentos >= wd.relancamentos) { anexarJsonl(eventos, { tipo: 'erro', fase: 'processo', erro: 'TUI do agy encerrou' }); await alertar(runDir, 'caiu_teto', `a TUI encerrou (código ${t.codigo}) e já foi relançada ${sessao.relancamentos} vez(es)`); await fechar({ erro: 'processo_morreu' }); return { ok: false, erro: 'agy caiu e passou do teto de relancamentos', sessionId: sessao.sessionId }; }
+      if (sessao.relancamentos >= wd.relancamentos) { anexarJsonl(eventos, { tipo: 'erro', fase: 'processo', erro: `TUI do ${INFO_MOTORES[motor]?.rotulo || motor} encerrou` }); await alertar(runDir, 'caiu_teto', `a TUI encerrou (código ${t.codigo}) e já foi relançada ${sessao.relancamentos} vez(es)`); await fechar({ erro: 'processo_morreu' }); return { ok: false, erro: `${motor} caiu e passou do teto de relancamentos`, sessionId: sessao.sessionId }; }
       sessao.relancamentos++; salvarSessao();
       anexarJsonl(eventos, { tipo: 'relancado', motivo: `TUI encerrou (código ${t.codigo})`, n: sessao.relancamentos });
       await alertar(runDir, 'caiu', `TUI encerrou (código ${t.codigo}); relançada (${sessao.relancamentos})`);
-      try { await abrirTui(true); } catch (e) { anexarJsonl(eventos, { tipo: 'erro', fase: 'retomar', erro: e.message }); await fechar({ erro: 'nao_retomou' }); return { ok: false, erro: `nao retomou sessao: ${e.message}`, sessionId: sessao.sessionId }; }
+      try { await abrirTui(true, null, { reusar: true }); } catch (e) { anexarJsonl(eventos, { tipo: 'erro', fase: 'retomar', erro: e.message }); await fechar({ erro: 'nao_retomou' }); return { ok: false, erro: `nao retomou sessao: ${e.message}`, sessionId: sessao.sessionId }; }
       await enviar(`Você foi interrompido por uma queda técnica. Continue a MESMA tarefa de onde parou, sem refazer o que já está pronto. ${LEMBRETE_ENTREGA}`, 'retomada');
       ultimaMudanca = Date.now();
       continue;
@@ -326,7 +429,7 @@ async function rodarSessaoTui(o, estudio, info) {
     // Ocioso = a conversa diz que o agente terminou o turno e a tela não mostra trabalho em andamento.
     // Não depende só do "? for shortcuts": com a status line do agy, o rodapé muda.
     const rodape = texto.slice(-1500);
-    const ocioso = ultimo?.type === 'PLANNER_RESPONSE' && ultimo?.status === 'DONE' && (PRONTO.test(rodape) || !/esc to (cancel|interrupt)|Generating|Running command|Working/i.test(rodape.slice(-500)));
+    const ocioso = ultimo?.type === 'PLANNER_RESPONSE' && ultimo?.status === 'DONE' && (RE.pronto.test(rodape) || !RE.ocupado.test(rodape.slice(-500)));
     ociosoDesde = ocioso ? (ociosoDesde || Date.now()) : null;
 
     // Assumido: o hub só observa. Termina quando o resultado válido aparece com o agente parado.
@@ -346,9 +449,9 @@ async function rodarSessaoTui(o, estudio, info) {
       continue;
     }
 
-    if (PERGUNTA.test(texto.slice(-1500))) {
+    if (RE.pergunta.test(texto.slice(-1500))) {
       // O agy perguntou algo fora das listas: aparece no card para o dono responder; só cutuca se travar.
-      if (Date.now() - ultimaMudanca > 60000 && !sessao.perguntaAvisada) { sessao.perguntaAvisada = true; anexarJsonl(eventos, { tipo: 'cutucada', motivo: 'o agy está esperando uma resposta no terminal (permissão)' }); await alertar(runDir, 'pergunta', texto.slice(-1500).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').split('\n').map((l) => l.trim()).filter(Boolean).slice(-6).join(' | ')); }
+      if (Date.now() - ultimaMudanca > 60000 && !sessao.perguntaAvisada) { sessao.perguntaAvisada = true; anexarJsonl(eventos, { tipo: 'cutucada', motivo: `o ${INFO_MOTORES[motor]?.rotulo || motor} está esperando uma resposta no terminal (permissão)` }); await alertar(runDir, 'pergunta', texto.slice(-1500).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').split('\n').map((l) => l.trim()).filter(Boolean).slice(-6).join(' | ')); }
       continue;
     }
 
@@ -374,7 +477,7 @@ async function rodarSessaoTui(o, estudio, info) {
     // Cota esgotada: cutucar só repete o erro. Encerra já, como falha de API, para o hub ir ao motor reserva
     // (ou o orquestrador saber quando volta). Só olha o fim da tela com o agente parado: texto antigo não conta.
     // O aviso pode vir no meio do turno (o último passo não é a resposta final): basta a tela parada com ele 5 s.
-    const parado = !/esc to (cancel|interrupt)|Generating|Running command|Working/i.test(rodape.slice(-500));
+    const parado = !RE.ocupado.test(rodape.slice(-500));
     cotaDesde = parado && COTA.test(rodape.slice(-900)) ? (cotaDesde || Date.now()) : null;
     if (cotaDesde && Date.now() - cotaDesde > 5000) {
       const aviso = avisoDeCota(rodape) || 'cota esgotada';

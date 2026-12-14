@@ -54,14 +54,90 @@ export function comandoIsolado(team, arquivos) {
   return template ? String(template).replaceAll('{arquivos}', lista) : `node --test ${lista}`;
 }
 
-export function descricaoGapVerify(falhas, comando, saida) {
+// E1: o texto do verify diz que algo estourou o tempo (teste de 5 s com a máquina ocupada, suíte inteira).
+// Marcas de timeout dos corredores: node:test ("test timed out after Nms", "Promise resolution is still pending",
+// ERR_TEST_FAILURE com timed out/cancelledByParent), vitest ("Test timed out in Nms", "Hook timed out in"), jest
+// ("Exceeded timeout of N ms", "thrown: \"Exceeded timeout"), mocha ("Timeout of Nms exceeded") e ETIMEDOUT. A palavra solta
+// "timeout" (nome de teste, opção de config) não conta.
+const TEXTO_TIMEOUT = /\b(?:test|hook|suite|teste)\s+timed\s+out\b|timed out after \d+|timed out in \d+|\bETIMEDOUT\b|exceeded timeout of \d+|timeout of \d+\s*m?s exceeded|ERR_TEST_FAILURE[^\n]*(?:timed out|cancelledByParent)|cancelledByParent[^\n]*timed out/i;
+export const falhouPorTimeout = (texto) => TEXTO_TIMEOUT.test(String(texto || ''));
+// Máquina sem fôlego: além dos timeouts de teste, o RPC do worker do vitest que não responde ("[vitest-worker]: Timeout
+// calling \"onTaskUpdate\"", "Timeout calling fetch") e worker que morre por memória.
+const TEXTO_CARGA = /\[vitest-(?:worker|pool)\]|\bTimeout calling\b|worker (?:exited|terminated) unexpectedly|ERR_WORKER_OUT_OF_MEMORY|heap out of memory/i;
+// Timeout assíncrono da Testing Library: "Timed out in waitFor", "exceeded timeout" solto e o "Unable to find an element" de
+// findBy*/waitFor (o timeout padrão de 1000 ms estoura com a máquina ocupada e a mensagem não diz "timeout"). O "Unable to
+// find" de um getBy* é falha real: só conta quando a saída cita findBy*/waitFor.
+const TEXTO_TIMEOUT_ASSINCRONO = /timed out in waitFor|exceeded (?:the )?timeout/i;
+const TEXTO_NAO_ACHOU = /Unable to find an element/i;
+const TEXTO_ESPERA_ASSINCRONA = /\bfind(?:All)?By[A-Z]\w*|\bwaitFor(?:Element\w*)?\b/;
+const timeoutAssincrono = (texto) => TEXTO_TIMEOUT_ASSINCRONO.test(texto) || (TEXTO_NAO_ACHOU.test(texto) && TEXTO_ESPERA_ASSINCRONA.test(texto));
+export const sinaisDeCarga = (texto) => { const t = String(texto || ''); return falhouPorTimeout(t) || TEXTO_CARGA.test(t) || timeoutAssincrono(t); };
+/** O arquivo da falha é um dos tocados? Corredor de subpasta (cd apps/crm && vitest) imprime o caminho relativo a ela. */
+const tocou = (tocados, f) => tocados.some((m) => m === f || m.endsWith(`/${f}`));
+/**
+ * Falha que é da máquina, não do código: sinais de carga (timeout de teste, RPC do worker do vitest) e todos os arquivos
+ * com falha lidos (pelo menos um) fora do que os devs tocaram. Vale no build, na mãe do enxame e no verify da base.
+ */
+export function falhaDeCarga(texto, tocados, cwd) {
+  if (!sinaisDeCarga(texto)) return false;
+  const arquivos = [...new Set([...extrairFalhas(texto).arquivos, ...falhasDoLog(texto, 20, cwd).map((f) => f.arquivo).filter(Boolean)])];
+  return arquivos.length > 0 && arquivos.every((f) => !tocou(tocados, f));
+}
+
+const SEM_COR = /\x1b\[[0-9;]*[A-Za-z]/g;
+const normalArq = (a) => String(a).replace(/\\/g, '/').replace(/^\.\//, '');
+const ehCaminho = (a) => /^[^\s>:'"`]+\.[A-Za-z0-9]{1,6}$/.test(a || '');
+// Linha de falha com o arquivo: vitest/jest "FAIL  arq > ...", "× arq > ...", tsc "arq(1,2): error TS" e "arq:1:2 - error TS".
+const MARCAS = [
+  { re: /^\s*FAIL\s+(\S+)/, seguinte: true },
+  { re: /^\s*[×✗✕❌]\s+(\S+)?/, seguinte: false },
+  { re: /^\s*(\S+?)\(\d+,\d+\): error TS\d+/ },
+  { re: /^\s*(\S+?):\d+:\d+ - error TS\d+/ },
+  { re: /^\s*not ok \d+ - / },
+  { re: /^\s*● / },
+  { re: /^\s*\d+:\d+\s+error\s/ },
+];
+
+/**
+ * Linhas que dizem o que falhou (vitest, jest, tsc, eslint, TAP) e os arquivos citados nelas, na ordem em que aparecem.
+ * Depois de um "FAIL arquivo" entra também a linha seguinte (a mensagem do erro). Linhas sem repetição, até `max`.
+ */
+export function extrairFalhas(texto, max = 20) {
+  const linhas = String(texto || '').replace(SEM_COR, '').split(/\r?\n/);
+  const out = []; const arquivos = [];
+  const pega = (l) => { const t = l.trim().slice(0, 240); if (t && !out.includes(t) && out.length < max) out.push(t); };
+  for (let i = 0; i < linhas.length; i++) {
+    const l = linhas[i];
+    const marca = MARCAS.find((m) => m.re.test(l));
+    if (!marca) continue;
+    pega(l);
+    const arq = l.match(marca.re)[1];
+    if (arq && ehCaminho(normalArq(arq)) && !arquivos.includes(normalArq(arq))) arquivos.push(normalArq(arq));
+    const prox = linhas[i + 1];
+    if (marca.seguinte && prox && prox.trim() && !MARCAS.some((m) => m.re.test(prox))) pega(prox);
+  }
+  return { linhas: out, arquivos };
+}
+
+/**
+ * Gap de verify reprovado. Vai na frente o que o dev precisa (o caminho do log, os arquivos e as linhas de falha); o resto
+ * (comando, resumo da saída) depois: o prompt da correção corta o texto. opts: { log, completa } (completa: a saída inteira).
+ */
+export function descricaoGapVerify(falhas, comando, saida, opts = {}) {
   const nomes = (falhas || []).map((f) => typeof f === 'string' ? f : f.nome);
   const linhas = (falhas || []).map((f) => typeof f === 'string' ? `- ${f}` : `- ${f.nome} — ${f.erro}${f.arquivo ? ` (${f.arquivo})` : ''}`);
-  return {
-    motivo: nomes.length ? `verify da integração falhou: ${nomes.length} teste(s): ${nomes.slice(0, 5).join('; ')}` : 'verify da integração falhou',
-    descricao: `verify falhou depois do merge (${comando}):\n${linhas.join('\n')}${linhas.length ? '\n' : ''}\n${saida}`,
-    falhas: nomes,
-  };
+  const ex = extrairFalhas(opts.completa || saida);
+  const arquivos = [...new Set([...(falhas || []).map((f) => f?.arquivo).filter(Boolean), ...ex.arquivos])];
+  const motivo = nomes.length ? `verify da integração falhou: ${nomes.length} teste(s): ${nomes.slice(0, 5).join('; ')}`
+    : arquivos.length ? `verify da integração falhou em ${arquivos.slice(0, 5).join(', ')}` : 'verify da integração falhou';
+  const cabeca = [
+    `verify falhou depois do merge.${opts.log ? ` Log completo: ${opts.log}` : ''}`,
+    ...(arquivos.length ? [`Arquivos com falha: ${arquivos.slice(0, 10).join(', ')}`] : []),
+    ...(linhas.length ? linhas : []),
+    ...(ex.linhas.length ? ['Linhas de falha:', ...ex.linhas] : []),
+    `Comando: ${comando}`,
+  ];
+  return { motivo, descricao: `${cabeca.join('\n')}\n\n${saida}`, falhas: nomes, ...(arquivos.length ? { arquivo: arquivos[0], evidencia: arquivos[0], arquivos } : {}), ...(opts.log ? { log: opts.log } : {}) };
 }
 
 function argumentos(cmd, arquivos) {

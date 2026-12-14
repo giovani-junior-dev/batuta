@@ -7,7 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { agyBin, argsNavegador } from './acp.mjs';
 import { gravarJson, lerJson } from './util.mjs';
 import { lerTeam } from './pipeline.mjs';
-import { INFO_MOTORES, MOTORES_ADAPTADOR, PAPEIS, modeloDe, motorDe, motorReserva, opencodeBin } from './motores.mjs';
+import { INFO_MOTORES, MOTORES_ADAPTADOR, PAPEIS, execucaoDe, modeloDe, motorDe, motorReserva, opencodeBin } from './motores.mjs';
+import { binDoHarness } from './harness-tui.mjs';
+
+/** Flags que a TUI do hub usa em cada CLI (E4/E6): sem elas a sessão não fica presa à política do hub. */
+const FLAGS_TUI = { claude: ['--setting-sources', 'dontAsk', '--effort', '--settings'], codex: ['--dangerously-bypass-hook-trust', '--sandbox', '--ask-for-approval'] };
 import { ADAPTADORES, authDoCodex, pacoteInstalado, pastaAdaptadores, prepararCodexHome, versaoInstalada } from './adaptadores.mjs';
 import { raizRepo } from './git.mjs';
 import { conferirSkills } from './skills.mjs';
@@ -143,16 +147,29 @@ export function doctor({ fix = false } = {}) {
     const a = ADAPTADORES[motor];
     const nome = INFO_MOTORES[motor].nome;
     const usa = motorReserva(team) === motor || PAPEIS.some((p) => motorDe(team, p) === motor);
+    // E4/E6: em TUI o CLI precisa das flags que prendem a sessão à política do hub. O adaptador ACP só é obrigatório
+    // quando o motor pode cair no ACP (execucao auto sem o Estúdio, ou acp).
+    const ex = execucaoDe(team, motor);
+    const binTeste = !!process.env[motor === 'claude' ? 'AGY_SDLC_CLAUDE_BIN' : 'AGY_SDLC_CODEX_BIN'];
+    if (usa && ex !== 'acp') {
+      const [bin, ...pre] = binDoHarness(motor);
+      const h = spawnSync(bin, [...pre, '--help'], { encoding: 'utf8', timeout: 30000, windowsHide: true });
+      const ajuda = `${h.stdout || ''}${h.stderr || ''}`;
+      const faltam = FLAGS_TUI[motor].filter((f) => !ajuda.includes(f));
+      add(`${nome}: TUI no card (flags do CLI)`, h.status === 0 && !faltam.length, h.status !== 0 ? `não rodou ${bin} --help` : faltam.length ? `faltam no CLI: ${faltam.join(', ')}` : 'ok', true,
+        faltam.length || h.status !== 0 ? `atualize o CLI (${motor === 'claude' ? 'claude update' : 'npm install -g @openai/codex'}) ou use execucao.${motor} = "acp" no painel Time` : null);
+    }
+    const usaAcp = usa && ex !== 'tui';
     if (process.env[a.env]) { add(`${nome} (motor opcional)`, true, `adaptador de teste (${a.env})`, false); continue; }
     let instalado = pacoteInstalado(motor);
     let versao = instalado ? versaoInstalada(motor) : null;
-    if ((!instalado || versao !== a.versao) && fix && (usa || instalado)) {
+    if ((!instalado || versao !== a.versao) && fix && (usaAcp || instalado)) {
       mkdirSync(pastaAdaptadores(), { recursive: true });
       const r = roda('npm', ['install', '--prefix', pastaAdaptadores(), '--no-audit', '--no-fund', `${a.pacote}@${a.versao}`], 300000);
       if (r.ok) { instalado = pacoteInstalado(motor); versao = instalado ? versaoInstalada(motor) : null; }
     }
-    add(`${nome}: adaptador ACP (motor opcional)`, !!instalado && versao === a.versao, instalado ? `${a.pacote} ${versao || '?'} (esperada ${a.versao})` : `${a.pacote} não instalado`, usa, instalado && versao === a.versao ? null : 'doctor --fix');
-    if (!usa) continue;
+    add(`${nome}: adaptador ACP (motor opcional)`, !!instalado && versao === a.versao, instalado ? `${a.pacote} ${versao || '?'} (esperada ${a.versao})` : `${a.pacote} não instalado`, usaAcp, instalado && versao === a.versao ? null : 'doctor --fix');
+    if (!usa || binTeste) continue; // CLI de teste: não consulta versão nem login de verdade
     if (motor === 'claude') {
       const c = roda('claude', ['--version'], 30000);
       add('claude (CLI do Claude Code)', c.ok, c.ok ? c.saida.split(/\r?\n/)[0] : 'não encontrado no PATH', true, c.ok ? null : 'instale o Claude Code e rode `claude` uma vez para logar');

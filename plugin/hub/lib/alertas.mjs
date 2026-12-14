@@ -15,6 +15,7 @@ export const ALERTAS = {
   sem_resultado: { nivel: 'info', acao: 'o agente terminou sem resultado.json válido (nem bloco json na resposta) mesmo depois de cobrado: o hub repete uma vez numa sessão nova, sem gastar tentativa de build' },
   infra_repeticao: { nivel: 'info', acao: 'o hub está repetindo o agente numa sessão nova (falha de infra: sem resultado, caiu, travou); só acompanhe' },
   infra_esgotado: { nivel: 'erro', acao: 'o agente falhou por infra em todas as repetições (team.json → max_repeticoes_infra); veja o log e a tela no run, corrija o ambiente (navegador, dependência, porta) e retome; a tentativa de build não foi gasta' },
+  auth: { nivel: 'erro', acao: 'o motor do papel está sem login válido (token vencido ou ausente); refaça o login do motor citado na mensagem (opencode auth login, claude /login, codex login, login do agy) e retome; o hub não relança por isso' },
   travado: { nivel: 'atencao', acao: 'sem progresso depois das cutucadas; veja a tela e relance, ou pare o estágio' },
   caiu: { nivel: 'info', acao: 'a sessão caiu e o hub relançou; só acompanhe' },
   caiu_teto: { nivel: 'erro', acao: 'a sessão caiu mais vezes que o teto; veja o log do agy no run e decida entre relançar e parar o estágio' },
@@ -31,9 +32,11 @@ export const ALERTAS = {
   permissao: { nivel: 'atencao', acao: 'o agente insiste em ações proibidas pela política; mande uma mensagem dizendo o que ele pode usar' },
   pausa: { nivel: 'erro', acao: 'o hub pausou (freios): nada novo começa e o que roda termina; não tente contornar. Pausa por limite some na virada do dia; as outras só o dono retoma (agy-hub retomar). Avise o dono com o motivo e pare' },
   parada: { nivel: 'erro', acao: 'a parada geral venceu com demanda no meio; nada novo começa até o dono retomar (agy-hub retomar). Avise o dono do que ficou no meio' },
+  verify_base_infra: { nivel: 'atencao', acao: 'depois do merge, o verify da base falhou duas vezes com sinais de carga (timeout de teste ou do worker) só em testes que a demanda não tocou: é a máquina, não regressão. As entregas seguem; quando a máquina folgar, rode o verify da base de novo (sem outra suíte rodando) e só trate como regressão se falhar sozinho' },
   verify_base: { nivel: 'erro', acao: 'depois do merge, o verify falhou na base: as entregas automáticas estão pausadas e há um intent de correção em rascunho. Reverter o merge é decisão do dono; avise-o e não entregue mais nada' },
   bloqueios: { nivel: 'atencao', acao: 'várias demandas seguidas bloqueadas ou esgotadas; a fábrica não parou (freios.bloqueios: aviso). Veja o que trava em comum (verify, motor, ambiente) e corrija a causa; a retomada automática cuida do que couber nela' },
   pedido_conta: { nivel: 'atencao', acao: 'o tester não passou do login: falta a conta de teste do projeto. O dono configura no terminal dele com agy-hub conta-e2e --usuario-env E2E_<NOME> --senha-env E2E_<NOME> (só nomes de variável com prefixo E2E_ ou TEST_, nunca o valor) ou pelo painel, e a demanda retoma sozinha' },
+  pergunta_dono: { nivel: 'atencao', acao: 'o orquestrador abriu uma pergunta ao dono (AskUserQuestion) e o laço fica parado até alguém responder; responda no card Orquestrador. No modo ausente o hook nega a pergunta e o orquestrador decide sozinho; fora da lista fechada de escala, ele não deveria perguntar' },
   protegido: { nivel: 'atencao', acao: 'a demanda toca área protegida: só o dono entrega (Estúdio → Freios → Entregar como dono, ou o terminal dele); deixe a pendência e siga' },
 };
 

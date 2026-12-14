@@ -265,7 +265,7 @@ test('A6: na TUI o pedido /api/pty da correção leva --conversation <sessionId>
     const o2 = mk('build-2', { retomar: { sessionId: sid } });
     const r2 = await rodarAgenteTui(o2, estudio);
     assert.equal(r2.ok, true, JSON.stringify(r2));
-    assert.equal(r2.retomada, true);
+    assert.equal(r2.retomada, true, JSON.stringify(lerJsonl(join(o2.runDir, 'eventos.jsonl')).filter((e) => e.tipo === 'sessao_nao_retomada' || e.tipo === 'erro')));
     assert.equal(r2.sessionId, sid);
     const pedido2 = pedidos[1];
     assert.equal(pedido2[pedido2.indexOf('--conversation') + 1], sid, 'o pedido /api/pty da correção tem --conversation <sessionId>');
@@ -302,4 +302,40 @@ test('retomavel: executor diferente e sessionId de formato inválido abrem sess�
   assert.equal(retomavel(sessaoBoa({ executor: 'tui', sessionId: uuid }), team, 2 * H, { ...o, executor: 'tui' }).ok, true);
   for (const id of ['abc', `${uuid}\n--x`, 'zzzzzzzz-2222-3333-4444-555555555555', `${uuid} --yolo`]) assert.match(retomavel(sessaoBoa({ executor: 'tui', sessionId: id }), team, 2 * H, o).motivo, /formato/, id);
   for (const id of ['a b', 'x\ny', 'x\x00', '', 42]) assert.match(retomavel(sessaoBoa({ sessionId: id }), team, 2 * H, o).motivo, /formato|sem sessão/, String(id));
+});
+
+// ---------------------------------------------------------------- F1 (0545): motor real e auth na mensagem de queda
+test('queda de infra nomeia o motor e o modelo do papel, não "agy"', async () => {
+  await comFake({ erro_prompt: 'Connection reset by peer' }, async ({ base }) => {
+    const o = opcoesDev(base, 'r-motor', { motor: 'opencode', modelo: 'openai/gpt-6-sol' });
+    const r = await rodarAgente(o);
+    assert.equal(r.ok, false);
+    assert.match(r.erro, /opencode \(openai\/gpt-6-sol\) caiu e passou do teto de relancamentos: .*Connection reset/);
+    assert.doesNotMatch(r.erro, /agy caiu/);
+  }, { opencode: true });
+});
+
+test('token vencido no opencode vira falha de auth com o login certo, sem relançar', async () => {
+  await comFake({ erro_prompt: 'Your authentication token has expired. Please try refreshing it.' }, async ({ base, estado }) => {
+    const o = opcoesDev(base, 'r-auth', { motor: 'opencode', modelo: 'openai/gpt-6-sol', watchdog: { sem_evento_min: 1, cutucadas: 0, relancamentos: 3, max_min: 2 } });
+    const r = await rodarAgente(o);
+    assert.equal(r.ok, false);
+    assert.match(r.erro, /opencode auth login/);
+    assert.match(r.erro, /openai/);
+    assert.doesNotMatch(r.erro, /agy caiu/);
+    const ev = lerJsonl(join(o.runDir, 'eventos.jsonl'));
+    assert.ok(ev.some((e) => e.tipo === 'erro' && e.fase === 'auth' && e.motor === 'opencode'), 'evento fase auth');
+    assert.ok(!ev.some((e) => e.tipo === 'relancado'), 'não relança token vencido');
+  }, { opencode: true });
+});
+
+test('mensagemQueda: login por motor', async () => {
+  const { ehErroAuth, mensagemQueda } = await import('../plugin/hub/lib/motores.mjs');
+  for (const t of ['authentication token has expired', 'Token expired', 'Unauthorized', 'HTTP 401', 'invalid api key', 'Not logged in', 'login required']) assert.ok(ehErroAuth(t), t);
+  assert.ok(!ehErroAuth('falhou 401 de 2159 testes'), 'número solto não é auth');
+  assert.ok(!ehErroAuth('Connection reset'));
+  assert.match(mensagemQueda('claude', null, 'not logged in', true), /claude \/login/);
+  assert.match(mensagemQueda('codex', 'gpt-5', 'unauthorized', true), /codex login/);
+  assert.match(mensagemQueda('agy', null, 'HTTP 401', true), /login do agy/);
+  assert.match(mensagemQueda('opencode', 'openai/gpt-6-sol', 'status 401 Unauthorized', true), /opencode auth login.*openai|openai.*opencode auth login/);
 });

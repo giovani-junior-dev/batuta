@@ -4,6 +4,7 @@ import { isAbsolute, posix, relative as relativo, resolve } from 'node:path';
 import { dentro, norm } from './util.mjs';
 import { comandoDeRedeLocal } from './rede-local.mjs';
 import { motivoDeNegar } from './gerente-escrita.mjs';
+import { regraDeTestePesado } from './teste-pesado.mjs';
 import { casaLiteral, casaSemAspas, indirecaoDeAgente } from './shell-literal.mjs';
 
 // Comandos que nenhum agy roda (git que muda história/remoto, apagar, rede, sistema).
@@ -64,7 +65,8 @@ const caminhoDoPlano = (p) => {
 const PLANO_ARQUIVO = /(^|\/)docs\/planos\/[^/]+\/plano(~\d+)?\.html?$/;
 const PLANO_PASTA = /(^|\/)docs\/planos(\/[^/]+)?$/;
 // Comando que cita a pasta ou o arquivo do plano (inclui glob plano.* e plano.htm?, cd até a pasta e o nome curto).
-const MENCIONA_PLANO = /\.agy-sdlc(?!(?=[\\/]+wt[\\/])(?![\s\S]*\.\.))|plano-hash|ids-plano|docs[\\/]+planos|planos[\\/]|\bcd\s+\S*planos|\bplano(?:\.(?:h|[*?[])|~)|\bagy-hub|\bpipeline\.json|\bsessoes\.json|\brevisao(?:-fase-\d+)?\.json|\brubrica-revisao|\baprovacao\.md/i;
+// `.agy-sdlc/wt/` (worktrees) só vale sem travessia: `..` como segmento de caminho. Range do git (`a...b`, `a..b`) não conta.
+const MENCIONA_PLANO = /\.agy-sdlc(?!(?=[\\/]+wt[\\/])(?![\s\S]*(?<![.\w])\.\.(?=[\\/\s"';&|)]|$)))|plano-hash|ids-plano|docs[\\/]+planos|planos[\\/]|\bcd\s+\S*planos|\bplano(?:\.(?:h|[*?[])|~)|\bagy-hub|\bpipeline\.json|\bsessoes\.json|\brevisao(?:-fase-\d+)?\.json|\brubrica-revisao|\baprovacao\.md/i;
 // O hub é do orquestrador: nenhum agente roda gerar, init, approve, reject. A única exceção é o health do app que o tester usa.
 const HUB_DO_TESTER = /^\s*(?:node(?:\.exe)?\s+)?["']?[^\s"';&|<>$]*agy-hub(?:\.mjs)?["']?\s+saude\s+[a-z0-9-]+(?:\s+--repo\s+["']?[^\s"';&|<>$]+["']?)?\s*$/i;
 // Só passa o comando de uma leitura simples: sem separador, redirecionamento, substituição ou interpretador.
@@ -84,7 +86,7 @@ export function hubDoGerente(texto, ctx) {
   return !(r && ctx.gerente.repo && norm(r[1]) !== norm(ctx.gerente.repo));
 }
 // Git do gerente: só leitura (quem muda estado é o hub: merge, add, commit).
-const GIT_LEITURA_GERENTE = /\bgit(?:\.exe)?(?:\s+-C\s+\S+)?\s+(?:status|diff|log|show|ls-files|rev-parse|ls-tree|blame)\b/i;
+const GIT_LEITURA_GERENTE = /\bgit(?:\.exe)?(?:\s+-C\s+\S+)?\s+(?:status|diff|log|show|ls-files|rev-parse|ls-tree|blame|branch(?:\s+(?:--show-current|--list|--all|--remotes|-[arv]|-vv))+(?=\s*(?:$|[;&|])))\b/i;
 
 // Papéis que só leem: o batedor segue a mesma política do reviewer. O gerente também (escreve só pelas ferramentas de
 // arquivo, na área que o hub deu: o run e, no conflito, a integração da fase).
@@ -287,6 +289,7 @@ export function decidir(req, ctx) {
     else if (ctx.papel === 'gerente' && casaLiteral(/\bagy-hub\b/i, cmd) && !hubDoGerente(cmd, ctx)) regra = 'gerente-hub-fora-da-lista';
     else if (unicaNegacaoRede && comandoDeRedeLocal(cmd, { rede: ctx.rede, cwd: ctx.cwd }).ok) { decisao = 'permitir'; regra = 'rede-local'; }
     else if (correspondencias.length) regra = `comando-proibido:${correspondencias[0].source.slice(0, 40)}`;
+    else if (regraDeTestePesado(cmd)) regra = regraDeTestePesado(cmd);
     else { decisao = 'permitir'; regra = 'comando-liberado'; }
   } else if (kind === 'other' && typeof (tc.rawInput || {}).parentDir === 'string') {
     // OpenCode: acesso a pasta fora da pasta de trabalho (ex.: SPEC e resultado.json no repo principal).

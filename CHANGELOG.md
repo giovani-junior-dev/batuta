@@ -2,6 +2,80 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.54.7] - 2026-12-13
+
+### Corrigido
+- Pergunta do orquestrador não trava mais em silêncio: quando o card Orquestrador abre um `AskUserQuestion`, o hook grava o evento `pergunta_orquestrador` (perguntas e opções, truncadas) e dispara o alerta novo `pergunta_dono`, uma vez por pergunta. O hook só avisa; no modo ausente continua negando a pergunta como antes.
+- `parar` numa demanda em `aguardando_infra` agora a leva a `bloqueado` (como o contrato já dizia). Antes a retomada automática de infra religava a demanda parada e rodava build e verify de novo contra a decisão do orquestrador ou do dono.
+
+## [0.54.6] - 2026-12-13
+
+### Corrigido
+- Testes pesados dos agentes respeitam a trava de verify da máquina: enquanto um verify do hub roda, comando de teste ou typecheck que usa a máquina toda (`vitest`, `jest`, `npm test`, `test:coverage`, `playwright test`, `node --test`, `tsc --noEmit`, `verify*.sh`, inclusive em laço) é negado com a regra `teste-pesado-trava-ocupada` e uma explicação ao agente: espere ~N min ou rode só o arquivo com `--maxWorkers=1`. Comando limitado a 1-2 workers, git e leituras seguem liberados. Antes, o laço de testes de um dev derrubava por timeout o verify da integração de outra demanda.
+
+## [0.54.5] - 2026-12-13
+
+### Corrigido
+- Queda de infra nomeia o motor real do papel e o modelo (`opencode (openai/gpt-6-sol) caiu…`), não mais "agy". Falha de autenticação (token vencido, `HTTP 401`, `not logged in`…) não relança o agente: o estágio para com `infra:` e diz o login a refazer (`opencode auth login` com o provedor do modelo, `claude /login`, `codex login`, login do agy); evento `infra` com `fase:"auth"` e alerta `auth`.
+- Verify que falha por máquina carregada: timeouts assíncronos da Testing Library (`findBy*`/`waitFor` com "Unable to find an element", `Timed out in waitFor`, `exceeded timeout`) contam como carga e vão para o rerun de infra em vez de virar correção de código.
+- Pedido negado pela política agora chega explicado ao agente: regra, motivo e o que o papel pode fazer (ex.: tester → ferramentas do MCP playwright), uma vez por regra por execução (evento `negacao_explicada`). Nas TUIs Claude/Codex o texto vai no motivo do hook.
+- e2e só passa se o tester executou o app: sem nenhuma chamada real de ferramenta de teste (MCP do navegador ou comando de teste liberado) no run, o estágio dá `erro` ("e2e sem execução", evento `e2e_sem_execucao`) e a demanda fica parada para relançar o e2e, sem voltar ao build.
+- Comandos git só de leitura no worktree da demanda (`git diff a...b`, `git log`, `git show`…) deixaram de ser negados como `plano-protegido`: o `...` de um range não conta mais como `..` de travessia. O gerente também lista branches (`git branch --show-current`, `-a`…).
+- Retomada da TUI: o pedido ao Estúdio repete quando a conexão keep-alive já fechou (`fetch failed`), em vez de abrir conversa nova; o teste A6 deixou de falhar sob carga.
+
+## [0.54.4] - 2026-12-12
+
+### Corrigido
+- Retomar junta a base que andou: ao retomar uma demanda bloqueada, se a branch base recebeu commits depois que ela começou (por exemplo, a correção de um teste instável), o hub faz o merge da base na integração antes de rodar de novo; o verify roda no commit novo. Na mãe de enxame, as fases ainda não integradas também recebem a mãe atualizada. Conflito: a demanda continua parada e o motivo lista os arquivos (`codigo: conflito_base`). Depois da revisão (e2e em diante) quem junta a base continua sendo o `entregar`.
+- Teste do batedor deixou de depender da data do calendário.
+
+## [0.54.3] - 2026-12-10
+
+### Corrigido
+- Verify da base depois do merge: uma falha por carga em arquivos que a demanda não tocou não pausa mais as entregas. O hub aplica a mesma regra de carga do verify das fases, roda de novo e avisa com o alerta `verify_base_infra`.
+
+## [0.54.2] - 2026-12-10
+
+### Corrigido
+- TUI dos agentes: uma leitura lenta da tela não derruba mais a sessão. Antes, o hub achava que o terminal tinha caído e tentava abrir outro com o mesmo id ("terminal já está rodando"); agora reaproveita o terminal vivo ou espera o antigo fechar antes de reabrir a conversa.
+- Entrega por fora reconhece squash merge: `entregar --fora` e a detecção automática aceitam a demanda quando mesclá-la na ref não muda nada, e recusam dizendo quais arquivos diferem.
+
+## [0.54.1] - 2026-12-10
+
+### Adicionado
+- `verify.pastas` no `team.json`: quando todos os arquivos que uma fase mudou caem numa pasta declarada, o verify da integração da fase roda só o comando daquela pasta. A demanda mãe e a entrega continuam com o verify completo.
+- `agy-hub entregar <slug> --fora <ref> --motivo "..."`: registra que a demanda já foi entregue por outro caminho (branch, commit ou PR). O hub só aceita se confirmar que o código da demanda está na ref.
+
+### Corrigido
+- Verifies pesados rodam um por vez na máquina de verdade: quem espera não desiste mais depois de 15 minutos nem toma a vez de um verify longo.
+- Falha de verify chega ao dev com o caminho do log, os arquivos e as linhas que falharam (vitest, jest, tsc, eslint), em vez de um item sem arquivo.
+- Timeout de worker em teste que ninguém tocou conta como ambiente: o hub roda de novo sozinho e não manda o dev corrigir.
+- A sonda de ambiente espera a máquina desafogar antes de contar uma tentativa, e a demanda mãe do enxame retoma sem sondar o app.
+- Demanda concluída cujo código já está na base deixa de aparecer como "falta entregar" no modo autônomo e no Estúdio.
+
+## [0.54.0] - 2026-12-09
+
+### Adicionado
+- **Claude Code e Codex na TUI real do card (E6).** Os agentes nesses motores, inclusive o gerente do enxame, rodam a interface do próprio harness no card do Estúdio, como o agy. A permissão continua com o hub: um hook consulta a mesma política do modo ACP antes de cada ferramenta, e a sessão só recebe a tarefa depois que esse hook responde. O painel Time ganhou "Como cada motor roda" (automático, TUI ou ACP por motor); o automático usa a TUI com o Estúdio no ar.
+
+### Corrigido
+- Preparar o worktree (`npm ci`) e rodar o verify não travam mais o hub: as sessões que já estão abertas continuam respondendo, em vez de caírem juntas com "timeout initialize".
+- No painel Time, os campos do enxame não aparecem mais em vermelho enquanto carregam.
+
+## [0.53.0] - 2026-12-09
+
+### Adicionado
+- **Enxame e autonomia pelo painel Time.** O painel ganhou a seção Enxame (fases em paralelo, devs por fase e total de agentes do projeto, com aviso quando a conta não fecha com os tetos) e a seção Autonomia (manual, plano ou fábrica escura, e retomadas automáticas). Nada disso precisa mais ser editado à mão no `team.json`.
+- **Enxame visível no Estúdio.** Cada fase aparece numa moldura com nome, estado e dependências; o gerente fica em destaque como líder e os devs aparecem desde a preparação do worktree.
+
+### Corrigido
+- Conflito entre devs da mesma fase não trava mais a fase: o dev recomeça em cima da integração e refaz a parte dele, em vez de o build repetir sem rodar ninguém.
+- Dev bloqueado não derruba a fase: o resto é integrado e o gerente destrava na integração; se não der, a fase pede replanejamento sem perder o trabalho feito.
+- Arquivo alterado no checkout ou pelo preparo do worktree não entra mais nos commits do hub, do dev ou do gerente.
+- O hub commita sozinho o `team.json` salvo pelo painel na entrega local, sem pedir comando ao dono.
+- `agy-hub autonomia --modo` troca só o modo e mantém as retomadas e os externos.
+- O card do gerente do enxame aparece no Estúdio, e os campos de teto de agentes ficaram legíveis.
+
 ## [0.52.0] - 2026-12-08
 
 ### Adicionado

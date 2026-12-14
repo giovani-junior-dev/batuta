@@ -8,3 +8,6 @@ import { join } from 'node:path';
 delete process.env.AGY_SDLC_PROJETOS;
 process.env.AGY_SDLC_HOME = mkdtempSync(join(tmpdir(), 'agy-home-'));
 delete process.env.AGY_SDLC_ORQ; // a marca do orquestrador (D-36) não entra nos testes: quem roda é o dono
+// A trava de verify do teste é só do teste: o verify do hub que roda esta suíte segura a trava real da máquina, e a
+// política negaria os comandos de teste dos casos.
+process.env.AGY_SDLC_VERIFY_TRAVA_DIR = mkdtempSync(join(tmpdir(), 'agy-trava-'));
