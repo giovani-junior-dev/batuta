@@ -184,8 +184,8 @@ test('ponta a ponta: review reprova, só o dev dono refaz, depois tudo passa e o
   const log = execFileSync('git', ['log', '--oneline', 'feat/todo'], { windowsHide: true, cwd: repo, encoding: 'utf8' });
   assert.match(log, /merge dev-2 \(todo, tentativa 2\)/);
   assert.match(log, /docs\(todo\)/);
-  assert.match(log, /intent, SPEC e tarefas/);
-  assert.ok(existsSync(join(integ, 'specs', 'todo', 'SPEC.md')), 'SPEC versionada na branch');
+  // F23: o init commita o planejamento na base antes da branch; o commit da branch só existe se algo mudou depois.
+  assert.match(log, /planejamento da demanda na base|intent, SPEC e tarefas/);  assert.ok(existsSync(join(integ, 'specs', 'todo', 'SPEC.md')), 'SPEC versionada na branch');
 
   // Painel: o instantâneo enxerga a demanda, os agentes e as permissões negadas.
   return import('../plugin/hub/painel/server.mjs').then(({ instantaneo }) => {

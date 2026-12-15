@@ -82,6 +82,31 @@ function relativo(de, para) {
   return [...Array(a.length - i).fill('..'), ...b.slice(i)].join('/') || '.';
 }
 
+/** Arquivos que o adopt e o método acrescentam ao projeto e que lint ou teste do projeto podem passar a varrer (F30). */
+export const ARQUIVOS_DO_BATUTA = ['docs/', 'intent/', 'specs/', 'VISION.md', '.agy-sdlc/'];
+
+/**
+ * F30: o adopt acrescenta markdown e pastas que o lint (xo, eslint, prettier) ou os testes do projeto podem varrer. Só avisa:
+ * nunca altera o projeto. Devolve { ferramentas: [{ nome, onde, sugestao }], scripts: [{ nome, cmd }], avisos } ou null sem lint nem teste.
+ */
+export function avisosDeLint(repo, pkg, scripts = {}, deps = {}) {
+  const ferramentas = [];
+  const ign = ARQUIVOS_DO_BATUTA.map((a) => (a.endsWith('/') ? `${a}**` : a));
+  const tem = (...arqs) => arqs.some((a) => existsSync(join(repo, a)));
+  if (deps.xo || pkg?.xo !== undefined || tem('xo.config.js', 'xo.config.mjs', 'xo.config.ts')) ferramentas.push({ nome: 'xo', onde: 'package.json', sugestao: `"xo": { "ignores": ${JSON.stringify(ign)} } (campo xo.ignores do package.json; mantenha o que já existe lá)` });
+  if (deps.eslint || tem('.eslintrc', '.eslintrc.json', '.eslintrc.js', '.eslintrc.cjs', 'eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs')) ferramentas.push({ nome: 'eslint', onde: '.eslintignore', sugestao: `.eslintignore com ${ARQUIVOS_DO_BATUTA.join(', ')} (no eslint.config.js, "ignores")` });
+  if (deps.prettier || tem('.prettierrc', '.prettierrc.json', '.prettierrc.js', 'prettier.config.js', 'prettier.config.mjs')) ferramentas.push({ nome: 'prettier', onde: '.prettierignore', sugestao: `.prettierignore com ${ARQUIVOS_DO_BATUTA.join(', ')}` });
+  const roda = ['lint', 'test'].filter((s) => scripts[s] && !/no test specified/.test(scripts[s])).map((s) => ({ nome: s, cmd: scripts[s] }));
+  if (!ferramentas.length && !roda.length) return null;
+  const avisos = [`os arquivos do Batuta (${ARQUIVOS_DO_BATUTA.join(', ')}) podem entrar no lint ou nos testes do projeto e fazê-los falhar; o adopt não altera o projeto, então rode o lint e o teste uma vez e, se falharem, ignore essas pastas`];
+  for (const f of ferramentas) avisos.push(`${f.nome}: ${f.sugestao}`);
+  for (const s of roda) {
+    const nomes = ferramentas.map((f) => `${f.nome} (${f.onde})`);
+    avisos.push(`npm ${s.nome === 'test' ? 'test' : `run ${s.nome}`} roda "${s.cmd}": ${nomes.length ? `o ignore de cada ferramenta acima vale aqui: ${nomes.join(', ')}` : 'confira se o comando varre docs/, intent/ e specs/ e restrinja o alvo ou exclua essas pastas'}`);
+  }
+  return { ferramentas, scripts: roda, avisos };
+}
+
 /**
  * Sugestão de team.json + evidências + avisos. `andamento` = sinais de projeto já em andamento
  * (worktrees, muitos commits, branches de feature).
@@ -123,7 +148,7 @@ export function detectarProjeto(repo) {
   else if (deps.vite) { sug.run = { cmd: 'npx vite --port {port} --strictPort', health: 'http://127.0.0.1:{port}/', port: 5180, timeout_s: 120 }; evid.push('run = vite: dependência vite'); }
   else if (scripts.dev) { sug.run = { cmd: `${pm.rodar('dev')} -- --port {port}`, health: 'http://127.0.0.1:{port}/', port: 3040, timeout_s: 180 }; evid.push('run = script dev (confira se aceita --port)'); avisos.push('confira se o script dev aceita --port {port}'); }
   else if (existsSync(join(repo, 'index.html'))) { sug.run = { cmd: 'python -I -m http.server {port} --bind 127.0.0.1', health: 'http://127.0.0.1:{port}/', port: 8765, timeout_s: 30 }; evid.push('run = servidor estático: index.html na raiz'); }
-  else avisos.push('não achei como subir o app: preencha run.cmd e run.health para o e2e');
+  else avisos.push('não achei como subir o app: sem run.cmd o e2e roda por execução (suíte de aceite e exemplo de uso do README), sem app nem navegador; se há app, preencha run.cmd e run.health');
 
   // Worktrees fora do repo quando o projeto varre tudo.
   const varre = varreTudo(repo);
@@ -155,5 +180,7 @@ export function detectarProjeto(repo) {
     const outros = readdirSync(specs).filter((f) => { try { return statSync(join(specs, f)).isFile() && /\.(html|md)$/i.test(f); } catch { return false; } });
     if (outros.length) evid.push(`specs/ já tem ${outros.length} arquivo(s) do projeto (ex.: ${outros[0]}); o orquestrador converte ao planejar`);
   }
-  return { andamento, sugestao: sug, evidencias: evid, avisos };
+  const lint = avisosDeLint(repo, pkg, scripts, deps);
+  if (lint) avisos.push(...lint.avisos);
+  return { andamento, sugestao: sug, evidencias: evid, avisos, ...(lint ? { lint } : {}) };
 }

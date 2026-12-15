@@ -3,7 +3,7 @@
 //   autonomia; da F8: batedor, amostragem, resumo_diario) não mudam pela mão do orquestrador. VISION.md e
 //   .agy-sdlc/batedor/ também não (o dono edita a visão pelo Estúdio; o batedor é do hub). O resto do team.json continua dele.
 // - Bash/PowerShell: o orquestrador não roda os comandos do dono no hub: `retomar` sem slug (tira pausa e parada),
-//   `retomar <slug> --dono` (teto de rodadas de revisão), `freios --limites/--protegidos`, `autonomia --modo` e `entregar ... --confirmado` (em qualquer modo: o dono entrega
+//   `retomar <slug> --dono` (teto de rodadas de revisão), `retomar <slug> --refazer-revisao`, `freios --limites/--protegidos`, `autonomia --modo`, `descartar <slug>` e `entregar ... --confirmado` (em qualquer modo: o dono entrega
 //   pelo botão do Estúdio ou pelo terminal dele). Também não mexe em pausa.json, parada.json e ausente.json nem grava no
 //   team.json ou na pasta .agy-sdlc pelo shell.
 // - Bash/PowerShell: nada de chamar /api/freios/ nem ler estudio-servidor.json ou portal.json (os tokens).
@@ -350,7 +350,7 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
   if (/\/api\/freios\//i.test(rota) || /\b(estudio-servidor|portal)\.json\b/i.test(cmd)) return 'as rotas de freios e o token do Estúdio/portal são do dono (ele usa o painel Freios ou o portal no navegador).';
   if (/\/api\/time\b/i.test(rota)) return 'a rota /api/time é o painel Time do dono no Estúdio: mude motor, modelo e esforço no team.json (o hub avisa o dono) ou peça a ele.';
   if (/\/api\/(autonomia|conta|e2e|token)\b/i.test(rota)) return 'as rotas de autonomia, da conta de teste e a troca do token do Estúdio são do dono (botões do painel ou o terminal dele). Leia com `HUB autonomia --status` e `HUB conta-e2e --status`.';
-  if (/\/api\/(batedor|visao|intent)\b/i.test(rota)) return 'as rotas do batedor, da visão e dos intents no Estúdio são do dono (botões Batedor e Visão). Leia com `HUB batedor --status` e `HUB visao`.';
+  if (/\/api\/(batedor|visao|intent|fundacao)\b/i.test(rota)) return 'as rotas do batedor, da visão, da fundação e dos intents no Estúdio são do dono (botões Batedor, Visão e Fundação). Leia com `HUB batedor --status`, `HUB visao` e `HUB fundacao --status`.';
   // Caixa de entrada: Visto, Retomar e Descartar são botões do dono. O orquestrador retoma com `HUB retomar <slug>`.
   if (/\/api\/caixa\/(visto|retomar|descartar)\b/i.test(rota)) return 'as ações da caixa de entrada (Visto, Retomar, Descartar) são do dono, pelo Estúdio. Para retomar uma demanda use `HUB retomar <slug>`.';
   // Cita a pasta fora dos worktrees, ou chega nela pelo cwd, por cd ou por `..`. Com `..` que não dá para seguir

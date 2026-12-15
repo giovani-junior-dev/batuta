@@ -70,3 +70,28 @@ test('ACP: negação vira orientação no turno seguinte, uma vez por regra', { 
   const ev = lerJsonl(join(runDir, 'eventos.jsonl'));
   assert.equal(ev.filter((e) => e.tipo === 'negacao_explicada').length, 1);
 });
+
+test('F31: motor que encerra a sessão depois de uma negação: evento claro e a sessão volta com a explicação', { timeout: 90000 }, async () => {
+  const base = temp(); const cwd = join(base, 'cwd'); const runDir = join(base, 'run');
+  mkdirSync(cwd); mkdirSync(runDir);
+  const state = join(base, 'fake-state.json'); const scenario = join(base, 'scenario.json');
+  writeFileSync(scenario, JSON.stringify({ encerrar_apos_negacao: true }));
+  const old = Object.fromEntries(['AGY_SDLC_OPENCODE_BIN', 'FAKE_AGY_CENARIO', 'FAKE_AGY_ESTADO'].map((k) => [k, process.env[k]]));
+  process.env.AGY_SDLC_OPENCODE_BIN = `${process.execPath}|${fileURLToPath(new URL('./fake-agy.mjs', import.meta.url))}`;
+  process.env.FAKE_AGY_CENARIO = scenario; process.env.FAKE_AGY_ESTADO = state;
+  let r;
+  try {
+    r = await rodarAgente({ papel: 'dev', nome: 'dev-1', cwd, runDir, prompt: `# Tarefa de dev-1\nseu worktree git): ${cwd}`, motor: 'opencode', modelo: 'opencode-go/test', permissoes: { leitura: [cwd], escrita: [cwd, runDir], mcp: [] }, watchdog: { sem_evento_min: 5, cutucadas: 0, relancamentos: 2 } });
+  } finally { for (const [k, v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+  const ev = lerJsonl(join(runDir, 'eventos.jsonl'));
+  const enc = ev.filter((e) => e.tipo === 'sessao_encerrada_por_negacao');
+  assert.equal(enc.length, 1);
+  assert.match(enc[0].regra, /comando-proibido/); assert.equal(enc[0].como, 'processo_saiu');
+  assert.equal(ev.filter((e) => e.tipo === 'relancado').length, 1, 'a sessão é retomada, sem virar falha');
+  const prompts = readFileSync(`${state}.prompts`, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const retomada = prompts.filter((p) => /a sua sessão acabou logo depois da negação/.test(p));
+  assert.equal(retomada.length, 1);
+  assert.match(retomada[0], /regra "comando-proibido/); assert.match(retomada[0], /Permitido para dev/);
+  assert.equal(prompts.some((p) => /queda técnica/.test(p)), false, 'não é tratada como queda técnica');
+  assert.equal(r.ok, true, JSON.stringify(r).slice(0, 300));
+});

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { PAPEIS_MCP, mcpPadrao } from './papeis.mjs';
 
 export const MOTORES_MCP = ['claude', 'agy', 'opencode'];
 export const NOME_MCP = /^[a-z0-9][a-z0-9_-]{0,40}$/;
@@ -200,13 +201,13 @@ export const COMO_AUTENTICAR = {
   agy: 'abra o agy (agy) e use o servidor uma vez: ele pede o login',
 };
 
-export const PAPEIS_MCP = ['dev', 'reviewer', 'tester', 'document'];
+export { PAPEIS_MCP };
 /** Grava em team.json → mcp quais papéis recebem o MCP `nome` (os outros MCPs de cada papel ficam). */
 export function liberarParaPapeis(teamArq, nome, papeis) {
   if (!NOME_MCP.test(nome || '')) throw new Error('nome inválido');
   if (!Array.isArray(papeis) || papeis.some((p) => !PAPEIS_MCP.includes(p))) throw new Error('papel inválido');
   const t = lerJsonArq(teamArq) || {};
-  const mcp = { tester: ['playwright'], dev: [], reviewer: [], document: [], ...(t.mcp || {}) };
+  const mcp = { ...mcpPadrao(), ...(t.mcp || {}) };
   for (const p of PAPEIS_MCP) {
     const lista = (mcp[p] || []).filter((n) => n !== nome);
     if (papeis.includes(p)) lista.push(nome);

@@ -14,6 +14,7 @@ import { arqRubrica } from './rodadas.mjs';
 import { traduzirErroGit } from './erros-git.mjs';
 import { timeDoPainel } from './config-origem.mjs';
 import { evento } from './pipeline.mjs';
+import { ehPlanejamentoDaDemanda } from './planejamento-base.mjs';
 
 export const SEM_REVISAO = 'há commit novo depois da revisão';
 /** A falha é de código que ninguém revisou? (a demanda volta ao review em vez de ficar presa) */
@@ -60,7 +61,10 @@ export function gates(p, { base, ausente, confirmado, plano = false, commits = n
   if (commits && !commits.ponta) falhas.push(`a branch ${p.branch} não existe`);
   else if (commits && p.commit_aprovado && ![p.commit_aprovado, p.commit_entrega].includes(commits.ponta)) falhas.push(`${SEM_REVISAO}: a ponta de ${p.branch} não é o commit aprovado`);
   else if (commits?.fora.length) falhas.push(`${SEM_REVISAO}: mudou além de texto e imagem em docs/ (${commits.fora.slice(0, 5).join(', ')})`);
-  if (!confirmado && !ausente?.merge && !plano) falhas.push('sem autorização: SPEC não aprovada; o dono precisa confirmar (--confirmado) ou ligar o modo ausente com merge');
+  if (!confirmado && !ausente?.merge && !plano) {
+    const s = p.slug || '<slug>';
+    falhas.push(`sem autorização: SPEC não aprovada. A entrega passa sem o dono quando specs/${s}/SPEC.md tem a linha "Status: approved" no cabeçalho, ou quando docs/planos/${s}/plano.html tem todas as fases com data-status="approved" e o hash registrado pelo hub (init, marca ou "plano gerar") intacto, e a autonomia do time não é manual. Saídas: o dono entrega com --confirmado; ou corrija a marca que falta (sem editar o plano.html à mão) e rode entregar de novo; ou ligue o modo ausente com merge`);
+  }
   if (PROTEGIDAS.includes(base) && !(confirmado || ausente?.permitir_main)) falhas.push(`a base é ${base}: merge automático nunca vai para main/master`);
   if (protegidos === null && !confirmado) falhas.push(`${TOCA_PROTEGIDO}: não consegui conferir as áreas protegidas (git falhou ao comparar ${p.branch} com ${base})`);
   if (protegidos?.length && !confirmado) falhas.push(`${TOCA_PROTEGIDO} (${protegidos.slice(0, 8).join(', ')}${protegidos.length > 8 ? ` e mais ${protegidos.length - 8}` : ''})`);
@@ -72,6 +76,38 @@ export function gates(p, { base, ausente, confirmado, plano = false, commits = n
 // AGY_SDLC_GH_BIN troca o binário (testes).
 const gh = (args, cwd) => { const [cmd, ...pre] = (process.env.AGY_SDLC_GH_BIN || 'gh').split('|'); return execFileSync(cmd, [...pre, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim(); };
 function temGh() { try { gh(['--version']); return true; } catch { return false; } }
+
+/** "dono/repo" do remoto no GitHub (https, ssh ou scp), ou null. */
+export function repoDoRemoto(url) {
+  const m = /github\.com[:/\\]+([^/\\:\s]+)[/\\]([^/\\\s]+?)(?:\.git)?[/\\]?$/i.exec(String(url || '').trim());
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+const PERMISSOES_DE_ESCRITA = ['ADMIN', 'MAINTAIN', 'WRITE'];
+
+/**
+ * F39: antes de qualquer push ou PR, o remoto precisa ser do usuário autenticado no gh (ou de uma organização em que ele
+ * escreve) e ele precisa ter permissão de escrita. Clone de projeto de terceiros nunca recebe push nem PR. Sem fork.
+ * `team.entrega.remoto_permitido` ("dono/repo") é o aceite explícito do dono para um remoto que não é dele (a permissão
+ * de escrita continua exigida). Não deu para conferir: não é permitido.
+ * @returns {{ ok: boolean, repo?: string, motivo?: string }}
+ */
+export function conferirRemoto(repo, team = null) {
+  const remoto = git(repo, ['remote', 'get-url', 'origin'], { permitirFalha: true });
+  const slug = repoDoRemoto(remoto);
+  if (!slug) return { ok: false, motivo: `não reconheci dono/repo no origin (${String(remoto).slice(0, 120)})` };
+  let login; let info;
+  try {
+    login = gh(['api', 'user', '--jq', '.login'], repo);
+    info = JSON.parse(gh(['repo', 'view', slug, '--json', 'owner,viewerPermission'], repo));
+  } catch (e) { return { ok: false, repo: slug, motivo: `não consegui conferir o dono do remoto ${slug} pelo gh (${String(e.stderr || e.message).trim().split(/\r?\n/)[0].slice(0, 160)})` }; }
+  const dono = String(info?.owner?.login || '');
+  const perm = String(info?.viewerPermission || '').toUpperCase();
+  if (!PERMISSOES_DE_ESCRITA.includes(perm)) return { ok: false, repo: slug, motivo: `o remoto ${slug} não é seu: sua permissão lá é ${perm || 'desconhecida'}` };
+  const aceito = String(team?.entrega?.remoto_permitido || '').toLowerCase() === slug.toLowerCase();
+  const organizacao = String(info?.owner?.type || info?.owner?.__typename || '').toLowerCase() === 'organization';
+  if (dono.toLowerCase() !== String(login).trim().toLowerCase() && !organizacao && !aceito) return { ok: false, repo: slug, motivo: `o remoto ${slug} é de ${dono}, e o usuário autenticado no gh é ${String(login).trim()}; para liberar, grave "entrega": { "remoto_permitido": "${slug}" } no team.json` };
+  return { ok: true, repo: slug };
+}
 const dormir = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** Corpo da PR da entrega: a demanda, os estágios e, se existir, a rubrica da revisão (critérios, checklist, sugestões). */
@@ -86,12 +122,12 @@ export function corpoDaPr(repo, p) {
  * Abre a PR da entrega. O corpo (com a rubrica, texto de agente) vai por --body-file num arquivo temporário, apagado
  * depois: nada dele passa pela linha de comando. Devolve { url, number }.
  */
-export function abrirPr(repo, p, base) {
+export function abrirPr(repo, p, base, remotoRepo = null) {
   const dir = mkdtempSync(join(tmpdir(), 'agy-pr-'));
   try {
     const arq = join(dir, 'corpo.md');
     writeFileSync(arq, corpoDaPr(repo, p), 'utf8');
-    const url = gh(['pr', 'create', '--base', base, '--head', p.branch, '--title', `feat(${p.slug}): entrega do agy-sdlc`, '--body-file', arq], repo);
+    const url = gh(['pr', 'create', ...(remotoRepo ? ['--repo', remotoRepo] : []), '--base', base, '--head', p.branch, '--title', `feat(${p.slug}): entrega do agy-sdlc`, '--body-file', arq], repo);
     return { url, number: Number(url.split('/').pop()) };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
@@ -102,17 +138,34 @@ export function arquivosDaEntrega(repo, base, sha) {
   return out === null ? null : out.split(/\r?\n/).map((l) => l.trim().replace(/\\/g, '/')).filter(Boolean);
 }
 
-/** Faz o merge do commit `sha` (o conferido pelos gates). Devolve { via, pr?, commit }. Lança erro com motivo claro se não der. */
-export function mergear(repo, p, base, sha) {
+/** F39: aviso do adopt quando o origin no GitHub não é do usuário (ou não dá para conferir); null se é dele, sem gh ou sem GitHub. */
+export function avisoDeOrigem(repo, team = null) {
   const remoto = git(repo, ['remote', 'get-url', 'origin'], { permitirFalha: true });
+  if (!remoto || !/github\.com/i.test(remoto) || !temGh()) return null;
+  const r = conferirRemoto(repo, team);
+  return r.ok ? null : `origin de terceiros ou não conferido: ${r.motivo}. A entrega fica no merge local, sem push nem PR; para entregar no GitHub use um remoto seu ou grave "entrega": { "remoto_permitido": "<dono/repo>" } no team.json`;
+}
+
+/** Faz o merge do commit `sha` (o conferido pelos gates). Devolve { via, pr?, commit }. Lança erro com motivo claro se não der. */
+export function mergear(repo, p, base, sha, team = null) {
+  const remoto = git(repo, ['remote', 'get-url', 'origin'], { permitirFalha: true });
+  let avisoRemoto = null;
+  let permitido = null;
   if (remoto && /github\.com/i.test(remoto) && temGh()) {
+    permitido = conferirRemoto(repo, team);
+    if (!permitido.ok) {
+      avisoRemoto = `entrega local, sem push nem PR: ${permitido.motivo}`;
+      try { evento(repo, { slug: p.slug, tipo: 'remoto_nao_permitido', motivo: permitido.motivo, remoto: permitido.repo || null }); } catch { /* sem registro */ }
+    }
+  }
+  if (permitido?.ok) {
     try {
       if (!gh(['pr', 'merge', '--help'], repo).includes('--match-head-commit')) throw new Error('o gh instalado não tem "pr merge --match-head-commit": atualize o gh; sem isso a PR poderia levar um commit que ninguém conferiu');
       git(repo, ['push', '-q', 'origin', `${sha}:refs/heads/${p.branch}`]);
       let pr = null;
       try { pr = JSON.parse(gh(['pr', 'view', p.branch, '--json', 'number,url,state,baseRefName'], repo)); } catch { pr = null; }
       if (pr?.state === 'OPEN' && pr.baseRefName !== base) throw new Error(`a PR aberta ${pr.url} vai para ${pr.baseRefName}, e a entrega é em ${base}: feche-a ou troque a base dela`);
-      if (!pr || pr.state !== 'OPEN') pr = abrirPr(repo, p, base);
+      if (!pr || pr.state !== 'OPEN') pr = abrirPr(repo, p, base, permitido.repo);
       // O GitHub leva alguns segundos para mostrar o push: espera a cabeça certa, e nunca junta outra.
       let estado;
       for (let i = 0; i < 4; i++) {
@@ -145,17 +198,37 @@ export function mergear(repo, p, base, sha) {
     onde = temporario;
   } else {
     baseLimpa(repo, onde, base, p.slug);
+    soltosDoPlanejamento(repo, onde, base, p.slug, sha);
   }
   try {
     const r = git(onde, ['-c', 'user.name=agy-sdlc', '-c', 'user.email=agy-sdlc@local', 'merge', '--no-ff', '-q', '-m', `merge ${p.branch} (${p.slug}, agy-sdlc)`, sha], { permitirFalha: true });
     if (r === null) { git(onde, ['merge', '--abort'], { permitirFalha: true }); throw new Error(`conflito ao juntar ${p.branch} em ${base}`); }
-    return { via: 'local', pr: null, commit: git(onde, ['rev-parse', 'HEAD']) };
+    return { via: 'local', pr: null, commit: git(onde, ['rev-parse', 'HEAD']), ...(avisoRemoto ? { aviso_remoto: avisoRemoto } : {}) };
   } finally {
     if (temporario) git(repo, ['worktree', 'remove', '--force', temporario], { permitirFalha: true });
   }
 }
 
-export const TEAM = '.agy-sdlc/team.json';
+/**
+ * F40: o planejamento da demanda (SPEC, orientacao.md, tarefas) nasce não rastreado na base e a branch leva a cópia; o merge
+ * recusa ("untracked working tree files would be overwritten"). Cópia solta idêntica à da branch não é de ninguém: remove
+ * (só ela) e registra. Cópia diferente pode ser trabalho do dono: não remove, e a entrega para dizendo isso.
+ */
+export function soltosDoPlanejamento(repo, onde, base, slug, sha) {
+  const soltos = (git(onde, ['ls-files', '--others', '--exclude-standard']) || '').split(/\r?\n/).map((f) => f.trim()).filter((f) => f && ehPlanejamentoDaDemanda(slug, f));
+  const iguais = []; const diferentes = [];
+  for (const f of soltos) {
+    let daBranch;
+    try { daBranch = execFileSync('git', ['show', `${sha}:${f}`], { cwd: onde, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, maxBuffer: 64 * 1024 * 1024 }); } catch { continue; } // fora da branch: não atrapalha o merge
+    (readFileSync(join(onde, f)).equals(daBranch) ? iguais : diferentes).push(f);
+  }
+  if (diferentes.length) throw new Error(`a base ${base} tem em ${onde} cópia solta (não rastreada) diferente da da branch: ${diferentes.join(', ')}. Não removo porque o conteúdo difere e pode ser trabalho seu: compare com o da branch, commite ou apague à mão e rode entregar de novo`);
+  for (const f of iguais) rmSync(join(onde, f), { force: true });
+  if (iguais.length) evento(repo, { slug, tipo: 'planejamento_solto_removido', base, arquivos: iguais });
+  return iguais;
+}
+
+export const TEAM ='.agy-sdlc/team.json';
 export const MSG_TEAM = 'chore(agy-sdlc): time salvo pelo painel do Estúdio';
 /** Arquivos rastreados com mudança (index ou pasta) em `wt`. */
 const sujosRastreados = (wt) => nomes(gitCru(wt, ['status', '--porcelain=v1', '-z', '-uno', '--no-renames', '--ignore-submodules=all'])).map((l) => l.slice(3));

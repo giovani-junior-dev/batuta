@@ -2,7 +2,7 @@
 // here-doc, comentário) e olha só os trechos que importam: quem chama o hub e quem pode montar uma chamada ao hub.
 // - Literal entre aspas (`--motivo "teto=3 e node -e"`, mensagem de commit, corpo de here-doc de um `cat`) é dado: não é
 //   indireção. Um trecho `git commit` que cita `hub/lib` ou `agy-hub` na mensagem passa.
-// - Trecho que chama o hub com subcomando do dono (retomar, entregar, freios, autonomia, batedor, intent, conta-e2e) não
+// - Trecho que chama o hub com subcomando do dono (retomar, entregar, freios, autonomia, batedor, intent, conta-e2e, fundacao, descartar) não
 //   leva expansão que o hook não resolve ($VAR, $(...), crase, curinga, chave). Trecho do hub sem subcomando do dono
 //   (status, stage, approve...) aceita `$s`, `"$PWD"`, `$(pwd)`.
 // - Mexer na marca AGY_SDLC_ORQ, montar o nome do comando por variável junto de palavra do dono, shell -c / eval / pipe em
@@ -10,11 +10,11 @@
 // Não é sandbox: o que o hook não vê (script em arquivo) a camada 2 (marca nas libs) e o guard de Write/Bash cobrem em parte.
 import { normalizarShell } from '../hub/lib/shell-literal.mjs';
 
-export const SUBS_DO_DONO = ['retomar', 'entregar', 'freios', 'autonomia', 'batedor', 'intent', 'conta-e2e'];
+export const SUBS_DO_DONO = ['retomar', 'entregar', 'freios', 'autonomia', 'batedor', 'intent', 'conta-e2e', 'fundacao', 'descartar'];
 
 const CITA = /agy-hub|\bHUB\b|AGY_SDLC_ORQ|retomar\.mjs/;
 const CITA_LIB = /hub[\\/]+lib\b/;
-const OWNER = /\b(entregar|retomar|autonomia|conta-e2e|freios|intent|batedor)\b|--(confirmado|dono|modo|seed|aprovar|limites|protegidos|usuario-env|senha-env|remover)\b/;
+const OWNER = /\b(entregar|retomar|autonomia|conta-e2e|freios|intent|batedor|fundacao|descartar)\b|--(confirmado|dono|modo|seed|aprovar|responder|limites|protegidos|usuario-env|senha-env|remover|refazer-revisao)\b/;
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'cmd', 'powershell', 'pwsh']);
 const INTERP = new Set(['node', 'nodejs', 'python', 'py', 'deno', 'bun', 'perl', 'ruby', 'php']);
 const INDIR = new Set(['eval', 'source', '.', 'exec', 'alias', 'function', 'iex', 'invoke-expression', 'start-process', 'saps', 'invoke-command', 'icm', 'xargs', 'env', 'base64', 'certutil', 'openssl', 'command', 'builtin']);
@@ -200,8 +200,11 @@ function regrasDoDono(args) {
     const tem = (re) => resto.some((p) => re.test(p));
     // F8: rodada à mão dispensa ativo, fila e intervalo: é do dono (botão Rodar batedor). A agendada confere tudo.
     if (t[i] === 'intent' && tem(/^--aprovar(=|$)/)) return '`intent --aprovar` é do dono: intent de fora dele (gatilho, revisão, batedor) só ele aprova, no Estúdio (Batedor → Aprovar) ou no terminal dele.';
+    if (t[i] === 'fundacao' && tem(/^--(aprovar|responder)(=|$)/)) return '`fundacao --aprovar` e `--responder` são do dono: só ele grava a visão e decide as divergências do debate (Estúdio → Fundação, ou o terminal dele). Você inicia (`--iniciar`), roda (`--rodar`) e leva as perguntas ao dono.';
+    if (t[i] === 'descartar') return '`descartar` é do dono: jogar fora o run de uma demanda (worktrees, branches e estado) só ele decide, no terminal dele. Se a demanda travou, use `parar` e `retomar`, ou avise o dono e deixe a pendência.';
     if (t[i] === 'batedor' && tem(/^--rodar(=|$)/) && !tem(/^--agendado(=|$)/)) return '`batedor --rodar` à mão é do dono (Estúdio → Batedor → Rodar batedor). Você pode ver o estado com `batedor --status`; a rodada agendada (`--rodar --agendado`) só roda se o dono ligou o batedor.';
     if (t[i] === 'retomar' && tem(/^--dono(=|$)/)) return '"retomar --dono" libera o teto de rodadas de revisão: é do dono (caixa de entrada do Estúdio → Retomar, ou o terminal dele). Mande a ele a checklist aberta e pare.';
+    if (t[i] === 'retomar' && tem(/^--refazer-revisao(=|$)/)) return '"retomar --refazer-revisao" descarta os gaps de uma revisão e a repete: é do dono (terminal dele). Se achar que a revisão reprovou por defeito do hub, descreva o caso ao dono e pare.';
     if (t[i] === 'retomar' && posicionais(resto) === 0) return '`retomar` sem demanda tira a pausa e a parada geral: só o dono faz (Estúdio → Freios → Retomar, ou o terminal dele). Avise-o com o motivo.';
     if (t[i] === 'freios' && tem(/^--(limites|protegidos)(=|$)/)) return 'limites e áreas protegidas são do dono: ele edita no Estúdio (Freios) ou no terminal dele.';
     if (t[i] === 'conta-e2e' && tem(/^--(usuario-env|senha-env|seed|url-login|env-arquivo|remover)(=|$)/)) return '`conta-e2e` é do dono: a conta de teste (e o seed que o hub roda) ele configura no terminal dele. Você pode ver com `conta-e2e --status`.';

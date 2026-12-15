@@ -13,6 +13,7 @@ Não rode revisão de código extra (code-review alto, passada geral de qualidad
 
 ## Checklist (tudo com evidência)
 1. **Plano e rubrica.** Conferir no plano.html que cada [x] tem evidência que se sustenta. Leia `specs/<slug>/rubrica-revisao.md`; todo critério da SPEC está ok com evidência, e todo item da checklist (K1..Kn) está `feito`.
+   - Rubrica de entrega por papel (aceite, arquitetura, suíte central): o `HUB approve` lê o registro e recusa com o item que falta; "não se aplica" justificado conta como presente. Não rode revisão nova para preencher; devolva a demanda ao estágio dono da evidência.
 2. **Diff contra os donos e segredos.** Rode `git -C W diff --stat <base>...HEAD` e confira:
    - arquivo fora da tabela de donos da SPEC → reprova;
    - segredo, `innerHTML`/`eval` com texto do usuário, teste apagado ou enfraquecido, dependência nova não listada → reprova (`git -C W diff <base>...HEAD` nos arquivos suspeitos).

@@ -133,7 +133,7 @@ test('hook AskUserQuestion: com o modo ausente, a pergunta é negada com a instr
   mkdirSync(join(dir, '.agy-sdlc'), { recursive: true });
   writeFileSync(join(dir, '.agy-sdlc', 'team.json'), '{}');
   const perguntar = () => hook('pergunta-ausente.mjs', { cwd: dir, tool_name: 'AskUserQuestion' });
-  assert.equal(perguntar(), '', 'dono presente: pode perguntar');
+  assert.match(JSON.parse(perguntar()).hookSpecificOutput.permissionDecisionReason, /texto da resposta/, 'dono presente: pergunta vai no texto, não por AskUserQuestion');
   writeFileSync(join(dir, '.agy-sdlc', 'ausente.json'), JSON.stringify({ desde: '2026-11-19T00:00:00Z', merge: true, parado: null }));
   const s = JSON.parse(perguntar());
   assert.equal(s.hookSpecificOutput.permissionDecision, 'deny');

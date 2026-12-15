@@ -19,6 +19,7 @@ import { agyBin } from './acp.mjs';
 import { comandoDoAdaptador, envDoAdaptador, envRemovidoDoAdaptador } from './adaptadores.mjs';
 import { semComentarios } from './detectar.mjs';
 import { comTrava, gravarJson } from './util.mjs';
+import { PAPEIS } from './papeis.mjs';
 
 export const MOTORES = ['agy', 'opencode', 'claude', 'codex'];
 /** Nome na tela e marca (arquivo em estudio/public/marcas) de cada motor. O Estúdio recebe isto do servidor. */
@@ -28,7 +29,7 @@ export const INFO_MOTORES = {
   claude: { nome: 'Claude Code', rotulo: 'Claude', marca: 'claude' },
   codex: { nome: 'Codex (OpenAI)', rotulo: 'Codex', marca: 'codex' },
 };
-export const PAPEIS = ['dev', 'reviewer', 'tester', 'document', 'gerente'];
+export { PAPEIS };
 export const MODELOS_PADRAO = {
   agy: { padrao: 'gemini-4-hydrogen-medium', reservas: ['gemini-4-hydrogen-high', 'gemini-3.8-flash-high'] },
   opencode: { padrao: 'opencode-go/glm-5.3-flash', reservas: [] },

@@ -42,27 +42,24 @@ test('planf3 inclui os workflows permitidos, licença e créditos', () => {
   assert.ok(readme.includes('MIT'));
 });
 
-test('persona do orquestrador cobre decisões e gatilhos sem ultrapassar 110 linhas', () => {
+test('persona do orquestrador cobre decisões e gatilhos sem ultrapassar 140 linhas (E5: identidade de 6 seções)', () => {
   const persona = ler('plugin/agents/orquestrador.md');
   assert.ok(persona.includes('## Como você decide'));
   assert.ok(persona.includes('## Gatilhos de skill'));
-  assert.ok(persona.trimEnd().split(/\r?\n/).length <= 110);
+  assert.ok(persona.trimEnd().split(/\r?\n/).length <= 140);
   for (const regra of [
     'Prefira a menor mudança',
     'Fatias verticais; donos de tarefas paralelas disjuntos.',
     'Exija prova antes de opinião',
     'Pare ao cumprir critérios e verify da SPEC.',
     'Separe bloqueio real de melhoria opcional',
-    'Decisão técnica relevante vira ADR curto em `docs/adr/`.',
   ]) assert.ok(persona.includes(regra), `persona precisa manter a regra: ${regra}`);
-  for (const nome of ['grilling', 'grill-with-docs', 'domain-modeling', 'codebase-design', 'research', 'prototype', 'diagnosing-bugs', 'writing-for-agents', 'code-review', 'planf3']) {
+  for (const nome of ['grilling', 'grill-with-docs', 'research', 'prototype', 'diagnosing-bugs', 'writing-for-agents', 'code-review', 'planf3']) {
     assert.ok(persona.includes(nome), `persona precisa citar ${nome}`);
   }
   for (const gatilho of [
     'Entrevistar e esclarecer intent → `grilling`.',
     'Intent que depende do glossário/docs → `grill-with-docs`.',
-    'Domínio ou fronteiras de contexto → `domain-modeling`.',
-    'Fronteiras, módulos e arquitetura de código → `codebase-design`.',
     'Conhecimento externo que precisa ser pesquisado → `research`.',
     'Dúvida sobre abordagem ou design → `prototype`.',
     'Dividir trabalho em tarefas → `planf3`.',
@@ -70,7 +67,8 @@ test('persona do orquestrador cobre decisões e gatilhos sem ultrapassar 110 lin
     'Escrever ou editar persona/prompt de agente → `writing-for-agents`.',
     'Aprovar demanda grande ou área protegida → `code-review`.',
   ]) assert.ok(persona.includes(gatilho), `persona precisa manter o gatilho: ${gatilho}`);
-  assert.ok(persona.includes('docs/adr/'));
+  // E5/T1: fronteiras, domínio e ADR passaram ao arquiteto; a persona registra a passagem.
+  assert.ok(/arquiteto/.test(persona) && persona.includes('docs/adr/'));
 });
 
 test('comandos intent/plan apontam para as skills adequadas', () => {

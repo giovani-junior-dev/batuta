@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { git } from './git.mjs';
 import { mascarar } from './mascarar.mjs';
 import { evidenciaDe } from './rodadas.mjs';
+import { errosDeStories, secaoStories } from './stories.mjs';
 import { anexarJsonl, gravarJson, lerJson } from './util.mjs';
 import { raizWorktrees } from './worktrees.mjs';
 
@@ -42,6 +43,9 @@ function itensDaFase(conteudo, erros) {
     const tipo = at['data-tipo'] || '';
     const dono = at['data-dono'] || '';
     const arquivos = String(at['data-arquivos'] || '').trim().split(/\s+/).filter(Boolean);
+    // E5/T8: tarefa sem teste, com motivo (`data-sem-teste="motivo"`). Marca vazia ou sem valor é recusada.
+    const semTeste = String(at['data-sem-teste'] || '').trim();
+    if (tipo === 'tarefa' && !semTeste && /\bdata-sem-teste\b/i.test(m[1])) erros.push(`tarefa ${id || '(sem id)'} com data-sem-teste sem motivo`);
     if (tipo === 'tarefa' && !dono) erros.push(`tarefa ${id || '(sem id)'} sem data-dono`);
     if (tipo === 'tarefa' && !arquivos.length) erros.push(`tarefa ${id || '(sem id)'} sem data-arquivos`);
     const corpo = m[2];
@@ -53,15 +57,29 @@ function itensDaFase(conteudo, erros) {
       const tag = `<span${ev[1]}>`;
       if ((atributos(tag).class || '').split(/\s+/).includes('evid')) evid.push({ run: atributos(tag)['data-run'] || '', texto: semTags(ev[2]) });
     }
-    const texto = semTags(corpo.replace(/<code\b[^>]*>[\s\S]*?<\/code\s*>/gi, '').replace(/<span\b[^>]*>[\s\S]*?<\/span\s*>/gi, ''));
-    itens.push({ id, tipo, dono, arquivos, por: at['data-por'] || '', status: semTags(statusRaw), texto, evid });
+    // Só a caixa de status e a evidência saem do texto; os outros <code> viram `crase` (nomes de arquivo, rota, script).
+    const texto = semTags(corpo
+      .replace(/<code\b([^>]*)>([\s\S]*?)<\/code\s*>/gi, (_, a, dentro) => ((atributos(`<code${a}>`).class || '').split(/\s+/).includes('status') ? '' : `\`${dentro.trim()}\``))
+      .replace(/<span\b([^>]*)>[\s\S]*?<\/span\s*>/gi, (todo, a) => ((atributos(`<span${a}>`).class || '').split(/\s+/).includes('evid') ? '' : todo)));
+    itens.push({ id, tipo, dono, arquivos, ...(semTeste && tipo === 'tarefa' ? { semTeste } : {}), por: at['data-por'] || '', ...(at['data-prova'] ? { prova: at['data-prova'] } : {}), status: semTags(statusRaw), texto, evid });
   }
   return itens;
 }
 
 function secao(html, id) {
   const re = new RegExp(`<section\\b(?=[^>]*\\bid\\s*=\\s*["']${escaparRegExp(id)}["'])[^>]*>([\\s\\S]*?)<\\/section\\s*>`, 'i');
-  return semTags(re.exec(html)?.[1] || '');
+  return comQuebras(re.exec(html)?.[1] || '');
+}
+
+/**
+ * F37: HTML de uma seção em texto com quebra de linha onde o bloco acaba (título, parágrafo, item, <br>); sem isso
+ * "<h2>Objetivo</h2><p>Permitir…</p>" saía "ObjetivoPermitir…" na SPEC. Dentro da linha, espaços se juntam como em semTags.
+ */
+function comQuebras(html) {
+  const marcado = String(html)
+    .replace(/<br\s*\/?>/gi, '\u0001')
+    .replace(/<\/(?:h[1-6]|p|li|ul|ol|div|section|tr|blockquote|pre|table)\s*>/gi, '\u0001');
+  return marcado.replace(/<[^>]*>/g, '').split('\u0001').map((l) => decodificar(l.replace(/\s+/g, ' ').trim())).filter(Boolean).join('\n');
 }
 
 /** Lê somente os elementos estruturais do contrato do plano, sem interpretar atributos de outros elementos. */
@@ -83,12 +101,14 @@ export function lerPlano(html) {
       if (item.id && ids.has(item.id)) erros.push(`data-id repetido: ${item.id}`);
       if (item.id) ids.add(item.id);
     }
-    fases.push({ n: Number(at['data-fase']) || at['data-fase'] || '', status: at['data-status'] || '', itens });
+    const h2 = /<h2\b[^>]*>([\s\S]*?)<\/h2\s*>/i.exec(m[2])?.[1] || '';
+    fases.push({ n: Number(at['data-fase']) || at['data-fase'] || '', status: at['data-status'] || '', story: at['data-story'] || '', titulo: semTags(h2), itens });
   }
   if (!fases.length) erros.push('plano sem fases');
   else if (!fases.some((fase) => fase.itens.length)) erros.push('plano sem itens');
   const titulo = /<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/i.exec(fonte)?.[1] || '';
   return {
+    tipoDemanda: /data-tipo-demanda\s*=\s*["']([^"']*)["']/i.exec(fonte)?.[1]?.trim().toLowerCase() || '',
     slug: bodyAttrs['data-slug'] || '', intent: bodyAttrs['data-intent'] || '',
     status: fases.length && fases.every((f) => f.status === 'approved') ? 'approved' : 'draft',
     fases, contrato: secao(fonte, 'contrato'), naoFazer: secao(fonte, 'nao-fazer'),
@@ -116,6 +136,8 @@ const bloco = (s) => s ? `${s}\n` : '';
 /** Converte os dados lidos para o formato atual das SPECs e tarefas do hub. */
 export function gerarDoPlano(plano, hash) {
   if (plano.erros?.length) throw new Error(`plano inválido: ${plano.erros.join('; ')}`);
+  const errosStories = errosDeStories(plano);
+  if (errosStories.length) throw new Error(`plano inválido: ${errosStories.join('; ')}`);
   const tarefasPlano = itensPorTipo(plano, 'tarefa');
   const donos = [...new Set(tarefasPlano.map((t) => t.dono).filter((d) => /^dev-\d+$/.test(d)))].sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
   const linha = `<!-- gerado de docs/planos/${plano.slug}/plano.html em ${hash}; não edite -->`;
@@ -129,6 +151,7 @@ export function gerarDoPlano(plano, hash) {
     '## Comportamento', bloco(plano.comportamento) || 'Conforme descrito no plano.', '',
     '## Não fazer', bloco(plano.naoFazer) || '- Nenhum item especificado.', '',
     '## Critérios de aceite', ...itensPorTipo(plano, 'aceite').map((i) => `- ${i.id} ${i.texto}`), '',
+    ...secaoStories(plano),
     '## Verify', ...itensPorTipo(plano, 'validacao').map((i) => `- ${i.id} (${i.por || 'verify'}): ${i.texto}`), '',
   ].join('\n');
   const tarefas = Object.fromEntries(donos.map((dono) => {
@@ -181,6 +204,19 @@ export function planoAlteradoForaDoHub(repo, slug) {
   const real = hashDoArquivo(arq);
   if (doPipeline) return !doArquivo || doArquivo !== doPipeline || real !== doPipeline;
   return !!doArquivo && real !== doArquivo;
+}
+/**
+ * F27: o plano aprovado conta como autorização da entrega? Só se o plano.html existe, todas as fases estão com
+ * data-status="approved", o hash do hub está registrado (init, marca ou `plano gerar`) e o arquivo não mudou depois.
+ */
+export function planoAprovadoComHash(repo, slug) {
+  const arq = arquivoDoPlano(repo, slug);
+  if (!existsSync(arq)) return false;
+  try {
+    if (lerPlano(readFileSync(arq, 'utf8')).status !== 'approved') return false;
+    const doArquivo = lerJson(arqHashes(repo), {})?.[slug];
+    return !!doArquivo && !planoAlteradoForaDoHub(repo, slug);
+  } catch { return false; }
 }
 export const MSG_PLANO_ALTERADO = 'plano.html ou hash alterado fora do hub: confira o arquivo e rode "agy-hub plano gerar <slug>" para aceitar o conteúdo atual';
 const integracaoDe = (repo, slug) => join(raizWorktrees(repo), slug, 'integracao');

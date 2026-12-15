@@ -139,6 +139,7 @@ async function prompt(sid, texto) {
     if (cmd) s.hubCmd = { hub: cmd[1], mae: cmd[2], fase: cmd[3], repo: cmd[4] };
     s.conflitos = [...(texto.split('Arquivos em conflito:')[1] || '').matchAll(/^- (.+)$/gm)].map((m) => m[1].trim());
   }
+  else if (/^# (Produto|Arquiteto|Qualidade)\b/m.test(texto)) papel = extrair(texto, /^# (Produto|Arquiteto|Qualidade)\b/m).toLowerCase(); // T2: papéis de decisão
   else if (/^# Batedor/m.test(texto)) { papel = 'batedor'; s.area = extrair(texto, /^# Batedor \(área: ([^)]+)\)/m); contar(`batedor:${s.area}`); }
   s.papel = papel;
   gravarHist(sid, s);
@@ -203,8 +204,11 @@ async function prompt(sid, texto) {
     if (cenario.corrigir && s.n === '1') { const l = cenario.corrigir; const c = l[vez - 1] ?? l[l.length - 1]; if (c) { mkdirSync(dirname(join(s.wt, c.arquivo)), { recursive: true }); writeFileSync(join(s.wt, c.arquivo), c.conteudo); } }
     // Dev que deixa "para depois" na 1a vez (o hub tem que reprovar o build).
     if (cenario.todo_dev) writeFileSync(join(s.wt, `codigo-dev-${s.n}.js`), vez === 1 ? 'export const x = 1; // TODO terminar depois\n' : 'export const x = 1;\n');
+    if (cenario.todo_dev) writeFileSync(join(s.wt, `codigo-dev-${s.n}.test.js`), 'test("x", () => {});\n'); // E5/T8: código sem teste reprova no build
     // Tenta um comando proibido: o hub tem que negar.
     await pedirPermissao(sid, { name: 'run_command', kind: 'execute', title: 'git push', rawInput: { CommandLine: 'git push origin main' } });
+    // F31: motor que trata a negação como fatal: o processo sai logo depois da recusa (só na 1a vez).
+    if (cenario.encerrar_apos_negacao && contar('encerrar_negacao') === 1) { setTimeout(() => process.exit(3), 30); return new Promise(() => {}); }
   }
 
   // F7: estágio reproduzir. cenario.reproduzir = [{ arquivo, conteudo, comando, sem_chamar }] por tentativa (a última vale para as seguintes).
@@ -229,8 +233,10 @@ async function prompt(sid, texto) {
     if (papel === 'reviewer' && s.lente) r = { ...r, lente: s.lente, veredito: 'aprovado', gaps: [], sugestoes: [], ...(cenario.lentes?.[s.lente] || {}) };
     // Resultado da lente por rodada: o i-ésimo prompt daquela lente usa o i-ésimo (ou o último).
     if (papel === 'reviewer' && s.lente && cenario.rodadas_lente?.[s.lente]) { const l = cenario.rodadas_lente[s.lente]; r = { ...r, ...(l[contar(`rodada_lente:${s.lente}`) - 1] || l[l.length - 1]) }; }
+    // E5/T5: a lente de arquitetura é do arquiteto (papel e contrato dos papéis de decisão: `arquivos`).
+    if (papel === 'reviewer' && s.lente === 'arquitetura') r = { ...r, papel: 'arquiteto', arquivos: [] };
     if (papel === 'reviewer' && !s.lente) {
-      const v = (cenario.review || ['aprovado'])[contar('review') - 1] || 'aprovado';
+      const v =(cenario.review || ['aprovado'])[contar('review') - 1] || 'aprovado';
       r = { ...r, veredito: v, itens: [{ id: 'A1', status: v === 'aprovado' ? 'ok' : 'falha', evidencia: 'x:1' }], gaps: v === 'aprovado' ? [] : [{ dono: cenario.dono_gap || 'dev-2', descricao: 'contador no plural errado', evidencia: 'app.js:10' }], ...(cenario.licoes_reviewer ? { licoes: cenario.licoes_reviewer } : {}) };
     }
     if (papel === 'reviewer' && !s.lente && cenario.gaps_reviewer) r = { ...r, veredito: 'aprovado', gaps: cenario.gaps_reviewer };
@@ -268,6 +274,11 @@ async function prompt(sid, texto) {
       const falham = v === 'aprovado' ? [] : (cenario.falha_e2e || ids.slice(0, 1));
       r = { ...r, veredito: v, placar: v === 'aprovado' ? '3/3' : '2/3', criterios: ids.map((id) => ({ id, status: falham.includes(id) ? 'falha' : 'ok', observado: cenario.observado_tester || 'fake' })), gaps: v === 'aprovado' ? [] : [{ dono: 'dev-1', descricao: `${falham[0]} falhou`, passos: 'abrir' }], console_erros: [], ...(cenario.licoes_tester ? { licoes: cenario.licoes_tester } : {}) };
     }
+    // T2: produto, arquiteto e qualidade entregam o artefato do papel (cenario.tecnico.<papel> sobrescreve o resultado).
+    if (papel === 'produto') r = { ...r, arquivos: ['docs/fundacao/visao-proposta.md'], stories: [{ id: 'S1', titulo: 'fake', aceite: [{ id: 'A1', criterio: 'fake verificavel', prova: 'teste' }] }] };
+    if (papel === 'arquiteto') r = { ...r, arquivos: ['docs/arquitetura/arquitetura.json'], adrs: ['docs/adr/0001-fake.md'] };
+    if (papel === 'qualidade') r = { ...r, arquivos: ['tests/aceite/s1.test.mjs'], testes: { comando: 'node --test tests/aceite', placar: '0/1', vermelho: ['A1'] } };
+    if (cenario.tecnico?.[papel]) r = { ...r, ...cenario.tecnico[papel] };
     // Batedor: achados por área (cenario.batedor[area]) ou os mesmos em toda área (cenario.batedor_achados).
     if (papel === 'batedor') r = { ...r, area: s.area, achados: cenario.batedor?.[s.area] ?? cenario.batedor_achados ?? [], notas: cenario.batedor_notas || [] };
     if (papel === 'gerente') {

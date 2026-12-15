@@ -36,7 +36,7 @@ export const ALERTAS = {
   verify_base: { nivel: 'erro', acao: 'depois do merge, o verify falhou na base: as entregas automáticas estão pausadas e há um intent de correção em rascunho. Reverter o merge é decisão do dono; avise-o e não entregue mais nada' },
   bloqueios: { nivel: 'atencao', acao: 'várias demandas seguidas bloqueadas ou esgotadas; a fábrica não parou (freios.bloqueios: aviso). Veja o que trava em comum (verify, motor, ambiente) e corrija a causa; a retomada automática cuida do que couber nela' },
   pedido_conta: { nivel: 'atencao', acao: 'o tester não passou do login: falta a conta de teste do projeto. O dono configura no terminal dele com agy-hub conta-e2e --usuario-env E2E_<NOME> --senha-env E2E_<NOME> (só nomes de variável com prefixo E2E_ ou TEST_, nunca o valor) ou pelo painel, e a demanda retoma sozinha' },
-  pergunta_dono: { nivel: 'atencao', acao: 'o orquestrador abriu uma pergunta ao dono (AskUserQuestion) e o laço fica parado até alguém responder; responda no card Orquestrador. No modo ausente o hook nega a pergunta e o orquestrador decide sozinho; fora da lista fechada de escala, ele não deveria perguntar' },
+  pergunta_dono: { nivel: 'atencao', acao: 'o orquestrador tentou abrir uma pergunta ao dono por AskUserQuestion. O hook nega a ferramenta e manda perguntar no texto da resposta; responda no card Orquestrador. No modo ausente o orquestrador decide sozinho; fora da lista fechada de escala, ele não deveria perguntar' },
   protegido: { nivel: 'atencao', acao: 'a demanda toca área protegida: só o dono entrega (Estúdio → Freios → Entregar como dono, ou o terminal dele); deixe a pendência e siga' },
 };
 

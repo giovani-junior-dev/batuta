@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": { "title": "Hub do Batuta", "output": "hub.html", "quality_profile": "standard" },
+  "components": [
+    { "id": "cli", "type": "backend", "label": "agy-hub", "sublabel": "CLI principal", "pos": [300, 40], "size": [140, 60], "sources": [{ "path": "agy-hub.mjs" }] },
+    { "id": "mcp", "type": "backend", "label": "mcp-batuta", "sublabel": "servidor MCP", "pos": [40, 40], "size": [140, 60], "sources": [{ "path": "mcp-batuta.mjs" }] },
+    { "id": "ponte", "type": "backend", "label": "ponte-tui", "sublabel": "ponte TUI", "pos": [560, 40], "size": [140, 60], "sources": [{ "path": "ponte-tui.mjs" }] },
+    { "id": "painel", "type": "frontend", "label": "painel", "sublabel": "servidor do painel", "pos": [300, 200], "size": [140, 60], "sources": [{ "path": "painel" }] },
+    { "id": "lib", "type": "backend", "label": "lib", "sublabel": "93 modulos de dominio", "pos": [300, 360], "size": [140, 60], "sources": [{ "path": "lib" }] }
+  ],
+  "connections": [
+    { "id": "cli-lib", "from": "cli", "to": "lib" },
+    { "id": "cli-painel", "from": "cli", "to": "painel" },
+    { "id": "mcp-lib", "from": "mcp", "to": "lib" },
+    { "id": "ponte-lib", "from": "ponte", "to": "lib" },
+    { "id": "painel-lib", "from": "painel", "to": "lib" }
+  ]
+}

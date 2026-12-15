@@ -1,0 +1,33 @@
+// F23: intent, SPEC, tarefas e orientação da demanda nascem não rastreados na base (dev). A branch da demanda leva a cópia
+// deles, e o merge da entrega falhava ("untracked working tree files would be overwritten"). O init commita esses arquivos
+// de planejamento na base antes de criar a branch, com o mesmo helper de commit do hub (commitar) e SÓ esses caminhos.
+// O que não for planejamento (código, outras demandas, pipeline.json) nunca entra.
+import { branchAtual, commitar } from './git.mjs';
+
+/** O caminho (relativo, com /) é planejamento desta demanda? */
+export function ehPlanejamentoDaDemanda(slug, f) {
+  const n = String(f).replace(/\\/g, '/');
+  if (n === `intent/${slug}.md`) return true;
+  if (!n.startsWith(`specs/${slug}/`)) return false;
+  const resto = n.slice(`specs/${slug}/`.length);
+  if (resto === 'SPEC.md' || resto === 'orientacao.md') return true;
+  if (/^tarefas\/[^/]+\.md$/.test(resto)) return true;
+  return /^fases\/[^/]+\/tarefas\/[^/]+\.md$/.test(resto); // enxame: tarefas de cada fase
+}
+
+/**
+ * Commita o planejamento da demanda na base. Só age se a base é a branch em que o repositório está (o commit vai para onde o
+ * dono está olhando); em outra branch não mexe e devolve o aviso. Nunca lança: falha vira { status: 'falhou', motivo } e o
+ * init devolve o aviso (aviso_planejamento) em vez de deixar a entrega falhar sem explicação.
+ * @returns {{ status: 'commitado'|'nada'|'outra_branch'|'falhou', hash?: string, arquivos?: string[], motivo?: string }}
+ */
+export function commitarPlanejamentoNaBase(repo, slug, base) {
+  try {
+    const atual = branchAtual(repo);
+    if (atual !== base) return { status: 'outra_branch', motivo: `o repositório está em "${atual || 'HEAD solto'}" e a base é "${base}": o planejamento de ${slug} segue não rastreado em ${base}` };
+    const r = commitar(repo, `docs(${slug}): planejamento da demanda na base`, { so: (f) => ehPlanejamentoDaDemanda(slug, f) }); // `so`: não mexe no que o dono deixou no índice
+    return r.hash ? { status: 'commitado', hash: r.hash, arquivos: r.arquivos } : { status: 'nada' };
+  } catch (e) {
+    return { status: 'falhou', motivo: e.message };
+  }
+}

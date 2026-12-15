@@ -1,6 +1,7 @@
 {
   "versao": 1,
   "pr_base": "main",
+  "fundacao": "exigir",
   "verify": {
     "cmd": "",
     "timeout_s": 600
@@ -10,6 +11,10 @@
     "health": "http://127.0.0.1:{port}/",
     "port": 8765,
     "timeout_s": 60
+  },
+  "qualidade": {
+    "pasta": "tests/aceite",
+    "cmd": ""
   },
   "max_paralelo": 3,
   "max_tentativas_build": 3,
@@ -29,7 +34,10 @@
     ],
     "dev": [],
     "reviewer": [],
-    "document": []
+    "document": [],
+    "produto": [],
+    "arquiteto": [],
+    "qualidade": []
   },
   "rede_permitida": [
     "127.0.0.1",
@@ -41,6 +49,9 @@
     "reviewer": null,
     "tester": null,
     "document": null,
+    "produto": null,
+    "arquiteto": null,
+    "qualidade": null,
     "reservas": [
       "gemini-4-hydrogen-high",
       "gemini-3.8-flash-high"

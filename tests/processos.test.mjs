@@ -61,7 +61,7 @@ test('processos esquecidos no worktree são encerrados; os de fora ficam', { tim
   const outro = spawn(process.execPath, [hubFalso, join(fora, 'servidor.js'), join(fora, 'x.log')], { windowsHide: true, stdio: 'ignore', detached: true });
   try {
     let esquecido = null;
-    assert.ok(await esperar(() => { esquecido = processosEm(wt).find((p) => /servidor\.js/.test(p.cmd)); return !!esquecido; }), 'acha o processo pela pasta (caminho com espaço)');
+    assert.ok(await esperar(() => { esquecido = processosEm(wt).find((p) => /servidor\.js/.test(p.cmd) && !/agy-hub\.mjs/.test(p.cmd)); /* o hub falso que o lançou é poupado pela limpeza */ return !!esquecido; }), 'acha o processo pela pasta (caminho com espaço)');
     const encerrados = encerrarProcessosEm(wt);
     assert.ok(encerrados.some((p) => p.pid === esquecido.pid));
     assert.ok(await esperar(() => !vivo(esquecido.pid)), 'o esquecido foi encerrado');

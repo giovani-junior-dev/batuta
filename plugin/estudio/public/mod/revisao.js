@@ -4,6 +4,7 @@
   window.I18N.somar({
     en: { 'sub.lente.arquitetura': 'lens: architecture', 'sub.lente.testes': 'lens: tests', 'sub.lente.seguranca': 'lens: security', 'sub.lente.desempenho': 'lens: performance', 'sub.mesmoMotor': 'same engine as the devs', 'time.motorAuto': 'Automatic', 'time.modeloAuto': 'By engine ({modelos})',
       'rev.botao': 'Review suggestions', 'rev.titulo': 'Review suggestions', 'rev.ajuda': 'Improvements the reviewers pointed out without blocking {slug}. A draft intent only runs after you approve it.', 'rev.vazio': 'No suggestions for this demand.', 'rev.semDemanda': 'Open a demand to see its suggestions.', 'rev.intent': 'Turn into draft intent', 'rev.virou': 'draft: {slug}', 'rev.criado': 'Draft created: intent/{slug}.md', 'rev.conformidade': 'lens: conformance',
+      'rub.titulo': 'Delivery rubric', 'rub.aceite': 'Acceptance', 'rub.arquitetura': 'Architecture', 'rub.suite_central': 'Central suite', 'rub.presente': 'approved by {quem}', 'rub.nao_se_aplica': 'not applicable', 'rub.falta': 'missing',
       'rev.secao': 'Review', 'rev.cruzada': 'Cross review: reviewer on a different engine from the devs (with its engine set to Automatic)', 'rev.enxame': 'Review swarm', 'rev.auto': 'Automatic (above the limits)', 'rev.sempre': 'Always', 'rev.nunca': 'Never', 'rev.lentes': 'Swarm lenses', 'rev.l.arquitetura': 'architecture', 'rev.l.testes': 'tests', 'rev.l.seguranca': 'security', 'rev.l.desempenho': 'performance', 'rev.linhas': 'Swarm above changed lines', 'rev.arquivos': 'Swarm above changed files',
       'rev.ajuda.cruzada': 'The reviewer runs on a different engine from the one the devs used, to catch what the same model would let through. Only applies when the reviewer engine above is Automatic.',
       'rev.ajuda.enxame': 'Only in review, never in the build. The swarm is several reviewers in parallel, one per lens, besides the reviewer that checks the SPEC. Never: only the SPEC reviewer. Automatic: turns on when the change goes over one of the limits below or touches a protected area. Always: in every review (needs at least one lens).',
@@ -13,6 +14,7 @@
       'rev.porMotor': 'By engine', 'rev.motorDev': 'built by {motor}', 'rev.motorReviewer': 'reviewed by {motor}', 'rev.demandas': 'Demands', 'rev.primeira': 'First try', 'rev.tentativas': 'Builds (avg)', 'rev.reversoes': 'Reverted' },
     pt: { 'sub.lente.arquitetura': 'lente: arquitetura', 'sub.lente.testes': 'lente: testes', 'sub.lente.seguranca': 'lente: segurança', 'sub.lente.desempenho': 'lente: desempenho', 'sub.mesmoMotor': 'mesmo motor dos devs', 'time.motorAuto': 'Automático', 'time.modeloAuto': 'Conforme o motor ({modelos})',
       'rev.botao': 'Sugestões da revisão', 'rev.titulo': 'Sugestões da revisão', 'rev.ajuda': 'Melhorias que os revisores apontaram sem bloquear {slug}. O intent em rascunho só roda depois que você aprova.', 'rev.vazio': 'Nenhuma sugestão nesta demanda.', 'rev.semDemanda': 'Abra uma demanda para ver as sugestões dela.', 'rev.intent': 'Virar intent em rascunho', 'rev.virou': 'rascunho: {slug}', 'rev.criado': 'Rascunho criado: intent/{slug}.md', 'rev.conformidade': 'lente: conformidade',
+      'rub.titulo': 'Rubrica de entrega', 'rub.aceite': 'Aceite', 'rub.arquitetura': 'Arquitetura', 'rub.suite_central': 'Suíte central', 'rub.presente': 'aprovado por {quem}', 'rub.nao_se_aplica': 'não se aplica', 'rub.falta': 'falta',
       'rev.secao': 'Revisão', 'rev.cruzada': 'Revisão cruzada: reviewer em motor diferente dos devs (com o motor dele em Automático)', 'rev.enxame': 'Enxame de revisão', 'rev.auto': 'Automático (acima dos limites)', 'rev.sempre': 'Sempre', 'rev.nunca': 'Nunca', 'rev.lentes': 'Lentes do enxame', 'rev.l.arquitetura': 'arquitetura', 'rev.l.testes': 'testes', 'rev.l.seguranca': 'segurança', 'rev.l.desempenho': 'desempenho', 'rev.linhas': 'Enxame acima de linhas alteradas', 'rev.arquivos': 'Enxame acima de arquivos alterados',
       'rev.ajuda.cruzada': 'O reviewer roda num motor diferente do que os devs usaram, para pegar o que o mesmo modelo deixaria passar. Só vale quando o motor do reviewer, na tabela acima, está em Automático.',
       'rev.ajuda.enxame': 'Só na revisão, nunca no build. O enxame são vários reviewers em paralelo, um por lente, além do reviewer que confere a SPEC. Nunca: só o da SPEC. Automático: liga quando a mudança passa de um dos limites abaixo ou toca área protegida. Sempre: em toda revisão (precisa de ao menos uma lente).',
@@ -22,6 +24,7 @@
       'rev.porMotor': 'Por motor', 'rev.motorDev': 'construído por {motor}', 'rev.motorReviewer': 'revisado por {motor}', 'rev.demandas': 'Demandas', 'rev.primeira': 'De primeira', 'rev.tentativas': 'Builds (média)', 'rev.reversoes': 'Revertidas' },
     es: { 'sub.lente.arquitetura': 'lente: arquitectura', 'sub.lente.testes': 'lente: pruebas', 'sub.lente.seguranca': 'lente: seguridad', 'sub.lente.desempenho': 'lente: rendimiento', 'sub.mesmoMotor': 'mismo motor que los devs', 'time.motorAuto': 'Automático', 'time.modeloAuto': 'Según el motor ({modelos})',
       'rev.botao': 'Sugerencias de la revisión', 'rev.titulo': 'Sugerencias de la revisión', 'rev.ajuda': 'Mejoras que los revisores señalaron sin bloquear {slug}. El intent en borrador solo se ejecuta cuando lo apruebas.', 'rev.vazio': 'Ninguna sugerencia en esta demanda.', 'rev.semDemanda': 'Abre una demanda para ver sus sugerencias.', 'rev.intent': 'Convertir en intent borrador', 'rev.virou': 'borrador: {slug}', 'rev.criado': 'Borrador creado: intent/{slug}.md', 'rev.conformidade': 'lente: conformidad',
+      'rub.titulo': 'Rúbrica de entrega', 'rub.aceite': 'Aceptación', 'rub.arquitetura': 'Arquitectura', 'rub.suite_central': 'Suite central', 'rub.presente': 'aprobado por {quem}', 'rub.nao_se_aplica': 'no aplica', 'rub.falta': 'falta',
       'rev.secao': 'Revisión', 'rev.cruzada': 'Revisión cruzada: reviewer en un motor distinto al de los devs (con su motor en Automático)', 'rev.enxame': 'Enjambre de revisión', 'rev.auto': 'Automático (por encima de los límites)', 'rev.sempre': 'Siempre', 'rev.nunca': 'Nunca', 'rev.lentes': 'Lentes del enjambre', 'rev.l.arquitetura': 'arquitectura', 'rev.l.testes': 'pruebas', 'rev.l.seguranca': 'seguridad', 'rev.l.desempenho': 'rendimiento', 'rev.linhas': 'Enjambre por encima de líneas cambiadas', 'rev.arquivos': 'Enjambre por encima de archivos cambiados',
       'rev.ajuda.cruzada': 'El reviewer corre en un motor distinto al que usaron los devs, para atrapar lo que el mismo modelo dejaría pasar. Solo vale cuando el motor del reviewer, en la tabla de arriba, está en Automático.',
       'rev.ajuda.enxame': 'Solo en la revisión, nunca en el build. El enjambre son varios reviewers en paralelo, uno por lente, además del reviewer que revisa la SPEC. Nunca: solo el de la SPEC. Automático: se enciende cuando el cambio supera uno de los límites de abajo o toca un área protegida. Siempre: en toda revisión (necesita al menos una lente).',
@@ -47,9 +50,11 @@
   const topo = el('header'); const titulo = marcado('h2', '', 'rev.titulo'); titulo.id = 'sugestoes-titulo'; topo.append(titulo);
   const ajuda = el('p', 'time-ajuda');
   const lista = el('ul', 'licoes-lista');
+  const rubTitulo = marcado('h3', '', 'rub.titulo'); rubTitulo.hidden = true;
+  const rubrica = el('ul', 'licoes-lista rubrica-entrega'); rubrica.hidden = true;
   const status = el('p', 'time-status'); status.setAttribute('role', 'status');
   const rodape = el('footer'); const fechar = marcado('button', 'botao pequeno', 'met.fechar'); fechar.type = 'submit'; rodape.append(fechar);
-  form.append(topo, ajuda, lista, status, rodape); dlg.append(form); document.body.append(dlg);
+  form.append(topo, ajuda, lista, rubTitulo, rubrica, status, rodape); dlg.append(form); document.body.append(dlg);
 
   let slugTela = null; // demanda na tela
   let slug = null; // demanda do diálogo
@@ -76,10 +81,28 @@
     return li;
   }
 
+  /** Rubrica de entrega: por linha, quem aprovou (hub, arquiteto, qualidade/produto) ou por que não se aplica. Texto do registro: textContent. */
+  function linhaRubrica(l) {
+    const li = el('li');
+    const texto = el('div');
+    const estado = l.estado === 'presente' ? t('rub.presente', { quem: l.quem }) : t(`rub.${l.estado}`);
+    texto.append(el('p', 'licoes-texto', `${t(`rub.${l.id}`)}: ${estado}`), el('p', 'licoes-dados', l.resumo || l.motivo || ''));
+    li.dataset.estado = l.estado; li.append(texto);
+    return li;
+  }
+  async function carregarRubrica(daVez) {
+    let r;
+    try { r = await api(`api/revisao/rubrica?slug=${encodeURIComponent(daVez)}`); } catch { r = null; }
+    if (daVez !== slug) return;
+    rubrica.replaceChildren(...(r ? r.linhas.map(linhaRubrica) : []));
+    rubTitulo.hidden = rubrica.hidden = !r;
+  }
+
   async function carregar(aviso = '') {
     const daVez = slug;
     ajuda.textContent = daVez ? t('rev.ajuda', { slug: daVez }) : t('rev.semDemanda');
-    if (!daVez) { status.textContent = ''; return; }
+    if (!daVez) { status.textContent = ''; rubTitulo.hidden = rubrica.hidden = true; return; }
+    carregarRubrica(daVez);
     if (!aviso) status.textContent = t('time.carregando');
     let r;
     try { r = await api(`api/revisao/sugestoes?slug=${encodeURIComponent(daVez)}`); } catch (e) { status.textContent = e.message; return; }

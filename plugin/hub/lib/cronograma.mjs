@@ -8,6 +8,25 @@ const dur = (a, b) => {
 };
 const dataHora = (iso) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
+/**
+ * F24: o estado vem do último fato que muda o estado, em ordem: evento `estado`, aprovação (estágio aprovar pass) e
+ * entrega (`entregue`/`entrega_fora`) levam a `concluido`; trabalho novo depois de um bloqueio volta a `em andamento`.
+ * Antes valia só o último evento `estado`, e um bloqueio antigo vencia a aprovação.
+ */
+export function estadoFinal(es) {
+  let estado = 'em andamento';
+  let fimT = null;
+  // F33: o fim da demanda é o ÚLTIMO fato terminal de todas as fases (aprovação da última fase ou entrega), não o primeiro:
+  // com fases, a aprovação da fase 1 já é terminal, e o trabalho da fase seguinte leva o estado de volta a `em andamento`.
+  const terminal = (t) => { if (!fimT || new Date(t) > new Date(fimT)) fimT = t; estado = 'concluido'; };
+  for (const e of es) {
+    if (e.tipo === 'estado') { if (e.estado === 'concluido') terminal(e.t); else { estado = e.estado; fimT = null; } }
+    else if ((e.tipo === 'estagio' && e.estagio === 'aprovar' && e.resultado === 'pass') || e.tipo === 'entregue' || e.tipo === 'entrega_fora') terminal(e.t);
+    else if (e.tipo === 'estagio' && (estado === 'bloqueado' || estado === 'concluido')) { estado = 'em andamento'; fimT = null; }
+  }
+  return { estado, fimT: estado === 'concluido' ? (fimT || es[es.length - 1].t) : null };
+}
+
 /** `extra`: eventos que ainda não foram gravados (a aprovação em curso). */
 export function gerarCronograma(repo, destino = join(repo, 'docs', 'cronograma.md'), extra = []) {
   const ev = [...lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl')), ...extra];
@@ -25,8 +44,8 @@ export function gerarCronograma(repo, destino = join(repo, 'docs', 'cronograma.m
     const ult = es[es.length - 1];
     const est = es.filter((e) => e.tipo === 'estagio');
     const tent = Math.max(1, ...est.map((e) => e.tentativa || 1));
-    const estado = [...es].reverse().find((e) => e.tipo === 'estado')?.estado || (est.some((e) => e.estagio === 'aprovar' && e.resultado === 'pass') ? 'concluido' : 'em andamento');
-    const fim = estado === 'concluido' ? ult.t : '—';
+    const { estado, fimT } = estadoFinal(es);
+    const fim = estado === 'concluido' ? fimT : '—';
     resumo.push(`| ${slug} | ${dataHora(ini)} | ${fim === '—' ? '—' : dataHora(fim)} | ${fim === '—' ? dur(ini, ult.t) + ' (até agora)' : dur(ini, fim)} | ${tent} | ${estado} |`);
     detalhe.push(`## ${slug}`, '', '| Estágio | Tentativa | Resultado | Início | Duração | Motivo |', '|---|---|---|---|---|---|');
     // Repetições por infra (agente sem resultado, caiu, travou) entram na linha do tempo, marcadas como "infra".

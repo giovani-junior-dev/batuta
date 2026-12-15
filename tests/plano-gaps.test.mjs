@@ -69,7 +69,8 @@ test('G1: ferramenta de arquivo, caminho normalizado: .., caixa, espaço, ponto,
   assert.equal(arquivo(PLANO).regra, 'plano-protegido');
   assert.equal(arquivo(join(raiz, 'docs', 'planos', 'x'), 'dev', 'move', 'move_file').decisao, 'negar', 'mover a pasta do plano');
   assert.equal(arquivo(join(raiz, 'docs', 'planos'), 'dev', 'delete', 'delete_file').decisao, 'negar', 'apagar docs/planos');
-  assert.equal(arquivo(join(raiz, 'docs', 'planos', 'x', 'notas.md')).decisao, 'permitir', 'outro arquivo da pasta segue');
+  // E5/T1: docs/planos/** é nunca: do dev; outro arquivo da pasta segue para o papel cujo limite permite (e a regra não é plano-protegido).
+  assert.notEqual(arquivo(join(raiz, 'docs', 'planos', 'x', 'notas.md')).regra, 'plano-protegido', 'outro arquivo da pasta não é plano-protegido');
   assert.equal(arquivo(PLANO, 'dev', 'read', 'read_file').decisao, 'permitir', 'ler segue');
   const tester = decidir({ toolCall: { name: 'bash', kind: 'other', title: 'echo x > docs/planos/x/plano.html' }, options: OPCOES }, ctx('tester'));
   assert.equal(tester.decisao, 'negar', 'shell do tester pedido fora de execute');

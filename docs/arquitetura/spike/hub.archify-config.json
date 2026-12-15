@@ -1,0 +1,3 @@
+{ "schema_version": 1,
+  "boundaries": { "layers": { "lib": ["lib/**"], "painel": ["painel/**"], "entrada": ["agy-hub.mjs","mcp-batuta.mjs","ponte-tui.mjs"] },
+    "rules": [ { "from": "lib", "allow": [], "reason": "lib nao depende de painel nem de entradas" }, { "from": "painel", "allow": ["lib"] } ] } }

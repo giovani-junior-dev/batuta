@@ -6,6 +6,7 @@ import { comandoDeRedeLocal } from './rede-local.mjs';
 import { motivoDeNegar } from './gerente-escrita.mjs';
 import { regraDeTestePesado } from './teste-pesado.mjs';
 import { casaLiteral, casaSemAspas, indirecaoDeAgente } from './shell-literal.mjs';
+import { violaLimite } from './limite-papel.mjs';
 
 // Comandos que nenhum agy roda (git que muda história/remoto, apagar, rede, sistema).
 // É uma lista de negação sobre o texto do comando: barra os caminhos comuns, não é uma caixa de areia.
@@ -342,6 +343,40 @@ export function decidir(req, ctx) {
     const textoDoPedido = comando(tc) || (kind === 'read' || kind === 'search' ? '' : [nome, titulo].sort((x, y) => y.length - x.length)[0]);
     const doShell = !!textoDoPedido && (casaSemAspas(MENCIONA_PLANO, textoDoPedido) || casaLiteral(/\bagy-hub/i, textoDoPedido)) && !LEITURA_UNICA.test(textoDoPedido) && !HUB_DO_TESTER.test(textoDoPedido) && !hubDoGerente(textoDoPedido, ctx);
     if (doArquivo || doShell) { decisao = 'negar'; regra = 'plano-protegido'; }
+  }
+
+  // E5/T1: o limite da persona (escreve:/nunca: do frontmatter) soma aos freios acima, que vencem na regra citada
+  // (inclusive plano-protegido); vale só para escrita por ferramenta de arquivo, dentro da pasta de trabalho do agente.
+  const escritaDeArquivo = kind === 'edit' || kind === 'move' || (!['read', 'search', 'execute', 'delete', 'fetch'].includes(kind) && /write|edit|create|replace/i.test(nome));
+  if (decisao === 'permitir' && escritaDeArquivo && regra !== 'canal-batuta') {
+    const cwdLimite = typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : null;
+    // E5/T7: a pasta da suíte de aceite vem do team.json (ctx.qualidadePasta): o papel qualidade escreve nela mesmo que difira do padrão da persona.
+    const extra = ctx.papel === 'qualidade' && ctx.qualidadePasta ? [`${String(ctx.qualidadePasta).replace(/\/+$/, '')}/**`] : [];
+    if (ps.some((p) => violaLimite(ctx.papel, p, cwdLimite, extra))) { decisao = 'negar'; regra = 'limite-do-papel'; }
+  }
+
+  // E5/T7: a pasta da suíte de aceite (team.json → qualidade.pasta) só o papel qualidade escreve; o dev nunca (por ferramenta de arquivo ou por shell
+  // que escreve). Dinâmica: o caminho vem do projeto. A leitura segue livre.
+  if (decisao === 'permitir' && regra !== 'canal-batuta' && ctx.papel !== 'qualidade' && typeof ctx.qualidadePasta === 'string' && ctx.qualidadePasta) {
+    const pasta = ctx.qualidadePasta.split('\\').join('/').replace(/^\.\//, '').replace(/\/+$/, '').toLowerCase();
+    const esc = pasta.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(^|/)${esc}(/|$)`);
+    const reShell = new RegExp(`(^|[^\\w.-])${esc}(/|[^\\w.-]|$)`); // no texto de um comando a pasta vem depois de espaço, aspas ou =
+    const naPasta = (x) => re.test(String(x).split('\\').join('/').replace(/::\$data.*$/i, '').replace(/[ .]+$/, '').toLowerCase());
+    const escreveAceite = (kind === 'edit' || kind === 'move' || kind === 'delete' || FERRAMENTA_QUE_ESCREVE.test(nome)) && ps.some((p) => naPasta(posix.normalize(String(p).split('\\').join('/'))));
+    const textoAceite = comando(tc);
+    const shellAceite = !!textoAceite && reShell.test(textoAceite.split('\\').join('/').toLowerCase()) && casaLiteral(ESCREVE_POR_SHELL, textoAceite);
+    if (escreveAceite || shellAceite) { decisao = 'negar'; regra = 'aceite-protegido'; }
+  }
+
+  // E5/T5: docs/arquitetura/** só o arquiteto escreve (e só no estágio dele), por ferramenta de arquivo ou por shell que escreve.
+  // Rede de segurança para o papel cuja persona não traga `nunca:`; a leitura segue livre.
+  if (decisao === 'permitir' && regra !== 'canal-batuta' && ctx.papel !== 'arquiteto') {
+    const noArq = (x) => /(^|\/)docs\/arquitetura(\/|$)/.test(String(x).split('\\').join('/').replace(/::\$data.*$/i, '').replace(/[ .]+$/, '').toLowerCase());
+    const escreveArq = (kind === 'edit' || kind === 'move' || kind === 'delete' || FERRAMENTA_QUE_ESCREVE.test(nome)) && ps.some((p) => noArq(posix.normalize(String(p).split('\\').join('/'))));
+    const textoArq = comando(tc);
+    const shellArq = !!textoArq && /docs[\\/]+arquitetura/i.test(textoArq) && casaLiteral(ESCREVE_POR_SHELL, textoArq);
+    if (escreveArq || shellArq) { decisao = 'negar'; regra = 'arquitetura-protegida'; }
   }
 
   const opts = req.options || [];

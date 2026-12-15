@@ -12,7 +12,8 @@
 // "de" é relativo à raiz do repo; "para" é relativo ao worktree. Pastas viram junction (Windows) ou symlink.
 // Nada é sobrescrito: se o destino já existe, fica como está.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { gravarJson, lerJson } from './util.mjs';
 import { git } from './git.mjs';
@@ -67,7 +68,11 @@ function inicioDoPreparo(repo, wt, team) {
   const cfg = team?.preparar;
   if (!cfg) return { fim: { ok: true, feito: [] } };
   const feitos = lerJson(join(repo, '.agy-sdlc', 'preparados.json'), {});
-  if (feitos[resolve(wt).toLowerCase()]) return { fim: { ok: true, feito: [], ja: true } };
+  const marca = feitos[resolve(wt).toLowerCase()];
+  // Mudou algum arquivo de dependência desde o preparo (projeto que nasceu vazio: o dev cria package.json e lockfile depois):
+  // prepara de novo, sem refazer o que já existe. Marca antiga sem `deps` conta como "sem dependências": se o worktree tem
+  // arquivos de dependência hoje, prepara uma vez a mais (é o caso do worktree preparado vazio antes desta versão).
+  if (marca && (marca.deps ?? '') === impressaoDeDependencias(wt)) return { fim: { ok: true, feito: [], ja: true } };
   const feito = [];
   for (const item of cfg.links || []) {
     const { de, para } = par(item);
@@ -96,14 +101,31 @@ function inicioDoPreparo(repo, wt, team) {
   return { cfg, feito };
 }
 
+const ARQUIVOS_DE_DEPENDENCIA = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'pyproject.toml', 'go.sum'];
+
+/** Impressão dos arquivos de dependência da raiz do worktree (os que existirem); '' quando não há nenhum. */
+export function impressaoDeDependencias(wt) {
+  let nomes = [];
+  try { nomes = readdirSync(wt); } catch { return ''; }
+  const lista = nomes.filter((n) => ARQUIVOS_DE_DEPENDENCIA.includes(n) || /^requirements.*\.txt$/i.test(n)).sort();
+  if (!lista.length) return '';
+  const h = createHash('sha256');
+  for (const n of lista) {
+    try { h.update(`${n}\0`).update(readFileSync(join(wt, n))).update('\0'); } catch { /* sumiu entre a listagem e a leitura */ }
+  }
+  return h.digest('hex').slice(0, 16);
+}
+
 function concluirPreparo(repo, wt, feito) {
-  // O que o preparo deixou mudado no worktree (cmd que regrava arquivo rastreado, cópia que não é ignorada): não é trabalho de
-  // ninguém e o hub nunca o commita (sujosDoPreparo). Worktree recém-criado: tudo o que aparece no status veio do preparo.
-  const sujou = statusDe(wt);
   // Relê o registro na hora de gravar: outro preparo do mesmo processo pode ter gravado enquanto o cmd deste rodava.
   const reg = join(repo, '.agy-sdlc', 'preparados.json');
   const feitos = lerJson(reg, {});
-  feitos[resolve(wt).toLowerCase()] = { quando: new Date().toISOString(), feito, sujou };
+  const chave = resolve(wt).toLowerCase();
+  // O que o preparo deixou mudado no worktree (cmd que regrava arquivo rastreado, cópia que não é ignorada): não é trabalho de
+  // ninguém e o hub nunca o commita (sujosDoPreparo). Worktree recém-criado: tudo o que aparece no status veio do preparo.
+  // No preparo repetido (dependências mudaram) o status já tem trabalho de verdade: fica a lista do primeiro preparo.
+  const sujou = Array.isArray(feitos[chave]?.sujou) ? feitos[chave].sujou : statusDe(wt);
+  feitos[chave] = { quando: new Date().toISOString(), feito, sujou, deps: impressaoDeDependencias(wt) };
   gravarJson(reg, feitos);
   return { ok: true, feito };
 }

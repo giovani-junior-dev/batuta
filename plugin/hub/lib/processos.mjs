@@ -3,19 +3,39 @@
 // (foi o que travou o dev-2 do Prumo: um "npm run smoke" com "next start" vivo dentro do worktree).
 // O hub encerra tudo que roda de dentro do worktree ao fim de cada sessão e antes de um dev começar.
 import { spawnSync } from 'node:child_process';
-import { readlinkSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { existsSync, readlinkSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 const ehClaude = (p) => /^claude(\.exe)?$/i.test(p?.Name || '');
 // Hub e agy marcam processos do time (agentes, app do e2e): o que nasce deles não é do orquestrador.
 const ehDoTime = (p) => /agy-hub\.mjs|[\\/]agy(\.exe)?["\s]|^"?agy(\.exe)?"?\s|\bagy acp\b/i.test(p?.CommandLine || '') || /^agy(\.exe)?$/i.test(p?.Name || '');
+
+// O Estúdio e o portal são do dono (unidades de longa vida): a limpeza por pasta nunca os encerra.
+const ehEstudioOuPortal = (p) => /agy-hub\.mjs["']?\s+(estudio|portal)\b/i.test(p?.CommandLine || '');
+const ehHub = (p) => /agy-hub\.mjs/i.test(p?.CommandLine || '');
+
+/** O pid e toda a cadeia de pais dele (até a raiz), pela lista de processos. */
+export function ancestraisDe(lista, pid) {
+  const porPid = new Map(lista.map((p) => [p.ProcessId, p]));
+  const r = new Set([pid]);
+  for (let a = porPid.get(pid), n = 0; a && n < 60 && !r.has(a.ParentProcessId); a = porPid.get(a.ParentProcessId), n++) r.add(a.ParentProcessId);
+  return r;
+}
+
+/**
+ * Raiz de um repositório adotado (.agy-sdlc/team.json e .git de verdade, não o arquivo .git de um worktree): limpar por
+ * pasta aqui mataria o Estúdio, o hub e os agentes que citam o repositório. Nunca se limpa.
+ */
+export function ehRaizAdotada(pasta) {
+  try { return existsSync(join(pasta, '.agy-sdlc', 'team.json')) && statSync(join(pasta, '.git')).isDirectory(); } catch { return false; }
+}
 
 /**
  * Decide, numa lista de processos (ProcessId, ParentProcessId, Name, CommandLine), quais rodam de dentro da pasta
  * e não são do orquestrador. "Do orquestrador" = subindo pelos pais, chega ao Claude Code sem passar pelo hub
  * nem pelo agy (são as ferramentas que ele mesmo roda para conferir o trabalho). Exportada para teste.
  */
-export function filtrarProcessos(lista, pasta, { porCwd = false } = {}) {
+export function filtrarProcessos(lista, pasta, { porCwd = false, poupar = null, poupaHubs = false } = {}) {
   // Caminho do Windows (C:\...) fica como está mesmo rodando no Linux (teste e listas vindas de outra máquina).
   const alvo = /^[A-Za-z]:[\\/]/.test(pasta) ? pasta : resolve(pasta);
   const variantes = [alvo, alvo.replace(/\\/g, '/')].map((v) => v.toLowerCase());
@@ -30,7 +50,7 @@ export function filtrarProcessos(lista, pasta, { porCwd = false } = {}) {
   // porCwd: também quem roda com o diretório de trabalho dentro da pasta (o agente: a linha de comando não cita o worktree).
   const cwdDentro = (c) => { if (!porCwd || !c) return false; const x = String(c).toLowerCase(); return variantes.some((v) => x === v || x.startsWith(v.endsWith('/') || v.endsWith('\\') ? v : `${v}${v.includes('\\') ? '\\' : '/'}`)); };
   return lista
-    .filter((p) => ((p.CommandLine && variantes.some((v) => p.CommandLine.toLowerCase().includes(v))) || cwdDentro(p.Cwd)) && !ehClaude(p) && !doOrquestrador(p))
+    .filter((p) => ((p.CommandLine && variantes.some((v) => p.CommandLine.toLowerCase().includes(v))) || cwdDentro(p.Cwd)) && !ehClaude(p) && !doOrquestrador(p) && !(poupar && poupar.has(p.ProcessId)) && !(poupaHubs && ehHub(p)))
     .map((p) => ({ pid: p.ProcessId, pai: p.ParentProcessId, cmd: p.CommandLine }));
 }
 
@@ -69,22 +89,26 @@ function matarComFilhos(todos, raizes, meus) {
  * demanda, pela linha de comando ou pelo diretório de trabalho (Linux). Sem isso, no Linux o agente ficava órfão.
  */
 export function encerrarDemanda(pidHub, pasta) {
-  const meus = new Set([process.pid, process.ppid]);
   const todos = listarProcessos();
+  const meus = new Set([...ancestraisDe(todos, process.pid), process.ppid]); // a cadeia inteira de pais, não só o pai
   const avisos = [];
   // O pid da trava pode ter sido reaproveitado: só encerra se a linha de comando dele é a do hub.
   let hub = null;
   if (pidHub && !meus.has(pidHub)) {
     const p = todos.find((x) => x.ProcessId === pidHub);
-    if (p && /agy-hub\.mjs/i.test(p.CommandLine || '')) hub = pidHub;
+    if (p && ehEstudioOuPortal(p)) avisos.push({ pid: pidHub, cmd: String(p.CommandLine).slice(0, 160), motivo: 'é o Estúdio ou o portal: não encerrei' });
+    else if (p && /agy-hub\.mjs/i.test(p.CommandLine || '')) hub = pidHub;
     else if (p) avisos.push({ pid: pidHub, cmd: String(p.CommandLine || p.Name || '').slice(0, 160), motivo: 'o pid da trava não é o hub (pid reaproveitado): não encerrei' });
   }
+  const raiz = ehRaizAdotada(pasta);
+  if (raiz) avisos.push({ pid: null, cmd: pasta, motivo: 'a pasta é a raiz de um repositório adotado: não limpei por pasta' });
   if (process.platform === 'win32') {
     if (hub) spawnSync('taskkill', ['/T', '/F', '/PID', String(hub)], { windowsHide: true, timeout: 15000 });
-    return { hub: !!hub, encerrados: encerrarProcessosEm(pasta), avisos };
+    return { hub: !!hub, encerrados: raiz ? [] : encerrarProcessosEm(pasta), avisos };
   }
-  const { matar, avisar } = daDemanda(todos, pasta, hub);
-  const achados = matar.filter((p) => !meus.has(p.pid));
+  const { matar, avisar } = raiz ? { matar: [], avisar: [] } : daDemanda(todos, pasta, hub);
+  const porPidTodos = new Map(todos.map((x) => [x.ProcessId, x]));
+  const achados = matar.filter((p) => !meus.has(p.pid) && !ehEstudioOuPortal(porPidTodos.get(p.pid)));
   const pids = new Set(achados.map((p) => p.pid));
   const raizes = [...(hub ? [hub] : []), ...achados.filter((p) => !pids.has(p.pai)).map((p) => p.pid)];
   matarComFilhos(todos, raizes, meus);
@@ -120,9 +144,10 @@ export function processosEm(pasta) {
 
 /** Encerra (com a árvore) os processos rodando de dentro da pasta. Nunca o próprio hub. Devolve o que encerrou. */
 export function encerrarProcessosEm(pasta) {
-  const meus = new Set([process.pid, process.ppid]);
+  if (ehRaizAdotada(pasta)) return Object.assign([], { aviso: 'a pasta é a raiz de um repositório adotado: nada encerrado' });
   const todos = listarProcessos();
-  const achados = filtrarProcessos(todos, pasta).filter((p) => !meus.has(p.pid));
+  const meus = new Set([...ancestraisDe(todos, process.pid), process.ppid]); // nunca a cadeia de pais (Estúdio, hub do estágio, shell)
+  const achados = filtrarProcessos(todos, pasta, { poupar: meus, poupaHubs: true });
   // Só as raízes: encerrar a raiz com /T leva os filhos junto.
   const pids = new Set(achados.map((p) => p.pid));
   const raizes = achados.filter((p) => !pids.has(p.pai));

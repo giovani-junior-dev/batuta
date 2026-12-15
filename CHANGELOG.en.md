@@ -2,6 +2,179 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.58.8] - 2026-12-15
+
+### Fixed
+- **Delivery checks who owns the remote before push and PR.** In a clone of a third-party project, `entregar` tried to push and open a PR on the original repository. Now the hub checks through `gh` that the remote belongs to the user or to an organization, and that the user has write permission. If it does not, or the check cannot run, delivery stays a local merge, with a warning and the `remoto_nao_permitido` event. `gh pr create` never forks, and `adopt` warns when origin belongs to someone else. A remote the user does not own is allowed only through the `entrega.remoto_permitido` field in `team.json`.
+- **Stray planning files on the base no longer block the local merge.** An untracked copy identical byte for byte to the branch (intent, SPEC, guidance or tasks) is removed before the merge. If the content differs, delivery stops and says why.
+- **`test.js` at the root counts as a test.** The TDD check and the test guard recognize `test`, `tests` and `spec` (js, mjs, cjs, ts) at the root, plus the globs in the new `testes` field of `team.json`.
+- **The acceptance red check runs test by test.** With `node --test`, every new test must fail on the base, so a test that already passes is no longer hidden in its file. With another runner, the check stays per file and records an `aceite_por_arquivo` event.
+- **SPEC titles are no longer glued to the text.**
+
+## [0.58.7] - 2026-12-15
+
+### Added
+- **Regression proof in acceptance (`data-prova="regressao"`).** In an existing project, a preservation criterion already passes on the base. A test file with "regressao" in its name must pass on the base, not fail, and is still required in the green check at the end of build. A story with only regression criteria is refused, because each story needs a criterion born red.
+- **Library e2e (no `run.cmd`).** With no app to start, e2e becomes a check by execution: the tester runs the acceptance suite and the README usage example, without a browser.
+- **Adopt warns when the project lint may break.** Batuta's files (docs, intent, VISION) may enter the project's lint or tests. The output suggests the xo, eslint and prettier ignore, without changing the project.
+
+- **Migration guide from sdlc (`docs/migracao-do-sdlc.md`, in Portuguese).** Lists what was ported from the old sdlc plugin and what was left out, with the reason. It also has the step by step to move a project to Batuta and the differences that catch people out. sdlc is discontinued and Batuta is its successor.
+
+### Fixed
+- **`arquitetura.json` language is validated.** Only js, ts, py, go, rb, java, rust or other are accepted, plus aliases such as javascript and typescript. Before, descriptive text was accepted and the architecture check was skipped with no warning. A skipped check now records an `arquitetura_pulada` event.
+- **A permission denial that ended the agent session.** The hub records `sessao_encerrada_por_negacao` and resumes the session with the denial explained, instead of treating it as a technical crash.
+- **E2e leftovers.** New files the e2e created at the integration root, such as a `contraste.json`, also go to the tester's run.
+- **End date in the schedule of a phased demand.** It used to show the end of phase 1. Now the last terminal event of the demand counts.
+- **Crash cause in the document role.** The prompt gets the last events of each agent that crashed, with a rule to cite the recorded cause and not guess.
+- **E2e with opencode counted as "not executed".** A test command shown in an allowed shell permission, or in the step title, now counts as execution.
+
+## [0.58.6] - 2026-12-15
+
+### Added
+- **`agy-hub memoria <slug>`.** Returns the ai-memory project and workspace from the repository's `.ai-memory.toml`, so the delivery note lands in the right project. Without the file it uses the folder name and warns.
+- **The orchestrator recovers on its own after "API Error: Connection lost".** When the transcript stops on an assistant reply with an API error, the Studio sends one "continue where you left off". It does this once per error, at most 3 times an hour, and records an `orquestrador_retomado_api` event. The Studio does not step in while the terminal is busy or the owner is typing.
+
+### Fixed
+- **E2e artifacts left loose in integration.** Tester videos, traces, `test-results/` and screenshots now go to the tester's run. Command debris (such as a file named `=22.18`) goes to `runs/<run>/sobras/`. Before, they stayed at the root and blocked the next phase's acceptance. Nothing is deleted.
+- **An e2e run with redirected output did not count as executed.** A shell step that runs the suite with `>` or `| tee` now counts. `go test`, `cargo test`, `pnpm test` and `yarn test` are recognized too.
+- **Planning files broke delivery.** `init` now commits the demand's intent, SPEC, tasks and guidance to the base. Before, they sat untracked on the base and the delivery merge failed. When the base is not the current branch, the hub warns.
+- **The schedule showed a finished demand as blocked.** Approval and delivery now close the demand in the schedule, with an end date.
+- **The document role claimed review lenses that never ran.** Its prompt now gets, per phase, which lenses ran and the verdict of each, with a rule not to claim a lens that is not listed. Review now records `revisao_lente` for every lens.
+- **The `entregar` refusal for "SPEC not approved" did not say what to do.** It now explains what is missing and how to fix it. A plan with every phase approved and an intact hub hash also counts as authorization.
+- **In the foundation, a request between roles became a decision.** A position that only asks something of another role ("ask the product role…") now becomes a pending item for that role's vision stage.
+
+## [0.58.5] - 2026-12-15
+
+### Added
+- **`agy-hub retomar <slug> --refazer-revisao [--motivo]`.** Owner command for when a review fails because of a hub defect. It drops that review's pending gaps (`gaps_descartados` event), returns the build attempt and sends the demand back to review, without going through the devs. It only applies in build right after the failure, with the integration still at the reviewed commit.
+
+### Fixed
+- **Review lenses did not know the phase.** In a phased demand, the test lens asked for tests of the following phases and failed the current one. Now the lenses get:
+  - the phase, its criteria and the owner's guidance;
+  - the rule that anything from a future phase is not a gap;
+  - the real file list per owner, which used to come in broken.
+- **Acceptance suite green with 0 tests.** The suite ran with the working directory in the quality folder, so the root-relative glob found nothing. Now it runs at the root, and a suite that executes no test fails with a clear reason.
+- **Build diagnosis.** Integration logs stay in `runs/build-N/integracao/`. The failure event now carries the gaps and the full reason, no longer cut at 120 characters.
+- **Ownerless gap went to every dev.** An integration failure now goes to the file's owner, found through the commit author, the plan or "Arquivos seus". With no single owner, it goes to everyone with a "may not be yours" warning.
+
+## [0.58.4] - 2026-12-15
+
+### Added
+- **`agy-hub descartar <slug>`.** Owner command that discards a demand's run and returns to the point before `init`.
+  - Stops the processes and closes the TUIs.
+  - Removes the worktrees and the branches of the demand, its devs and its phases.
+  - Moves the state to `.agy-sdlc/descartados/<slug>-<date>/`, drops the plan hash mark and the prepare marks, and records a `descartado` event.
+  - Keeps the approved intent, the plan and `orientacao.md`.
+  - Refuses a demand already delivered.
+
+### Fixed
+- **Stories born green in order.** The product role wrote stories whose criteria would already pass with the earlier stories' code (for example, querying clicks after counting them). The acceptance stage requires red on each phase's base, so those phases got stuck. Now the product role must give each story at least one criterion that fails on the earlier stories' code, and the architect's check returns a `story-sem-vermelho` conflict.
+- **Phase barrier only on the attempt's commit.** A future-phase file that an earlier attempt had already brought into integration stayed there. Now the barrier checks the whole phase diff in integration, from the commit where the phase started to HEAD. Deletion is never blocked, and the gap says exactly what to remove.
+- **Acceptance red in a project with no code.** In the first story the base has no app. The request to the quality role now explains that a failure caused by the missing entry point counts as red. The test loads the product through a dynamic import and talks to the real app, with no stub. The `aceite_vermelho` event carries `base_vazia: true`.
+
+## [0.58.3] - 2026-12-14
+
+### Fixed
+- **Task text reached the dev mangled.** When reading the plan, the hub dropped every `<code>` from the task text, and with it the package, route, script and file names. The dev got sentences like "create package.json (dependency ; scripts , …)". Now only the status box and the evidence are removed. All other `<code>` becomes backticks in the prompt and the SPEC.
+- **The dev left its phase with no barrier.** The prompt listed the dev's tasks from every phase, and in phase 1 the dev built what belonged to phases 3 to 5. That broke the red proof of the following stories. Now:
+  - in a phased demand, the prompt carries only the current phase's tasks;
+  - at commit, a file that only future-phase tasks ask for becomes a gap for the dev: "future-phase file".
+- **The worktree had no dependencies in a project born empty.** `preparar` ran once per worktree. Now the mark stores a fingerprint of the dependency files (package.json, lockfiles, requirements, pyproject, go.sum). The hub prepares again when it changes: before each dev, at integration before verify and acceptance, and in the red proof. A worktree with an old mark that has dependencies today is prepared once more.
+
+## [0.58.2] - 2026-12-14
+
+### Fixed
+- **The orchestrator got stuck in the Studio TUI when asking the owner.** The AskUserQuestion dialog held the session: text sent by the Studio was lost inside it, and the resumed session stayed stuck. In the Studio, the hook now denies the tool and tells the orchestrator to write the question in its reply text, with numbered options and its recommendation. The `pergunta_orquestrador` event and the owner alert still fire. The orchestrator persona, `/agy-sdlc:intent` and `/agy-sdlc:fundacao` say the same.
+- **The product and architect roles had no way to run in the plan.** `plano stories` and `plano conferir` only returned the request for the role. With `--rodar`, the hub runs the role through the team:
+  - `plano stories <slug> --rodar`: the product role writes stories and acceptance criteria in `specs/<slug>/stories/`.
+  - `plano conferir <slug> --rodar`: the architect checks the plan. Its conflicts are merged with the deterministic check's conflicts.
+- **The approved foundation is now committed.** `VISION.md`, `docs/fundacao/`, `docs/arquitetura/` and `docs/adr/` land on the base with the message "docs: fundação aprovada pelo dono". Without this, the dev worktrees had neither the vision nor the architecture. `.agy-sdlc/fundacao.json` is local state and goes to `.gitignore`.
+- **ADR with the wrong name.** The architect prompt cited the Batuta example file, so the project's first ADR came out with that name. ADRs are now numbered from the next free number, named after the decision.
+
+### Changed
+- **Foundation questions accept more than one option** (`fundacao --responder Q2=O1+O2`, and checkboxes in the Studio). Each chosen option becomes a decision, for when the options complement each other instead of excluding each other.
+
+## [0.58.1] - 2026-12-14
+
+### Fixed
+- **The foundation brought the whole Studio down on Linux.** At the end of a session, the hub cleans up processes the agent left running in its folder, and in the foundation that folder is the project root. When the first role finished, the cleanup sent SIGKILL to the Studio, the orchestrator, the hub itself and the other agents, leaving no error. Now:
+  - the foundation runs in a shared folder;
+  - agents working together in the same folder do not clean up each other's processes;
+  - the cleanup spares the parent process chain, the Studio, the portal and any other `agy-hub.mjs`;
+  - the cleanup refuses to run at the root of an adopted project and records a warning instead.
+- **`database is locked` when several OpenCode instances open together.** Opening now retries up to 3 times, with growing waits, and records a `nova_tentativa` event.
+- **The foundation no longer gets stuck in "running".** If the hub is about to exit with an agent pending, it records `fundacao_queda` and counts the attempt as a stage failure. `fundacao --rodar` returns the reason as JSON.
+
+## [0.58.0] - 2026-12-14
+
+### Added
+- Stage 5, wave 4 — rubric with per-role evidence:
+  - **Three new lines in the delivery rubric**, read from the event log:
+    - acceptance: score and command;
+    - architecture: check result and the architect's verdict;
+    - central suite: score of the full acceptance suite.
+  - **Approve refuses without all three** and names the missing item. The orchestrator still runs no new review.
+  - **"Not applicable" counts as present**, always with a reason. It covers hotfix, bug and docs; a project without `arquitetura.json`; a `team.json` without `qualidade`; or a demand opened before the `aceite` stage. Old projects do not get stuck.
+  - **A real gap** is when the demand should have the evidence and does not. For example: `arquitetura.json` exists but the demand has no check; the last check ended in violations; or the architect lens ran without a verdict.
+  - **In the Studio**, the demand shows a "Delivery rubric" section with who approved each line (hub, architect, product). It reads from `GET /api/revisao/rubrica`.
+  - **New events:**
+    - review records `revisao_lente` with the architecture lens verdict;
+    - `suite_aceite` now carries `comando` and `placar`.
+
+## [0.57.0] - 2026-12-14
+
+### Added
+- Stage 5, wave 3 — definition of done per story:
+  - **Stories written by the product role.** In a `feature` or `enxame` demand, each plan phase is a story. Each acceptance criterion states how it will be proven: `data-prova="teste"` (automated acceptance test) or `"tela"` (tester checks the screen).
+    - `plano gerar` refuses a story without acceptance and an acceptance without a proof form, naming the phase. `init` runs the same check, even if the plan lost its type mark.
+    - The SPEC lists, per story, the criteria and the proof form.
+    - The new `agy-hub plano stories <slug>` returns the request for the product role. The orchestrator still owns tasks, file owners and verify.
+  - **Executable acceptance before build.** With `qualidade.pasta` and `qualidade.cmd` in `team.json`, feature and enxame get an `aceite` stage before build.
+    - The quality role writes the story's acceptance tests in the central suite.
+    - The hub proves each new test fails on the base commit, in a clean worktree. A test born green goes back to quality.
+    - The product role reads each test against its criterion and approves or returns it.
+    - At the end of build, the story's acceptance tests must be green before review.
+    - Without `qualidade` in `team.json`, the stage is skipped and the `aceite_pulado` event is recorded.
+  - **The dev does not touch acceptance tests.** Rule `aceite-protegido` denies writes in the acceptance suite folder to every role except quality, including via shell. A wrong acceptance test: the dev reports a block and the fix goes back to quality.
+  - **TDD checked at build.** A dev whose diff changes product code with no new or changed test fails. The exception is a task marked in the plan with `data-sem-teste="reason"`; an empty reason is refused.
+  - **Guard against weakened tests (ported from the sdlc test-guard).** These become gaps with `file:line`, before review:
+    - removed test;
+    - new `skip` or `only`;
+    - always-passing assertion;
+    - assertion deleted with no replacement.
+  - **Full acceptance suite at each story's integration**, on top of the project verify, under the verify lock. It also runs when a flaky verify approves the build. When an old acceptance test breaks, the gap names the story that created the test and the commit that broke it.
+
+## [0.56.0] - 2026-12-14
+
+### Added
+- Stage 5, wave 2 — foundation and architecture as law:
+  - **Project foundation (`/agy-sdlc:fundacao` and a Foundation button in the Studio).** A structured debate between the product, architect and quality roles, capped at two rounds. In round 1 each role writes its position without seeing the others. In round 2 each one reads the others and writes objections, which only count with an alternative. What converged becomes a decision. What diverged reaches the owner as a closed question, with each role's recommendation.
+    - Outputs: `docs/fundacao/visao-proposta.md`, with the seven vision sections, each written by the role that owns it; `docs/arquitetura/arquitetura.json`, validated by the hub in the ADR 0001 format; one ADR per structural decision.
+    - In an existing project, the architect draws the architecture that already exists and lists the deviations as backlog, without refactoring anything.
+    - Only the owner writes the vision. They edit the proposal in the Studio and approve it, and the hub copies the text to `VISION.md`.
+  - **Foundation gate.** `team.json` gets `fundacao: "exigir" | "avisar"`.
+    - With `exigir`, `init` of a `feature` or `enxame` demand refuses until the foundation is approved, and says why.
+    - `adopt` writes `exigir` in a new project and `avisar` in a project that already has code.
+    - Projects adopted before this version stay in `avisar`.
+  - **Architecture as law.** At integration, the hub checks the diff's new JS/TS imports (`import`, `export from`, `import()` and `require()` with a relative path) against the dependencies allowed in `arquitetura.json`, with everything else denied by default. Each violation goes back to the dev as a gap with `file:line`, the source module and the target module. Changing the JSON without an ADR in the same diff is also a gap.
+  - **Architecture lens with the architect.** In review, the architect role receives the Architecture section of the vision, the JSON and the ADRs, and covers what the check cannot reach.
+  - **Plan checked before the gate.** The new `agy-hub plano conferir <slug>` checks the plan against the architecture before the owner sees it. If the plan declares an ADR, the demand gets an `arquitetura` stage before build: the architect writes the ADR and the new JSON.
+
+### Changed
+- `docs/arquitetura/**` joins the always-protected paths. Outside the architect, rule `arquitetura-protegida` denies writes, including via shell.
+
+## [0.55.0] - 2026-12-14
+
+### Added
+- Stage 5, wave 1 — technical team:
+  - **Per-role identity with a hub-enforced limit.** Each persona (`plugin/agy-plugin/agents/sdlc-*.md` and the orchestrator) opens with six fixed sections: Profession and purpose, Artifact, Decides and vetoes, Limit, Bar, Handoff. The frontmatter declares `escreve:` and `nunca:` (globs). The policy denies file-tool writes outside that limit with rule `limite-do-papel`, on top of the existing guards (which win, including `plano-protegido`), and explains the limit to the agent. A format test enforces the six sections and the match between the written Limit and the frontmatter.
+  - **`produto`, `arquiteto` and `qualidade` roles.** They enter the hub, `team.json` (engine, model, MCP), doctor, the Team panel and the Studio from a single role source (`plugin/hub/lib/papeis.mjs`), with no scattered fixed lists. They have their own personas, `resultado.json` contracts in CONTRATO and deliver through the channel. Doctor warns when architect or quality use the same engine and model as the dev. They join no stage yet; that comes in the next waves.
+  - **ADR 0001 (Archify spike).** The architecture law will be a minimal own JSON in `docs/arquitetura/arquitetura.json` (modules, paths and allowed dependencies, deny by default). Archify v3.3.5 stays for drawing and as an optional checking engine for JS/TS.
+
+### Changed
+- The orchestrator only conducts: module boundary, domain and ADR decisions move to the architect (`codebase-design` and `domain-modeling` triggers leave its persona).
+- `docs/arquitetura/**` and ADRs are outside the dev, manager and document limits.
+
 ## [0.54.7] - 2026-12-13
 
 ### Fixed

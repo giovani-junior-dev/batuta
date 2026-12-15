@@ -10,9 +10,9 @@ import { mergear } from '../plugin/hub/lib/entrega.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=teste', '-c', 'user.email=teste@local', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 
-function ghFalso(dir, bare, mergeSha, sha) {
+function ghFalso(dir, bare, mergeSha, sha, { login = 'dono', dono = 'dono', perm = 'ADMIN', tipo = 'User' } = {}) {
   const gh = join(dir, 'gh.cjs');
-  writeFileSync(gh, `const cp=require('child_process');const a=process.argv.slice(2);if(a[0]==='--version')process.exit(0);if(a[0]==='pr'&&a[1]==='merge'&&a[2]==='--help'){console.log('--match-head-commit SHA');process.exit(0)}if(a[0]==='pr'&&a[1]==='view'&&a.includes('number,url,state,baseRefName')){console.log(JSON.stringify({number:7,url:'https://github.com/x/y/pull/7',state:'OPEN',baseRefName:'dev'}));process.exit(0)}if(a[0]==='pr'&&a[1]==='view'){console.log(JSON.stringify({mergeable:'MERGEABLE',headRefOid:${JSON.stringify(sha)}}));process.exit(0)}if(a[0]==='pr'&&a[1]==='merge'){cp.execFileSync('git',['update-ref','refs/heads/dev',${JSON.stringify(mergeSha)}],{cwd:${JSON.stringify(bare)}});process.exit(0)}process.exit(1)`);
+  writeFileSync(gh, `const cp=require('child_process');const a=process.argv.slice(2);require('fs').appendFileSync(${JSON.stringify(join(dir, 'gh.log'))},a.join(' ')+'\\n');if(a[0]==='--version')process.exit(0);if(a[0]==='api'&&a[1]==='user'){console.log(${JSON.stringify(login)});process.exit(0)}if(a[0]==='repo'&&a[1]==='view'){console.log(JSON.stringify({owner:{login:${JSON.stringify(dono)},type:${JSON.stringify(tipo)}},viewerPermission:${JSON.stringify(perm)}}));process.exit(0)}if(a[0]==='pr'&&a[1]==='merge'&&a[2]==='--help'){console.log('--match-head-commit SHA');process.exit(0)}if(a[0]==='pr'&&a[1]==='view'&&a.includes('number,url,state,baseRefName')){console.log(JSON.stringify({number:7,url:'https://github.com/x/y/pull/7',state:'OPEN',baseRefName:'dev'}));process.exit(0)}if(a[0]==='pr'&&a[1]==='view'){console.log(JSON.stringify({mergeable:'MERGEABLE',headRefOid:${JSON.stringify(sha)}}));process.exit(0)}if(a[0]==='pr'&&a[1]==='merge'){cp.execFileSync('git',['update-ref','refs/heads/dev',${JSON.stringify(mergeSha)}],{cwd:${JSON.stringify(bare)}});process.exit(0)}process.exit(1)`);
   return gh;
 }
 
@@ -25,7 +25,7 @@ test('traduzirErroGit reconhece erros de credencial e ignora outros erros', () =
 test('mergear traduz falha de credencial no push do GitHub', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-entrega-auth-'));
   const repo = join(dir, 'repo');
-  const bare = join(dir, 'github.com', 'origin.git'); mkdirSync(join(dir, 'github.com'), { recursive: true });
+  const bare = join(dir, 'github.com', 'dono', 'origin.git'); mkdirSync(join(dir, 'github.com', 'dono'), { recursive: true });
    execFileSync('git', ['init', '-q', '-b', 'dev', repo], { windowsHide: true });
   git(repo, 'config', 'user.name', 'teste'); git(repo, 'config', 'user.email', 'teste@local');
   writeFileSync(join(repo, 'base.txt'), 'base'); git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'base');
@@ -47,7 +47,7 @@ test('mergear traduz falha de credencial no push do GitHub', () => {
 test('mergear atualiza a base local após o merge no GitHub e avisa se estiver suja', () => {
   for (const suja of [false, true]) {
     const dir = mkdtempSync(join(tmpdir(), 'agy-entrega-base-'));
-    const repo = join(dir, 'repo'); const bare = join(dir, 'github.com', 'origin.git'); mkdirSync(join(dir, 'github.com'), { recursive: true });
+    const repo = join(dir, 'repo'); const bare = join(dir, 'github.com', 'dono', 'origin.git'); mkdirSync(join(dir, 'github.com', 'dono'), { recursive: true });
      execFileSync('git', ['init', '-q', '-b', 'dev', repo], { windowsHide: true });
     git(repo, 'config', 'user.name', 'teste'); git(repo, 'config', 'user.email', 'teste@local');
     writeFileSync(join(repo, 'base.txt'), 'base'); git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'base');
@@ -80,7 +80,7 @@ test('mergear atualiza a base local após o merge no GitHub e avisa se estiver s
 
 test('mergear atualiza a base local sem worktree aberto usando o refspec da branch remota', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-entrega-sem-wt-'));
-  const repo = join(dir, 'repo'); const bare = join(dir, 'github.com', 'origin.git'); mkdirSync(join(dir, 'github.com'), { recursive: true });
+  const repo = join(dir, 'repo'); const bare = join(dir, 'github.com', 'dono', 'origin.git'); mkdirSync(join(dir, 'github.com', 'dono'), { recursive: true });
   execFileSync('git', ['init', '-q', '-b', 'dev', repo], { windowsHide: true });
   git(repo, 'config', 'user.name', 'teste'); git(repo, 'config', 'user.email', 'teste@local');
   writeFileSync(join(repo, 'base.txt'), 'base'); git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'base');
@@ -105,4 +105,62 @@ test('freios.js implementa confirmação em dois cliques e textos em pt/en/es', 
   const js = readFileSync(new URL('../plugin/estudio/public/mod/freios.js', import.meta.url), 'utf8');
   assert.doesNotMatch(js, /confirm\(/);
   for (const chave of ['freios.confirmar', 'freios.entregando']) assert.equal((js.match(new RegExp(`'${chave.replace('.', '\\.')}':`, 'g')) || []).length, 3, chave);
+});
+
+// F39: o remoto precisa ser do usuário do gh; senão a entrega cai no merge local, sem push nem PR.
+function cenarioRemoto(opcoes) {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-f39-'));
+  const repo = join(dir, 'repo'); const bare = join(dir, 'github.com', 'sindresorhus', 'slugify.git'); mkdirSync(join(dir, 'github.com', 'sindresorhus'), { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'dev', repo], { windowsHide: true });
+  git(repo, 'config', 'user.name', 'teste'); git(repo, 'config', 'user.email', 'teste@local');
+  writeFileSync(join(repo, 'base.txt'), 'base'); git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'base');
+  git(repo, 'checkout', '-q', '-b', 'feat/x'); writeFileSync(join(repo, 'feature.txt'), 'feature'); git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'feature');
+  const sha = git(repo, 'rev-parse', 'HEAD');
+  execFileSync('git', ['init', '-q', '--bare', bare], { windowsHide: true }); git(repo, 'push', '-q', bare, 'dev');
+  git(repo, 'remote', 'add', 'origin', bare); git(repo, 'config', 'remote.origin.pushurl', bare);
+  const gh = ghFalso(dir, bare, sha, sha, opcoes);
+  return { dir, repo, bare, sha, gh };
+}
+const chamadasGh = (dir) => { try { return readFileSync(join(dir, 'gh.log'), 'utf8'); } catch { return ''; } };
+
+test('F39: origin de terceiros (sem escrita) cai no merge local, sem push nem PR, com aviso', () => {
+  const { dir, repo, bare, sha, gh } = cenarioRemoto({ login: 'dono', dono: 'sindresorhus', perm: 'READ' });
+  process.env.AGY_SDLC_GH_BIN = `${process.execPath}|${gh}`;
+  let r;
+  try { r = mergear(repo, { branch: 'feat/x', slug: 'x' }, 'dev', sha); } finally { delete process.env.AGY_SDLC_GH_BIN; }
+  assert.equal(r.via, 'local'); assert.equal(r.pr, null);
+  assert.match(r.aviso_remoto, /sem push nem PR.*sindresorhus\/slugify.*READ/);
+  assert.doesNotMatch(chamadasGh(dir), /pr create|pr merge /);
+  assert.equal(git(bare, 'branch', '--list', 'feat/x'), '', 'nada foi empurrado');
+});
+
+test('F39: escrita em repositório de outro usuário só passa com remoto_permitido no team.json', () => {
+  for (const [team, esperado] of [[null, 'local'], [{ entrega: { remoto_permitido: 'outro/slugify' } }, 'local'], [{ entrega: { remoto_permitido: 'Sindresorhus/Slugify' } }, 'github']]) {
+    const { dir, repo, sha, gh } = cenarioRemoto({ login: 'dono', dono: 'sindresorhus', perm: 'WRITE' });
+    process.env.AGY_SDLC_GH_BIN = `${process.execPath}|${gh}`;
+    try {
+      const r = mergear(repo, { branch: 'feat/x', slug: 'x' }, 'dev', sha, team);
+      assert.equal(r.via, esperado, JSON.stringify(team));
+      if (esperado === 'local') assert.doesNotMatch(chamadasGh(dir), /pr create/);
+    } catch (e) {
+      if (esperado === 'local') throw e; // o merge no GitHub falso pode falhar depois da conferência; o que importa é ter passado dela
+      assert.match(chamadasGh(dir), /repo view/);
+    } finally { delete process.env.AGY_SDLC_GH_BIN; }
+  }
+});
+
+test('F39: sem como conferir (gh api falha) a entrega é local; dono do remoto liberado segue no GitHub', async () => {
+  const { conferirRemoto, repoDoRemoto } = await import('../plugin/hub/lib/entrega.mjs');
+  assert.equal(repoDoRemoto('git@github.com:a/b.git'), 'a/b');
+  assert.equal(repoDoRemoto('https://github.com/a/b'), 'a/b');
+  assert.equal(repoDoRemoto('https://github.com/a/b.git/'), 'a/b');
+  assert.equal(repoDoRemoto('https://gitlab.com/a/b'), null);
+  const sem = cenarioRemoto({});
+  process.env.AGY_SDLC_GH_BIN = `${process.execPath}|${join(sem.dir, 'nao-existe.cjs')}`;
+  try { const r = conferirRemoto(sem.repo); assert.equal(r.ok, false); assert.match(r.motivo, /não consegui conferir/); } finally { delete process.env.AGY_SDLC_GH_BIN; }
+  for (const [opc, ok] of [[{ login: 'dono', dono: 'Dono', perm: 'ADMIN' }, true], [{ login: 'dono', dono: 'acme', perm: 'WRITE', tipo: 'Organization' }, true], [{ login: 'dono', dono: 'acme', perm: 'WRITE' }, false], [{ login: 'dono', dono: 'dono', perm: 'READ' }, false]]) {
+    const c = cenarioRemoto(opc);
+    process.env.AGY_SDLC_GH_BIN = `${process.execPath}|${c.gh}`;
+    try { assert.equal(conferirRemoto(c.repo).ok, ok, JSON.stringify(opc)); } finally { delete process.env.AGY_SDLC_GH_BIN; }
+  }
 });

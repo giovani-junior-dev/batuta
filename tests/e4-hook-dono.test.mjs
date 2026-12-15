@@ -10,7 +10,7 @@ const H = `node ${HUB.replace(/\\/g, '/')}`;
 
 // Entradas do dono, cada uma com o jeito simples e as manhas de shell. Todas têm de ser negadas.
 const BASES = [
-  'entregar x --confirmado', 'retomar x --dono', 'retomar', 'autonomia --modo manual', 'conta-e2e --seed "npm run seed"',
+  'entregar x --confirmado', 'retomar x --dono', 'retomar x --refazer-revisao', 'retomar', 'autonomia --modo manual', 'conta-e2e --seed "npm run seed"',
   'conta-e2e --usuario-env A --senha-env B', 'conta-e2e --remover', 'intent --aprovar x', 'freios --limites {}', 'batedor --rodar',
 ];
 const manhas = (b) => {

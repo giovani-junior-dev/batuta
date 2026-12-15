@@ -203,7 +203,7 @@ test('policy: nenhum papel escreve no plano.html (ferramenta de arquivo nem shel
     const d = decidir(pedido({ name: 'write_file', kind: 'edit', locations: [{ path: arq }], rawInput: { Path: arq } }), ctx(papel));
     assert.equal(d.decisao, 'negar', papel); assert.equal(d.regra, 'plano-protegido', papel);
   }
-  assert.equal(decidir(pedido({ name: 'write_file', kind: 'edit', locations: [{ path: arq.replace('plano.html', 'plano.md') }] }), ctx('dev')).decisao, 'permitir');
+  assert.equal(decidir(pedido({ name: 'write_file', kind: 'edit', locations: [{ path: join(raiz, 'docs', 'outro.md') }] }), ctx('dev')).decisao, 'permitir'); // E5/T1: docs/planos/** é nunca: do dev
   assert.equal(decidir(pedido({ name: 'read_file', kind: 'read', locations: [{ path: arq }] }), ctx('dev')).decisao, 'permitir');
   const sh = (c) => decidir(pedido({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: c } }), ctx('dev'));
   assert.equal(sh('echo x > docs/planos/x/plano.html').regra, 'plano-protegido');

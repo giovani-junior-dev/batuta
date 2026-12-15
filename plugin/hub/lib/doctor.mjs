@@ -9,6 +9,7 @@ import { gravarJson, lerJson } from './util.mjs';
 import { lerTeam } from './pipeline.mjs';
 import { INFO_MOTORES, MOTORES_ADAPTADOR, PAPEIS, execucaoDe, modeloDe, motorDe, motorReserva, opencodeBin } from './motores.mjs';
 import { binDoHarness } from './harness-tui.mjs';
+import { avisosDeQualidade } from './aceite.mjs';
 
 /** Flags que a TUI do hub usa em cada CLI (E4/E6): sem elas a sessão não fica presa à política do hub. */
 const FLAGS_TUI = { claude: ['--setting-sources', 'dontAsk', '--effort', '--settings'], codex: ['--dangerously-bypass-hook-trust', '--sandbox', '--ask-for-approval'] };
@@ -27,6 +28,19 @@ const roda = (cmd, args, timeout = 60000) => {
   const r = spawnSync(cmd, args, { encoding: 'utf8', timeout, shell: process.platform === 'win32', windowsHide: true });
   return { ok: r.status === 0, saida: `${r.stdout || ''}${r.stderr || ''}`.trim() };
 };
+
+/**
+ * P5: arquiteto e qualidade no mesmo motor e modelo do dev tendem a concordar com ele. Só avisa (item não obrigatório).
+ * Um item por papel que repete o modelo do dev; nenhum item quando todos divergem.
+ */
+export function avisosDeModelo(team) {
+  const dev = modeloDe(team, 'dev');
+  return ['arquiteto', 'qualidade'].filter((p) => { const m = modeloDe(team, p); return m.motor === dev.motor && m.modelo === dev.modelo; }).map((p) => ({
+    nome: `${p}: mesmo modelo do dev`, ok: false, obrigatorio: false,
+    detalhe: `${p} e dev usam ${dev.motor} (${dev.modelo}): agentes do mesmo modelo tendem a concordar. Aviso, não bloqueia.`,
+    acao: `painel Time: escolha outro motor ou modelo para ${p}`,
+  }));
+}
 
 export function doctor({ fix = false } = {}) {
   const itens = [];
@@ -186,6 +200,8 @@ export function doctor({ fix = false } = {}) {
   // Reason Network (app padrão): daemon e MCP. Com a rede ausente só orienta; o login é do dono.
   itens.push(...conferirReason({ fix, team }));
   itens.push(...conferirSkills({ fix, team }));
+  itens.push(...avisosDeModelo(team));
+  itens.push(...avisosDeQualidade(team));
   const ok = itens.filter((i) => i.obrigatorio).every((i) => i.ok);
   return { ok, itens };
 }

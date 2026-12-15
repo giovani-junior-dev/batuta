@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { copyFileSync, existsSync, readdirSync } from 'node:fs';
 import { agora, anexarJsonl, gravarJson, lerJson, lerJsonl } from './util.mjs';
 import { normalizarModelos } from './motores.mjs';
+import { mcpPadrao } from './papeis.mjs';
 import { anexarAChecklist, gravarRevisao, novoEstado } from './rodadas.mjs';
 import { esquecer } from './sessoes.mjs';
 import { head } from './git.mjs';
@@ -14,6 +15,9 @@ import { alertarRepo } from './alertas.mjs';
 import { tipoDaFalha } from './ambiente.mjs';
 import { ehEscura } from './autonomia.mjs';
 import { limparVolta, marcarVolta, registrarResultado, seguirNaVolta, TESTE_GLOBS } from './rota.mjs';
+
+/** Vezes que o dev pode devolver o teste de aceite ao papel qualidade (reportar_bloqueio) antes de a demanda bloquear (E5/T7). */
+export const MAX_VOLTAS_ACEITE = 2;
 
 export const ADW = {
   feature: ['build', 'review', 'e2e', 'document', 'aprovar'],
@@ -64,7 +68,7 @@ export const TEAM_PADRAO = {
   // Dev só commita arquivo da lista da tarefa dele (specs/<slug>/tarefas/dev-N.md); o resto volta como gap. false desliga.
   barrar_arquivos_alheios: true,
   watchdog: { sem_evento_min: 8, cutucadas: 2, relancamentos: 2, max_min: 90 },
-  mcp: { tester: ['playwright'], dev: [], reviewer: [], document: [] },
+  mcp: mcpPadrao(),
   // e2e.navegador_visivel: o Playwright do tester abre com janela no desktop (Windows/macOS/Linux com tela); na VPS é ignorado.
   // Aceito: com um DISPLAY de Xvfb na VPS, o navegador abre na tela virtual (visível pelo noVNC). Sempre --isolated.
   e2e: { navegador_visivel: false },
@@ -173,6 +177,9 @@ const assinatura = (gaps) => JSON.stringify((gaps || []).map((g) => `${g.dono}|$
  */
 export function transicionar(repo, p, team, r) {
   const estagio = p.estagio;
+  // F17: o que a reprovação da revisão gastou, para `retomar --refazer-revisao` devolver sem gastar tentativa. Vale só até a próxima transição.
+  const antesRev = estagio === 'review' ? { tentativa_build: p.tentativa_build, tentativa_extra: p.tentativa_extra || 0, revisao_ao_dev: !!p.revisao_ao_dev, ultimos_gaps: p.ultimos_gaps ?? null } : null;
+  delete p.revisao_reprovada;
   if (p.adw === 'enxame' && !p.estagios.includes('build')) p.estagios = ADW.enxame; // mãe aberta antes de o build entrar na lista
   if (r.negacoes === undefined && r.run) {
     try {
@@ -185,7 +192,7 @@ export function transicionar(repo, p, team, r) {
   if (r.resultado === 'pass') { p.tentativas_ambiente = 0; delete p.infra; }
   else if (ehAmbiente(r)) { r.ambiente = true; if (r.resultado !== 'erro') p.tentativas_ambiente = (p.tentativas_ambiente || 0) + 1; } // erro de infra tem o contador próprio (p.infra.tentativas)
   p.historico.push({ estagio, tentativa: p.tentativa_build, resultado: r.resultado, motivo: r.motivo || '', inicio: r.inicio, fim: r.fim || agora(), run: r.run || null, ...(r.resultado === 'fail' ? { gaps_n: (r.gaps || []).length } : {}), ...(r.ambiente ? { ambiente: true } : {}), ...(r.commit_revisado ? { commit_revisado: r.commit_revisado } : {}), ...(r.motores?.length ? { motores: r.motores } : {}) });
-  evento(repo, { slug: p.slug, tipo: 'estagio', estagio, tentativa: p.tentativa_build, resultado: r.resultado, motivo: r.motivo || '', inicio: r.inicio, fim: r.fim || agora() });
+  evento(repo, { slug: p.slug, tipo: 'estagio', estagio, tentativa: p.tentativa_build, resultado: r.resultado, motivo: String(r.motivo || '').slice(0, 400), inicio: r.inicio, fim: r.fim || agora(), ...(r.resultado === 'fail' ? { gaps: (r.gaps || []).slice(0, 10).map((g) => ({ dono: g.dono, ...(g.arquivo ? { arquivo: g.arquivo } : {}), descricao: String(g.descricao || g.texto || '').slice(0, 300) })) } : {}) });
   registrarResultado(repo, p, team, estagio, r);
 
   const maxAmbiente = Number.isInteger(team.max_tentativas_ambiente) ? team.max_tentativas_ambiente : 5;
@@ -238,10 +245,16 @@ export function transicionar(repo, p, team, r) {
     if (estagio !== 'build') p.ultimos_gaps = null;
     if (estagio === 'build') { p.gaps_pendentes = []; if (r.verify_ok) p.verify_ok = r.verify_ok; else delete p.verify_ok; }
     if (p.estado !== 'bloqueado') delete p.motivo;
-  } else if (estagio === 'reproduzir' && r.resultado === 'fail') {
+  } else if ((estagio === 'reproduzir' || estagio === 'aceite') && r.resultado === 'fail') {
     // F7: sem a prova do hub o dev refaz a reprodução; não gasta tentativa de build (o estágio conta as suas e bloqueia na 3ª).
-    p.estagio = 'reproduzir'; p.estado = 'rodando';
+    // E5/T7: o mesmo para o aceite, que volta ao papel qualidade (o estágio conta as rodadas).
+    p.estagio = estagio; p.estado = 'rodando';
     delete p.motivo;
+  } else if (r.voltar_aceite && p.estagios.includes('aceite')) {
+    // E5/T7: o dev contestou o teste de aceite (reportar_bloqueio): a correção é do papel qualidade, não do dev. Não gasta tentativa de build.
+    p.voltas_aceite = (p.voltas_aceite || 0) + 1;
+    if (p.voltas_aceite > MAX_VOLTAS_ACEITE) { p.estado = 'bloqueado'; p.motivo = `o dev contestou o teste de aceite ${p.voltas_aceite} vezes: ${r.motivo}`; }
+    else { p.estagio = 'aceite'; p.estado = 'rodando'; p.gaps_aceite = (r.gaps || []).map((g) => ({ ...g })); delete p.motivo; }
   } else if (r.ambiente) {
     if (r.resultado === 'fail') {
       p.estagio = 'build'; p.estado = 'rodando';
@@ -299,6 +312,7 @@ export function transicionar(repo, p, team, r) {
     }
   }
   if (r.resultado === 'fail' && p.estagio === 'build' && estagio !== 'build') marcarVolta(p, estagio);
+  if (antesRev && r.resultado === 'fail' && p.estagio === 'build' && p.estado === 'rodando' && r.commit_revisado) p.revisao_reprovada = { ...antesRev, commit: r.commit_revisado, run: r.run || null };
   if (p.estado !== 'rodando' && p.estado !== 'aguardando_aprovacao') evento(repo, { slug: p.slug, tipo: 'estado', estado: p.estado, motivo: p.motivo || '', ...(r.pedido_conta ? { pedido_conta: true } : {}) });
   salvar(repo, p);
   return p;
@@ -309,6 +323,7 @@ function abrirProximaFase(repo, p, team, plano, fase) {
   const ns = plano.fases.map((f) => f.n);
   const proxima = ns[ns.indexOf(fase) + 1];
   fecharFase(p, fase, proxima);
+  if (p.estagios.includes('aceite')) { p.estagio = 'aceite'; delete p.gaps_aceite; p.voltas_aceite = 0; } // E5/T7: a story nova tem o aceite dela antes do build
   limparVolta(p);
   try { p.commit_fase = head(join(raizWorktrees(repo, team), p.slug, 'integracao')); } catch { delete p.commit_fase; }
   for (const [de, para] of [[`revisao.json`, `revisao-fase-${fase}.json`], [`rubrica-revisao.md`, `rubrica-revisao-fase-${fase}.md`]]) {

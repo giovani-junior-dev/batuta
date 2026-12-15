@@ -240,5 +240,5 @@ test('plano caminho exige adoção e slug válido', () => {
   assert.match(invalido.stdout, /slug inválido/);
   const desconhecido = spawnSync(process.execPath, [HUB, 'plano', 'desconhecido', 'x'], { cwd: repo, encoding: 'utf8', windowsHide: true });
   assert.equal(desconhecido.status, 1);
-  assert.match(desconhecido.stdout, /use: plano caminho\|gerar <slug>/);
+  assert.match(desconhecido.stdout, /use: plano caminho\|gerar\|conferir\|stories <slug>/);
 });

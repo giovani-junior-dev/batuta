@@ -26,6 +26,7 @@ import { criarLaco } from './laco-casca.mjs';
 import { metricas } from '../hub/lib/metricas.mjs';
 import { criarIntentRascunho } from '../hub/lib/gatilhos.mjs';
 import { ARQ_SERVIDOR_OC, INFO_MOTORES, MODELOS_CONHECIDOS, MOTORES, MOTORES_ADAPTADOR, NIVEIS, NIVEIS_ORQ, PAPEIS, ajustarEsforco, envOpencodeTime, motorDe, niveisAgy, normalizarModelos, opencodeBin, separarSufixoAgy, tetoDoMotor } from '../hub/lib/motores.mjs';
+import { PAPEIS_MCP } from '../hub/lib/papeis.mjs';
 import { configEnxame } from '../hub/lib/enxame.mjs';
 import { maxAgentes } from '../hub/lib/vagas.mjs';
 import { configAutonomia, MODOS_AUTONOMIA, validarAutonomia } from '../hub/lib/autonomia.mjs';
@@ -36,6 +37,7 @@ import { textoAlerta } from '../hub/lib/alertas.mjs';
 import { comEstado } from '../hub/lib/resumo-estado.mjs';
 import * as despertador from '../hub/lib/despertador.mjs';
 import { criarOrqEstado, naCaixa as estaNaCaixa } from './orq-estado.mjs';
+import { arquivoDaSessao, criarRetomadaApi, fimDoArquivo } from './orq-api-erro.mjs';
 import { raizWorktrees } from '../hub/lib/worktrees.mjs';
 import { confiarPasta } from '../hub/lib/worker-tui.mjs';
 import { HARNESS_TUI, argsSeguros, binDoHarness, envDoHarness, lerReabrir, ponteValida, raizTui } from '../hub/lib/harness-tui.mjs';
@@ -749,11 +751,22 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       for (const d of desistir) avisarOrq(`o despertador não conseguiu acordar o orquestrador (${e.message}): ${d.nota}`, 'erro');
     });
   }
+  // F22: turno que morreu com "API Error: ..." (conexão caiu no meio da resposta) deixa a conversa parada e nada a acordava:
+  // uma retomada por erro, com teto por hora (orq-api-erro.mjs). Só no Claude vivo, sem o dono digitando nem pergunta na tela.
+  let retomandoApi = false;
+  const retomadaApi = criarRetomadaApi({
+    lerFim: () => { if (!orqEstado.vivo()) return null; const arq = arquivoDaSessao(lerRegOrq().sessionId); return arq ? fimDoArquivo(arq) : null; },
+    enviar: (texto) => acordarOrq(texto),
+    recusa: () => recusaAcordar() || (orqEstado.estado().paradoPeloDono ? 'dono' : null),
+    registrar: (o) => { try { appendFileSync(join(repo, '.agy-sdlc', 'eventos.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n'); } catch { /* sem eventos */ } },
+    avisar: (texto) => avisarOrq(texto, 'erro'),
+  });
   // Modo ausente parado: o Estúdio acorda o orquestrador (ele não tem relógio). Ver deveAcordar em ausente.mjs:
   // hora marcada (--retomar-em), projeto que andou, ou nova tentativa a cada 30 min enquanto houver pendência.
   let retomandoInfra = false;
   if (!modoTeste()) setInterval(() => { // modo de teste (G5/N1) só lê: sem despertador, retomada de infra nem de modo ausente
     try { tocarDespertador(); } catch { /* arquivo em uso: no próximo minuto */ }
+    if (!retomandoApi) { retomandoApi = true; retomadaApi.tocar().catch(() => {}).finally(() => { retomandoApi = false; }); }
     // Demanda concluída cujo código já entrou na base por fora: o hub registra (ja_na_base) e ela sai das listas.
     try { registrarJaNaBase(repo); } catch { /* git ocupado: no próximo minuto */ }
     try {
@@ -961,7 +974,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         const cfgReason = configReason({ team: lerTeam(repo) });
         const er = estadoReason({ config: cfgReason });
         const padrao = [{ nome: 'reason-network', titulo: 'Reason Network', instalado: er.mcp, daemon: er.daemon, ...(er.mcp && er.daemon ? {} : { instrucoes: instrucoesReason(cfgReason) }) }];
-        return json(res, 200, { ...r, papeis: lerTeam(repo).mcp || {}, saude, padrao });
+        return json(res, 200, { ...r, papeis: lerTeam(repo).mcp || {}, papeisMcp: PAPEIS_MCP, saude, padrao });
       }
       if (url.pathname === '/api/mcps/papeis' && req.method === 'POST') {
         const b = await lerCorpo(req);

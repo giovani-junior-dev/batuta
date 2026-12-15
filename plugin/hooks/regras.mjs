@@ -69,5 +69,5 @@ const linhaAusente = aus && !aus.parado
 const linhaPlano = confirmado && !aus && lerJson(join(raiz, '.agy-sdlc', 'team.json'), {})?.autonomia !== 'manual'
   ? `\nAUTONOMIA DO PLANO: SPEC com Status approved é autorização do dono para o plano inteiro. Conduza os estágios, entregue na base com node "${hub}" entregar <slug> (nunca main/master) e siga para a próxima SPEC aprovada, sem perguntar se pode prosseguir. Código já integrado por fora numa branch ou PR: node "${hub}" entregar <slug> --fora <ref> --motivo "..." (já na base, o hub registra sozinho). Escale só pela lista fechada, numa mensagem consolidada, e rode node "${hub}" autonomia --parar --motivo "...".`
   : '';
-const ctx = `${regras}\nHub do agy-sdlc: node "${hub}" <cmd> (status, init, stage, approve, reject, retomar, entregar, autonomia, ausente, presente, estudio, painel, cronograma, doctor).\nProjeto adotado: ${raiz}\n${linhaEstudio}${linhaAusente}${linhaPlano}`;
+const ctx = `${regras}\nHub do agy-sdlc: node "${hub}" <cmd> (status, init, stage, approve, reject, retomar, entregar, autonomia, ausente, presente, estudio, painel, cronograma, memoria, doctor).\nProjeto adotado: ${raiz}\n${linhaEstudio}${linhaAusente}${linhaPlano}`;
 process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctx } }));

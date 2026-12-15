@@ -1578,7 +1578,6 @@
     document.querySelectorAll('.so-http').forEach((e) => { e.hidden = !http; });
     appsPrevia();
   });
-  const PAPEIS_APPS = ['dev', 'reviewer', 'tester', 'document'];
   async function appsCarregar(comSaude = false) {
     const st = $('#apps-status'); st.textContent = t(comSaude ? 'apps.verificando' : 'time.carregando');
     let r; try { r = await api(`api/mcps${comSaude ? '?saude=1' : ''}`); } catch (e) { st.textContent = e.message; return; }
@@ -1599,7 +1598,7 @@
       }
       if (precisaLogin.length) pendLogin.push({ nome: m.nome, motores: precisaLogin });
       const pap = el('td'); const caixa = el('div', 'apps-papeis');
-      for (const p of PAPEIS_APPS) {
+      for (const p of r.papeisMcp || []) {
         const lb = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.value = p;
         cb.checked = (r.papeis?.[p] || []).includes(m.nome);
         cb.onchange = async () => {

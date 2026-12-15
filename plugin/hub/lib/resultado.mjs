@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { lerJson } from './util.mjs';
 import { mascarar } from './mascarar.mjs';
+import { PAPEIS_TECNICOS } from './papeis.mjs';
 
 // Ids do plano que o reviewer tem de responder num run. Ficam em <repo>/.agy-sdlc/ids-plano/<run>.json, fora da pasta do run:
 // o reviewer escreve no run e não pode apagar a exigência (G6).
@@ -42,6 +43,27 @@ export function idsPlanoDoRun(runDir) {
   } catch { return []; }
 }
 
+const ehLista = (v) => Array.isArray(v);
+/** Contrato dos papéis de decisão (produto, arquiteto, qualidade) num resultado ok: motivo da recusa ou null. */
+function recusaTecnica(papel, r) {
+  if (!ehLista(r.arquivos) || r.arquivos.some((a) => typeof a !== 'string')) return 'campo arquivos ausente ou invalido (lista de caminhos; [] se so leu)';
+  if (r.veredito !== undefined && !['aprovado', 'reprovado'].includes(r.veredito)) return 'campo veredito invalido';
+  if (r.veredito === 'reprovado' && !(ehLista(r.gaps) && r.gaps.length)) return 'veredito reprovado exige gaps';
+  if (r.gaps !== undefined && !ehLista(r.gaps)) return 'campo gaps deve ser uma lista';
+  if (papel === 'produto' && r.stories !== undefined) {
+    if (!ehLista(r.stories)) return 'campo stories deve ser uma lista';
+    for (const [i, s] of r.stories.entries()) {
+      const id = s && typeof s === 'object' && s.id ? String(s.id) : `#${i + 1}`;
+      const aceite = s && typeof s === 'object' ? s.aceite : null;
+      if (!ehLista(aceite) || !aceite.length || aceite.some((a) => !a || typeof a !== 'object' || !String(a.id ?? '').trim() || !String(a.criterio ?? '').trim())) return `story ${id} sem criterio verificavel (aceite com id e criterio)`;
+      if (aceite.some((a) => a.prova !== undefined && !['teste', 'tela'].includes(a.prova))) return `story ${id}: prova do aceite deve ser teste ou tela`;
+    }
+  }
+  if (papel === 'arquiteto' && r.adrs !== undefined && (!ehLista(r.adrs) || r.adrs.some((a) => typeof a !== 'string'))) return 'campo adrs deve ser uma lista de caminhos';
+  if (papel === 'qualidade' && r.testes !== undefined && (!r.testes || typeof r.testes !== 'object' || ehLista(r.testes) || typeof r.testes.comando !== 'string' || !r.testes.comando.trim())) return 'campo testes deve trazer o comando da suite de aceite';
+  return null;
+}
+
 /** O objeto tem o formato mínimo do papel? { ok, motivo?, resultado? }. opts.idsPlano: o reviewer responde um item por id. */
 export function validarObjeto(r, papel, opts = {}) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return { ok: false, motivo: 'resultado.json nao e objeto' };
@@ -61,6 +83,10 @@ export function validarObjeto(r, papel, opts = {}) {
   }
   // Rodada de correção (F4): o dev responde por item em `itens`; é opcional e só precisa ser lista.
   if (papel === 'dev' && r.itens !== undefined && !Array.isArray(r.itens)) return { ok: false, motivo: 'campo itens deve ser uma lista' };
+  if (PAPEIS_TECNICOS.includes(papel) && r.status === 'ok') {
+    const motivo = recusaTecnica(papel, r);
+    if (motivo) return { ok: false, motivo };
+  }
   if (papel === 'batedor' && r.status === 'ok' && !Array.isArray(r.achados)) return { ok: false, motivo: 'campo achados ausente ou invalido' };
   return { ok: true, resultado: r };
 }

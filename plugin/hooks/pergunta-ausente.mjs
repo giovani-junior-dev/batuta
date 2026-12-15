@@ -1,5 +1,6 @@
-// PreToolUse (AskUserQuestion): com o dono ausente, o orquestrador do Estúdio não espera resposta.
-// A pergunta é negada com a instrução de decidir sozinho pelo caminho seguro e registrar.
+// PreToolUse (AskUserQuestion), só no orquestrador do Estúdio (AGY_SDLC_DENTRO_ESTUDIO=1, projeto adotado): a ferramenta é
+// sempre negada. Dono ausente: decidir sozinho pelo caminho seguro e registrar. Dono presente: perguntar no texto da resposta.
+// O evento pergunta_orquestrador e o alerta pergunta_dono continuam.
 import { lerEntrada, raizAdotada } from './comum.mjs';
 import { versionado } from '../hub/lib/confiados.mjs';
 import { lerAusente } from '../hub/lib/ausente.mjs';
@@ -25,7 +26,10 @@ if (!id || !lerJsonl(arqEv).some((e) => e.tipo === 'pergunta_orquestrador' && e.
 }
 // ausente.json versionado veio pelo repositório: não vale nesta máquina.
 const a = versionado(raiz, '.agy-sdlc/ausente.json') ? null : lerAusente(raiz);
-if (!a || a.parado) process.exit(0);
-
-const motivo = `[agy-sdlc] O dono está ausente desde ${a.desde} e não vai responder. Decida você pelo caminho mais seguro e reversível, registre a decisão (o que, por quê, alternativas) em docs/decisions.md e siga. Se a decisão for perigosa ou irreversível, não decida: rode "ausente --parar --motivo ..." no hub, mande uma PushNotification e pare.`;
+// Dono ausente: não há quem responda, o orquestrador decide. Dono presente: o AskUserQuestion prende a TUI do card (o texto que
+// o dono digita se perde no diálogo e a sessão para), então a pergunta vai no texto da resposta.
+const ausente = a && !a.parado;
+const motivo = ausente
+  ? `[agy-sdlc] O dono está ausente desde ${a.desde} e não vai responder. Decida você pelo caminho mais seguro e reversível, registre a decisão (o que, por quê, alternativas) em docs/decisions.md e siga. Se a decisão for perigosa ou irreversível, não decida: rode "ausente --parar --motivo ..." no hub, mande uma PushNotification e pare.`
+  : '[agy-sdlc] Não use AskUserQuestion: o diálogo prende o terminal do Estúdio e a resposta do dono se perde. Escreva a pergunta no texto da resposta, com as opções numeradas e a sua recomendação, e pare o turno. O dono responde no card. (A pergunta já foi registrada e o dono foi avisado.)';
 process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: motivo } }));

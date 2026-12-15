@@ -11,6 +11,7 @@ import { exigirDono } from './dono-sessao.mjs';
 import { foraDaBranch, git, head } from './git.mjs';
 import { raizWorktrees } from './worktrees.mjs';
 import { fasesDe } from './enxame.mjs';
+import { gravarRevisao, lerRevisao } from './rodadas.mjs';
 
 const erro = (codigo, msg, extra = {}) => Object.assign(new Error(msg), { codigo, ...extra });
 
@@ -119,4 +120,43 @@ export function retomarDemanda(repo, slug, { maisTentativas = 0, motivo = '', do
   if (!vivo) fecharSessoes(repo, slug); // órfãs não contam horas
   evento(repo, { slug, tipo: 'retomado', de: anterior, estagio: p.estagio, motivo: motivo || '', ...(auto ? { auto: true, retomadas_auto: p.retomadas_auto } : {}) });
   return { slug, estado: p.estado, estagio: p.estagio, ...(absorvida ? { base_absorvida: absorvida } : {}) };
+}
+
+/**
+ * F17: `retomar <slug> --refazer-revisao`, só o dono. A revisão reprovou por defeito do hub (não do código) e a demanda ficou
+ * em `build` com os gaps dela pendentes. Em vez de mandar os gaps aos devs, descarta os gaps daquela revisão (evento
+ * `gaps_descartados`, com o motivo) e devolve a demanda ao `review`, sem gastar tentativa de build.
+ * Só vale logo depois da reprovação (nenhum estágio andou desde ela) e com o commit da integração igual ao que foi revisado.
+ * Erro com `codigo`: 'estado', 'ocupada' (há processo do hub na demanda) ou 'commit' (a integração mudou desde a revisão).
+ */
+export function refazerRevisao(repo, slug, { motivo = '' } = {}) {
+  exigirDono('`retomar --refazer-revisao` (descartar os gaps da revisão e repeti-la)');
+  const p = lerPipeline(repo, slug);
+  const r = p.revisao_reprovada;
+  if (p.estagio !== 'build' || p.estado !== 'rodando' || !r) throw erro('estado', `"${slug}" não está em build logo depois de uma reprovação de review (estágio ${p.estagio}, ${p.estado}): só esta situação aceita --refazer-revisao`);
+  if (lerTrava(join(repo, 'specs', slug, '.lock'))?.vivo) throw erro('ocupada', `"${slug}" tem um processo do hub rodando agora: espere ou use "parar"`);
+  const wt = join(raizWorktrees(repo), slug, 'integracao');
+  const agoraHead = existsSync(wt) ? head(wt) : null;
+  if (!agoraHead || agoraHead !== r.commit) throw erro('commit', `o commit da integração mudou desde a revisão (revisado ${String(r.commit).slice(0, 10)}, agora ${agoraHead ? agoraHead.slice(0, 10) : 'sem integração'}): os gaps valem, deixe os devs corrigirem`);
+  const descartados = (p.gaps_pendentes || []).filter((g) => g.origem === 'review');
+  // A tentativa de build que a reprovação gastou volta.
+  p.tentativa_build = r.tentativa_build;
+  if (r.tentativa_extra) p.tentativa_extra = r.tentativa_extra; else delete p.tentativa_extra;
+  if (r.revisao_ao_dev) p.revisao_ao_dev = true; else delete p.revisao_ao_dev;
+  p.ultimos_gaps = r.ultimos_gaps ?? null;
+  // A checklist volta ao que era antes daquela rodada; a próxima revisão é completa (sem delta), conferindo o que já estava aberto.
+  const rev = lerRevisao(repo, slug);
+  if (rev.rodada > 0) {
+    rev.checklist = rev.checklist.filter((k) => k.rodada_aberta !== rev.rodada).map((k) => (k.rodada_fechada === rev.rodada ? { ...k, estado: 'aberto', rodada_fechada: null } : k));
+    rev.rodada -= 1; rev.commit_revisado = null; rev.rubrica = null;
+    gravarRevisao(repo, slug, rev);
+  }
+  p.gaps_pendentes = (p.gaps_pendentes || []).filter((g) => g.origem !== 'review');
+  p.estagio = 'review'; p.estado = 'rodando';
+  delete p.revisao_reprovada; delete p.motivo;
+  p.atualizado = agora();
+  writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
+  evento(repo, { slug, tipo: 'gaps_descartados', estagio: 'review', motivo: motivo || '', commit: r.commit, run: r.run, n: descartados.length, gaps: descartados.slice(0, 20).map((g) => ({ dono: g.dono, descricao: String(g.descricao || '').slice(0, 300) })) });
+  evento(repo, { slug, tipo: 'retomado', de: 'build', estagio: 'review', motivo: motivo || '', refazer_revisao: true });
+  return { slug, estado: p.estado, estagio: p.estagio, gaps_descartados: descartados.length, tentativa_build: p.tentativa_build };
 }
