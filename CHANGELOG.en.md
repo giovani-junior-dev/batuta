@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.58.9] - 2026-12-15
+
+### Fixed
+- **The consecutive-blocks brake counts only the demand's own problems.** Blocks caused by engine quota, infrastructure, environment or an agent that died without a result no longer count. A demand that is resumed, or starts a stage again, leaves the sequence. The limit is now configurable in `team.json` as `freios.bloqueios_seguidos` (the default stays 3).
+- **A TUI is no longer reported as closed by mistake on Windows.** With several TUIs open, the terminal sometimes announced its end with no exit code (node-pty's "AttachConsole failed") while the agent kept working. Now the Estúdio checks the process: if it is still alive, the terminal stays open until the process really exits.
+
 ## [0.58.8] - 2026-12-15
 
 ### Fixed

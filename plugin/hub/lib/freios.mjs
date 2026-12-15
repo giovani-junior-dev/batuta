@@ -463,14 +463,33 @@ export function bloqueiosSeguidos(repo) { return slugsBloqueados(repo).length; }
 export const arqBloqueiosAviso = (repo) => join(repo, '.agy-sdlc', 'bloqueios-aviso.json');
 export const lerBloqueiosAviso = (repo) => { try { return lerJson(arqBloqueiosAviso(repo), null); } catch { return null; } };
 
-/** As demandas da sequência de bloqueios seguidos (mais antiga primeiro). Pedido de conta de teste (E1) não conta. */
+/**
+ * M2: bloqueio que não é da demanda (cota do motor, infraestrutura, ambiente, agente que caiu sem resultado). Não entra no
+ * freio: a cota volta e a infra se recupera sem o código da demanda mudar.
+ */
+export function bloqueioDeInfra(e) {
+  if (e?.infra === true) return true;
+  const m = String(e?.motivo || '');
+  return /^(erro de infraestrutura|infra esgotada|ambiente:)/i.test(m) || /\b(cota|quota|infra_esgotad[ao]|nao_retomou|sem_resultado)\b/i.test(m);
+}
+
+/** Quantas demandas seguidas bloqueadas disparam o freio: team.json → freios.bloqueios_seguidos (padrão BLOQUEIOS_PAUSA). */
+export function limiteBloqueios(team) {
+  const n = Number(team?.freios?.bloqueios_seguidos);
+  return Number.isInteger(n) && n >= 1 ? n : BLOQUEIOS_PAUSA;
+}
+
+/**
+ * As demandas da sequência de bloqueios seguidos (mais antiga primeiro). Pedido de conta de teste (E1) e bloqueio de
+ * infra ou cota (M2) não contam. Demanda retomada, ou que começou um estágio de novo, sai da sequência (M2).
+ */
 export function slugsBloqueados(repo) {
   const ev = lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl'));
   const desde = ev.map((e) => e.tipo).lastIndexOf('freios_retomado') + 1;
   const ultimo = new Map(); // slug → ruim?
   for (const e of ev.slice(desde)) {
     if (!e.slug) continue;
-    if (e.tipo === 'estado' && ['bloqueado', 'esgotado'].includes(e.estado)) { ultimo.delete(e.slug); ultimo.set(e.slug, !e.pedido_conta); } else if (e.tipo === 'entregue' || (e.tipo === 'estado' && e.estado === 'concluido') || (e.tipo === 'estagio' && e.estagio === 'aprovar' && e.resultado === 'pass')) { ultimo.delete(e.slug); ultimo.set(e.slug, false); }
+    if (e.tipo === 'estado' && ['bloqueado', 'esgotado'].includes(e.estado)) { ultimo.delete(e.slug); if (!bloqueioDeInfra(e)) ultimo.set(e.slug, !e.pedido_conta); } else if (e.tipo === 'retomado' || e.tipo === 'estagio_inicio') { ultimo.delete(e.slug); } else if (e.tipo === 'entregue' || (e.tipo === 'estado' && e.estado === 'concluido') || (e.tipo === 'estagio' && e.estagio === 'aprovar' && e.resultado === 'pass')) { ultimo.delete(e.slug); ultimo.set(e.slug, false); }
   }
   const lista = [];
   for (const [slug, ruim] of [...ultimo.entries()].reverse()) { if (!ruim) break; lista.unshift(slug); }
@@ -485,9 +504,10 @@ export function slugsBloqueados(repo) {
 export function conferirBloqueios(repo, agora = Date.now()) {
   const slugs = slugsBloqueados(repo);
   const n = slugs.length;
-  if (n < BLOQUEIOS_PAUSA) return false;
-  let modo = 'aviso';
-  try { if (lerTeam(repo).freios?.bloqueios === 'pausa') modo = 'pausa'; } catch { /* team.json ilegível: o padrão */ }
+  let team = null;
+  try { team = lerTeam(repo); } catch { /* team.json ilegível: o padrão */ }
+  if (n < limiteBloqueios(team)) return false;
+  const modo = team?.freios?.bloqueios === 'pausa' ? 'pausa' : 'aviso';
   if (modo === 'pausa') return pausar(repo, { tipo: 'bloqueios', motivo: `${n} demandas seguidas bloqueadas ou esgotadas: só o dono retoma (agy-hub retomar)` }, agora);
   const assinatura = slugs.join(',');
   if (lerBloqueiosAviso(repo)?.assinatura === assinatura) return false;

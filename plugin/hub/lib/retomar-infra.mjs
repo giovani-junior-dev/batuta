@@ -89,7 +89,7 @@ export async function retomarInfra(repo, slug, opts = {}) {
           p.motivo = `infra esgotada: ambiente não voltou depois de ${cfg.max_sondas} sondas: ${p.infra.motivo || 'falha de ambiente'}`;
           p.atualizado = new Date(agora).toISOString();
           gravarPipeline(repo, atual, p);
-          evento(repo, { slug: atual, tipo: 'estado', estado: 'bloqueado', motivo: p.motivo });
+          evento(repo, { slug: atual, tipo: 'estado', estado: 'bloqueado', motivo: p.motivo, infra: true });
           await alertarRepo(repo, 'infra_esgotada', p.motivo, atual);
           esgotadas.push(atual);
           continue;
@@ -109,7 +109,7 @@ export async function retomarInfra(repo, slug, opts = {}) {
       p.motivo = `infra esgotada: ${p.infra.motivo || 'falha de infraestrutura'}`;
       p.atualizado = new Date(agora).toISOString();
       gravarPipeline(repo, atual, p);
-      evento(repo, { slug: atual, tipo: 'estado', estado: 'bloqueado', motivo: p.motivo });
+      evento(repo, { slug: atual, tipo: 'estado', estado: 'bloqueado', motivo: p.motivo, infra: true });
       await alertarRepo(repo, 'infra_esgotada', p.motivo, atual);
       esgotadas.push(atual);
       continue;
