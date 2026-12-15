@@ -27,7 +27,7 @@ const NA_SESSAO = { AGY_SDLC_ORQ: '1' };
 test('hub: operações do dono recusam dentro da sessão do orquestrador (AGY_SDLC_ORQ=1)', () => {
   const repo = repoAdotado();
   const casos = [
-    ['autonomia', '--modo', 'manual'], ['entregar', 'x', '--confirmado'], ['retomar', 'x', '--dono'], ['retomar'],
+    ['autonomia', '--modo', 'manual'], ['entregar', 'x', '--confirmado'], ['retomar', 'x', '--dono'], ['retomar', 'x', '--refazer-revisao'], ['retomar'],
     ['conta-e2e', '--remover'], ['conta-e2e', '--usuario-env', 'A', '--senha-env', 'B'], ['conta-e2e', '--seed', 'npm run seed'],
     ['intent', '--aprovar', 'x'], ['freios', '--limites', '{"demandas_dia":1}'], ['freios', '--protegidos', '[]'], ['batedor', '--rodar'],
   ];

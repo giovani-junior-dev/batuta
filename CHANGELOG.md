@@ -2,6 +2,179 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.58.8] - 2026-12-15
+
+### Corrigido
+- **A entrega confere de quem é o remoto antes de push e PR.** Num clone de projeto de terceiros, o `entregar` tentava push e PR no repositório original. Agora o hub confere pelo `gh` se o remoto é do usuário ou de uma organização e se ele tem permissão de escrita. Se não for, ou se não der para conferir, a entrega fica no merge local, com aviso e o evento `remoto_nao_permitido`. O `gh pr create` não cria fork, e o `adopt` avisa quando o origin é de terceiros. Um remoto que não é do usuário só é liberado pelo campo `entrega.remoto_permitido` do `team.json`.
+- **Planejamento solto na base não trava mais o merge local.** Uma cópia não rastreada, byte a byte igual à da branch (intent, SPEC, orientação ou tarefas), é removida antes do merge. Se o conteúdo for diferente, a entrega para e explica o motivo.
+- **`test.js` na raiz conta como teste.** O TDD conferido e a trava de teste reconhecem `test`, `tests` e `spec` (js, mjs, cjs, ts) na raiz, e também os globs do campo novo `testes` do `team.json`.
+- **O vermelho do aceite é conferido teste a teste.** Com `node --test`, cada teste novo precisa falhar na base, e um teste que já passa não fica mais escondido no arquivo. Com outro runner, a conferência continua por arquivo e registra o evento `aceite_por_arquivo`.
+- **Os títulos da SPEC não saem mais colados ao texto.**
+
+## [0.58.7] - 2026-12-15
+
+### Adicionado
+- **Prova de regressão no aceite (`data-prova="regressao"`).** Em projeto existente, um critério de preservação já passa na base. O arquivo de teste com "regressao" no nome precisa passar na base, não falhar, e continua exigido no verde do fim do build. Story só com regressão é recusada, porque cada story precisa de um critério que nasça vermelho.
+- **E2e de biblioteca (sem `run.cmd`).** Sem app para subir, o e2e vira conferência por execução: o tester roda a suíte de aceite e o exemplo de uso do README, sem navegador.
+- **O adopt avisa quando o lint do projeto pode quebrar.** Os arquivos do Batuta (docs, intent, VISION) podem entrar no lint ou nos testes. A saída sugere o ignore de xo, eslint e prettier, sem alterar o projeto.
+
+- **Guia de migração do sdlc (`docs/migracao-do-sdlc.md`).** Lista o que foi portado do plugin sdlc antigo e o que ficou de fora, com o motivo. Traz também o passo a passo para mover um projeto para o Batuta e as diferenças que pegam de surpresa. O sdlc está descontinuado e o Batuta é o sucessor.
+
+### Corrigido
+- **Linguagem do `arquitetura.json` validada.** Só aceita js, ts, py, go, rb, java, rust ou outra, com apelidos como javascript e typescript. Antes, um texto descritivo era aceito e a checagem de arquitetura era pulada sem aviso. Agora a checagem pulada gera o evento `arquitetura_pulada`.
+- **Negação de permissão que encerrava a sessão do agente.** O hub registra `sessao_encerrada_por_negacao` e retoma a sessão com a explicação da negação, em vez de tratar como queda técnica.
+- **Sobras do e2e.** Os arquivos novos que o e2e criou na raiz da integração, como um `contraste.json`, também vão para o run do tester.
+- **Data de fim no cronograma de demanda com fases.** Antes ficava o fim da fase 1. Agora vale o último evento terminal da demanda.
+- **Causa da queda no document.** O prompt recebe os últimos eventos de cada agente que caiu e a regra de citar a causa registrada, sem supor.
+- **E2e com o opencode contado como "sem execução".** O comando de teste que aparece numa permissão de shell permitida, ou no título do passo, agora conta como execução.
+
+## [0.58.6] - 2026-12-15
+
+### Adicionado
+- **`agy-hub memoria <slug>`.** Devolve o projeto e o workspace do ai-memory a partir do `.ai-memory.toml` do repositório, para a nota de entrega cair no projeto certo. Sem o arquivo, usa o nome da pasta e avisa.
+- **O orquestrador volta sozinho depois de "API Error: Connection lost".** Quando a transcrição para numa resposta do assistente com erro da API, o Estúdio manda um "continue de onde parou". Isso vale uma vez por erro, com teto de 3 por hora, e gera o evento `orquestrador_retomado_api`. O Estúdio não interrompe se o terminal estiver ocupado ou o dono estiver digitando.
+
+### Corrigido
+- **Artefatos do e2e soltos na integração.** Os vídeos, traces, `test-results/` e screenshots do tester agora vão para o run do tester. Lixo de comando (como um arquivo `=22.18`) vai para `runs/<run>/sobras/`. Antes ficavam na raiz e travavam o aceite da fase seguinte. Nada é apagado.
+- **E2e com a saída redirecionada não contava como execução.** Um passo de shell que roda a suíte com `>` ou `| tee` agora conta. Também entram `go test`, `cargo test`, `pnpm test` e `yarn test`.
+- **Arquivos de planejamento quebravam a entrega.** O `init` agora commita na base o intent, a SPEC, as tarefas e a orientação da demanda. Antes eles ficavam soltos na base e o merge da entrega falhava. Quando a base não é a branch atual, o hub avisa.
+- **O cronograma mostrava como bloqueada uma demanda já concluída.** Aprovação e entrega agora fecham a demanda no cronograma, com data de fim.
+- **O document afirmava lentes de revisão que não rodaram.** O prompt recebe, por fase, as lentes que rodaram e o veredito de cada uma, com a regra de não afirmar uma lente que não aparece. A revisão agora registra `revisao_lente` para todas as lentes.
+- **A recusa do `entregar` por "SPEC não aprovada" não dizia o que fazer.** Agora explica o que falta e como resolver. Um plano com todas as fases aprovadas e o hash do hub intacto também vale como autorização.
+- **Na fundação, um pedido entre papéis virava decisão.** Uma posição que só pede algo a outro papel ("solicitar ao produto…") agora vira pendência para o estágio de visão desse papel.
+
+## [0.58.5] - 2026-12-15
+
+### Adicionado
+- **`agy-hub retomar <slug> --refazer-revisao [--motivo]`.** Comando do dono para quando uma revisão reprova por defeito do hub. Ele descarta os gaps pendentes daquela revisão (evento `gaps_descartados`), devolve a tentativa de build e volta a demanda ao review, sem passar pelos devs. Só vale em build logo depois da reprovação, com a integração no mesmo commit revisado.
+
+### Corrigido
+- **As lentes de revisão não sabiam a fase.** Em demanda com fases, a lente de testes cobrava testes das fases seguintes e reprovava a fase atual. Agora as lentes recebem:
+  - a fase, os critérios dela e a orientação do dono;
+  - a regra de que o que é de fase futura não conta como gap;
+  - a lista real de arquivos por dono, que antes vinha quebrada.
+- **Suíte de aceite verde com 0 testes.** A suíte rodava com o diretório de trabalho na pasta da qualidade, e o glob relativo à raiz não achava nada. Agora ela roda na raiz, e uma suíte que não executa nenhum teste reprova com motivo claro.
+- **Diagnóstico do build.** Os logs da integração ficam em `runs/build-N/integracao/`. O evento da reprovação passa a trazer os gaps e o motivo inteiro, sem cortar em 120 caracteres.
+- **Gap sem dono ia para todos os devs.** Uma falha da integração agora vai para o dono do arquivo, achado pelo autor do commit, pelo plano ou por "Arquivos seus". Sem dono único, segue para todos com o aviso "pode não ser seu".
+
+## [0.58.4] - 2026-12-15
+
+### Adicionado
+- **`agy-hub descartar <slug>`.** Comando do dono para descartar o run de uma demanda e voltar ao ponto antes do `init`.
+  - Para os processos e fecha as TUIs.
+  - Remove os worktrees e as branches da demanda, dos devs e das fases.
+  - Move o estado para `.agy-sdlc/descartados/<slug>-<data>/`, tira a marca do hash do plano e as de preparo, e registra o evento `descartado`.
+  - Mantém o intent aprovado, o plano e a `orientacao.md`.
+  - Recusa demanda já entregue.
+
+### Corrigido
+- **Stories que já nascem verdes na ordem.** O produto escrevia stories cujos critérios passariam com o código das stories anteriores (por exemplo, consultar cliques depois de contar). O estágio aceite exige o vermelho na base de cada fase, então essas fases travavam. Agora o produto precisa dar a cada story pelo menos um critério que falhe no código das anteriores, e a conferência do arquiteto devolve o conflito `story-sem-vermelho`.
+- **Barreira de fase só no commit da tentativa.** O arquivo de fase futura que uma tentativa anterior já tinha levado para a integração ficava lá. Agora a barreira olha o diff da fase inteira na integração, do commit em que a fase começou até o HEAD. Remoção nunca é barrada, e o gap diz exatamente o que remover.
+- **Vermelho do aceite em projeto sem código.** Na primeira story, a base não tem app. O pedido ao papel qualidade agora explica que a falha pela ausência do ponto de entrada conta como vermelho. O teste carrega o produto por import dinâmico e fala com o app real, sem stub. O evento `aceite_vermelho` traz `base_vazia: true`.
+
+## [0.58.3] - 2026-12-14
+
+### Corrigido
+- **O texto das tarefas chegava mutilado ao dev.** Ao ler o plano, o hub apagava todo `<code>` do texto da tarefa, e com ele os nomes de pacote, rota, script e arquivo. O dev recebia frases como "criar package.json (dependência ; scripts , …)". Agora saem só a caixa de status e a evidência. O resto do `<code>` vira crase no prompt e na SPEC.
+- **O dev saía da fase dele sem barreira.** O prompt listava as tarefas do dev em todas as fases, e ele implementava na fase 1 o que era das fases 3 a 5. Isso quebrava a prova de vermelho das stories seguintes. Agora:
+  - numa demanda com fases, o prompt traz só as tarefas da fase atual;
+  - no commit, um arquivo que só tarefas de fases futuras pedem vira gap ao dev: "arquivo de fase futura".
+- **O worktree ficava sem dependências em projeto que nasce vazio.** O `preparar` rodava uma vez por worktree. Agora a marca guarda uma impressão dos arquivos de dependência (package.json, lockfiles, requirements, pyproject, go.sum). O hub prepara de novo quando ela muda: antes de cada dev, na integração antes do verify e do aceite, e na prova do vermelho. Um worktree com marca antiga e com dependências hoje é preparado mais uma vez.
+
+## [0.58.2] - 2026-12-14
+
+### Corrigido
+- **O orquestrador travava na TUI do Estúdio ao perguntar ao dono.** O diálogo do AskUserQuestion prendia a sessão: o texto enviado pelo Estúdio se perdia dentro dele, e a sessão retomada continuava parada. No Estúdio, o hook agora nega a ferramenta e manda escrever a pergunta no texto da resposta, com as opções numeradas e a recomendação. O evento `pergunta_orquestrador` e o alerta ao dono continuam. A persona do orquestrador, o `/agy-sdlc:intent` e o `/agy-sdlc:fundacao` dizem o mesmo.
+- **O produto e o arquiteto não tinham como rodar no plano.** O `plano stories` e o `plano conferir` só devolviam o pedido ao papel. Com `--rodar`, o hub roda o papel pelo time:
+  - `plano stories <slug> --rodar`: o produto escreve as stories e os aceites em `specs/<slug>/stories/`.
+  - `plano conferir <slug> --rodar`: o arquiteto confere o plano. Os conflitos dele são somados aos da checagem determinística.
+- **A fundação aprovada passa a ser commitada.** `VISION.md`, `docs/fundacao/`, `docs/arquitetura/` e `docs/adr/` entram na base com a mensagem "docs: fundação aprovada pelo dono". Sem isso, os worktrees dos devs não tinham a visão nem a arquitetura. O `.agy-sdlc/fundacao.json` é estado local e vai para o `.gitignore`.
+- **ADR com o nome errado.** O prompt do arquiteto citava o arquivo de exemplo do Batuta, e a primeira ADR do projeto saía com esse nome. Agora as ADRs são numeradas a partir do próximo número livre, com o nome tirado da decisão.
+
+### Mudado
+- **Perguntas da fundação aceitam mais de uma opção** (`fundacao --responder Q2=O1+O2`, e caixas de marcar no Estúdio). Cada opção escolhida vira uma decisão, para quando as opções se completam em vez de se excluírem.
+
+## [0.58.1] - 2026-12-14
+
+### Corrigido
+- **A fundação derrubava o Estúdio inteiro no Linux.** No fim da sessão, o hub limpa os processos que o agente deixou rodando na pasta, e na fundação essa pasta é a raiz do projeto. Quando o primeiro papel terminava, a limpeza dava SIGKILL no Estúdio, no orquestrador, no próprio hub e nos outros agentes, sem deixar erro. Agora:
+  - a fundação roda em pasta dividida;
+  - agentes que trabalham juntos na mesma pasta não limpam os processos uns dos outros;
+  - a limpeza poupa a cadeia de processos pais, o Estúdio, o portal e qualquer outro `agy-hub.mjs`;
+  - a limpeza recusa rodar na raiz de um projeto adotado e registra um aviso no lugar.
+- **`database is locked` ao abrir vários OpenCode juntos.** A abertura agora tenta de novo até 3 vezes, com espera crescente, e registra o evento `nova_tentativa`.
+- **A fundação não fica mais presa em "rodando".** Se o hub vai sair com agente pendente, ele grava `fundacao_queda` e conta a tentativa como falha do estágio. O `fundacao --rodar` devolve o motivo em JSON.
+
+## [0.58.0] - 2026-12-14
+
+### Adicionado
+- Etapa 5, onda 4 — rubrica com evidência por papel:
+  - **Três linhas novas na rubrica de entrega**, lidas do registro de eventos:
+    - aceite: placar e comando;
+    - arquitetura: resultado da checagem e veredito do arquiteto;
+    - suíte central: placar da suíte de aceite inteira.
+  - **O approve recusa sem as três** e diz o item que falta. O orquestrador continua sem rodar revisão nova.
+  - **"Não se aplica" conta como presente**, sempre com o motivo. Vale para hotfix, bug e docs, projeto sem `arquitetura.json`, `team.json` sem `qualidade`, ou demanda aberta antes do estágio `aceite`. Projetos antigos não travam.
+  - **Falta de verdade** é quando a demanda deveria ter a evidência e não tem. Por exemplo: existe `arquitetura.json` e não há checagem da demanda; a última checagem terminou em violação; ou a lente do arquiteto rodou sem veredito.
+  - **No Estúdio**, a demanda mostra a seção "Rubrica de entrega" com quem aprovou cada linha (hub, arquiteto, produto). Ela lê de `GET /api/revisao/rubrica`.
+  - **Eventos novos:**
+    - a revisão grava `revisao_lente` com o veredito da lente de arquitetura;
+    - `suite_aceite` passa a trazer `comando` e `placar`.
+
+## [0.57.0] - 2026-12-14
+
+### Adicionado
+- Etapa 5, onda 3 — contrato de pronto por story:
+  - **Stories escritas pelo produto.** Em demanda `feature` ou `enxame`, cada fase do plano é uma story. Cada critério de aceite declara como vai ser provado: `data-prova="teste"` (teste de aceite automatizado) ou `"tela"` (conferência do tester).
+    - `plano gerar` recusa story sem aceite e aceite sem forma de prova, citando a fase. O `init` faz a mesma checagem, mesmo que o plano tenha perdido a marca do tipo.
+    - A SPEC lista, por story, os critérios e a forma de prova.
+    - O novo `agy-hub plano stories <slug>` devolve o pedido ao papel produto. O orquestrador continua dono das tarefas, dos donos de arquivo e do verify.
+  - **Aceite executável antes do build.** Com `qualidade.pasta` e `qualidade.cmd` no `team.json`, feature e enxame ganham o estágio `aceite` antes do build.
+    - O papel qualidade escreve os testes de aceite da story na suíte central.
+    - O hub prova que cada teste novo falha no commit da base, num worktree limpo. Teste que nasce verde volta à qualidade.
+    - O papel produto lê cada teste contra o critério e aprova ou devolve.
+    - No fim do build, os testes de aceite da story precisam estar verdes antes da revisão.
+    - Sem `qualidade` no `team.json`, o estágio é pulado e fica registrado o evento `aceite_pulado`.
+  - **O dev não mexe no aceite.** A regra `aceite-protegido` nega escrita na pasta da suíte de aceite a qualquer papel que não seja o qualidade, inclusive por shell. Teste de aceite errado: o dev reporta bloqueio e a correção volta ao qualidade.
+  - **TDD conferido no build.** Dev cujo diff muda código de produto sem teste novo ou alterado reprova. A exceção é a tarefa marcada no plano com `data-sem-teste="motivo"`; motivo vazio é recusado.
+  - **Trava contra teste enfraquecido (portada do test-guard do sdlc).** Viram gap com `arquivo:linha`, antes da revisão:
+    - teste removido;
+    - `skip` ou `only` novo;
+    - asserção que sempre passa;
+    - asserção apagada sem substituta.
+  - **Suíte de aceite inteira na integração de cada story**, além do verify do projeto, sob a trava de verify. Roda também quando o verify instável aprova o build. Quando um aceite antigo quebra, o gap cita a story que criou o teste e o commit que o quebrou.
+
+## [0.56.0] - 2026-12-14
+
+### Adicionado
+- Etapa 5, onda 2 — fundação e arquitetura como lei:
+  - **Fundação do projeto (`/agy-sdlc:fundacao` e botão Fundação no Estúdio).** Um debate estruturado entre os papéis produto, arquiteto e qualidade, com teto de duas rodadas. Na rodada 1 cada papel escreve a sua posição sem ver a dos outros. Na rodada 2 cada um lê as outras e escreve objeções, que só valem com alternativa. O que convergiu vira decisão. O que divergiu chega ao dono como pergunta fechada, com a recomendação de cada papel.
+    - Saídas: `docs/fundacao/visao-proposta.md`, com as sete seções da visão e cada seção escrita pelo papel dono; `docs/arquitetura/arquitetura.json`, validado pelo hub no formato da ADR 0001; uma ADR por decisão estrutural.
+    - Em projeto existente, o arquiteto desenha a arquitetura que já existe e lista os desvios como backlog, sem refatorar nada.
+    - Só o dono grava a visão. Ele edita a proposta no Estúdio e aprova, e o hub copia o texto para `VISION.md`.
+  - **Gate da fundação.** O `team.json` ganha `fundacao: "exigir" | "avisar"`.
+    - Com `exigir`, o `init` de demanda `feature` ou `enxame` recusa enquanto a fundação não estiver aprovada, e diz o motivo.
+    - O `adopt` grava `exigir` em projeto novo e `avisar` em projeto que já tem código.
+    - Projeto adotado antes desta versão fica em `avisar`.
+  - **Arquitetura como lei.** Na integração, o hub confere os imports JS/TS novos do diff (`import`, `export from`, `import()` e `require()` com caminho relativo) contra as dependências permitidas em `arquitetura.json`, com tudo o mais negado por padrão. Cada violação volta ao dev como gap com `arquivo:linha`, o módulo de origem e o de destino. Mudar o JSON sem uma ADR no mesmo diff também vira gap.
+  - **Lente de arquitetura com o arquiteto.** Na revisão, o papel arquiteto recebe a seção Arquitetura da visão, o JSON e as ADRs, e cobre o que a checagem não alcança.
+  - **Plano conferido antes do gate.** O novo `agy-hub plano conferir <slug>` confere o plano contra a arquitetura antes de o dono ver. Se o plano declara uma ADR, a demanda ganha o estágio `arquitetura` antes do build: o arquiteto escreve a ADR e o JSON novo.
+
+### Mudado
+- `docs/arquitetura/**` entra nos caminhos sempre protegidos. Fora do arquiteto, a regra `arquitetura-protegida` nega a escrita, inclusive por shell.
+
+## [0.55.0] - 2026-12-14
+
+### Adicionado
+- Etapa 5, onda 1 — time técnico:
+  - **Identidade por papel com limite imposto pelo hub.** Cada persona (`plugin/agy-plugin/agents/sdlc-*.md` e o orquestrador) abre com seis seções fixas: Profissão e finalidade, Artefato, Decide e veta, Limite, Régua e Passagem. O frontmatter declara `escreve:` e `nunca:` (globs). A política nega escrita por ferramenta de arquivo fora desse limite com a regra `limite-do-papel`, somada aos freios que já existiam (que vencem, inclusive `plano-protegido`), e explica o limite ao agente. Um teste de formato garante as seis seções e o par entre o Limite escrito e o frontmatter.
+  - **Papéis `produto`, `arquiteto` e `qualidade`.** Entram no hub, no `team.json` (motor, modelo e MCP), no doctor, no painel Time e no Estúdio, a partir de uma fonte única de papéis (`plugin/hub/lib/papeis.mjs`), sem lista fixa espalhada. Têm personas próprias, contratos de `resultado.json` no CONTRATO e entregam pelo canal. O doctor avisa quando arquiteto ou qualidade usam o mesmo motor e modelo do dev. Ainda não entram em nenhum estágio; isso vem nas próximas ondas.
+  - **ADR 0001 (spike do Archify).** A lei da arquitetura será um JSON próprio mínimo em `docs/arquitetura/arquitetura.json` (módulos, caminhos e dependências permitidas, com tudo o mais negado por padrão). O Archify v3.3.5 fica para o desenho e como motor opcional de checagem em JS/TS.
+
+### Mudado
+- O orquestrador só conduz: as decisões de fronteira de módulo, domínio e ADR passam ao arquiteto (gatilhos `codebase-design` e `domain-modeling` saem da persona dele).
+- A pasta `docs/arquitetura/**` e as ADRs ficam fora do limite do dev, do gerente e do document.
+
 ## [0.54.7] - 2026-12-13
 
 ### Corrigido

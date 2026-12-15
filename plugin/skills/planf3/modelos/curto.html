@@ -27,7 +27,7 @@
       <h2>Fase 1 — {{FASE}}</h2>
       <ul>
         <li data-id="T1.1" data-tipo="tarefa" data-dono="dev-1" data-arquivos="{{ARQUIVOS}}"><code class="status">[]</code><span class="evid" data-run="{{RUN_TAREFA}}">{{EVIDENCIA_TAREFA}}</span>{{TAREFA}}</li>
-        <li data-id="A1" data-tipo="aceite"><code class="status">[]</code><span class="evid" data-run="{{RUN_ACEITE}}">{{EVIDENCIA_ACEITE}}</span>{{ACAO}} → {{RESULTADO_OBSERVAVEL}}</li>
+        <li data-id="A1" data-tipo="aceite" data-prova="teste"><code class="status">[]</code><span class="evid" data-run="{{RUN_ACEITE}}">{{EVIDENCIA_ACEITE}}</span>{{ACAO}} → {{RESULTADO_OBSERVAVEL}}</li>
         <li data-id="V1" data-tipo="validacao" data-por="verify"><code class="status">[]</code><span class="evid" data-run="{{RUN_VERIFY}}">{{EVIDENCIA_VERIFY}}</span><code>{{COMANDO_VERIFY}}</code> — {{O_QUE_PROVA}}</li>
         <!-- A de tela: critério que só o navegador confirma leva data-por="e2e" no item de aceite (veja A3 em faseado.html). O e2e marca; o reviewer não. Sem o atributo, o reviewer marca com arquivo:linha. Apague este comentário. -->
       </ul>

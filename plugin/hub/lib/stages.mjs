@@ -6,12 +6,16 @@ import { rodarAgente } from './worker.mjs';
 import { estudioDoProjeto, rodarAgenteTui } from './worker-tui.mjs';
 import { HARNESS_TUI } from './harness-tui.mjs';
 import { adiamentos, commitar, ehDocumento, foraDaBranch, garantirWorktree, git, head, integrar, recomecarDaIntegracao, sincronizar, voltarPara } from './git.mjs';
-import { itensDaCorrecao, promptCorrecao, promptDev, promptDocument, promptLente, promptReproduzir, promptReviewer, promptTester } from './prompts.mjs';
+import { itensDaCorrecao, promptCorrecao, promptDev, promptDocument, promptLente, promptReproduzir, promptReviewer, promptTecnico, promptTester } from './prompts.mjs';
 import { esquecer, guardar, lerSessoes, retomavel } from './sessoes.mjs';
 import { pedidoDeResultado } from './canal.mjs';
 import { agora, anexarJsonl, gravarJson, lerJson, lerJsonl } from './util.mjs';
 import { gerarCronograma } from './cronograma.mjs';
 import { prepararWorktree, prepararWorktreeSync, raizWorktrees, sujosDoPreparo } from './worktrees.mjs';
+import { quedasDosAgentes } from './quedas.mjs';
+import { ehArtefatoDeE2e } from './sobras.mjs';
+const guardarArtefatosDeE2eLista = (wt) => naoRastreados(wt).filter(ehArtefatoDeE2e);
+import { arquivosDasTarefas, criadosNaRaiz, ehSobraMovivel, guardarArtefatosDeE2e, guardarSobras, naoRastreados } from './sobras.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
 import { origensPermitidas } from './acp.mjs';
 import { execucaoDe, familiaDaFalha, limparForaDoAr, loteDoPapel, marcarForaDoAr, modeloDe, motorDe, motorForaDoAr, motorReserva } from './motores.mjs';
@@ -30,7 +34,8 @@ import { anexarGaps, conferirRodada, deltaDe, gapGenerico, gravarRevisao, gravar
 import { reprovacoesSeguidas, refazerIntegracao } from './convergencia.mjs';
 import { baseDoDiff } from './base-remota.mjs';
 import { criterioDeAmbiente, sentinelaDoApp, sondarSaude } from './ambiente.mjs';
-import { aceitesDaFase, donosDaFase, faseAtual, itensDaFase, planoDaDemanda } from './fases.mjs';
+import { gapsDeFaseFutura, inicioDaFase } from './barreira-fase.mjs';
+import { aceitesDaFase, donosDaFase, donosDoArquivo, faseAtual, itensDaFase, planoDaDemanda, tarefaDaFase } from './fases.mjs';
 import { gravarIdsPlano } from './resultado.mjs';
 import { devolverReprovados, marcasDoBuild, marcasDoE2e, marcasDoReview, marcasDoVerify } from './plano.mjs';
 import { comandoValido, marcarProva, provarCorrecao, provarReproducao, soDocs } from './reproducao.mjs';
@@ -38,8 +43,11 @@ import { removerArquivoDeSegredos, varrerSegredos } from './segredos.mjs';
 import { comTravaDeVerify, comTravaDeVerifyAsync } from './verify-trava.mjs';
 import { ehPedidoDeLogin, resolverConta } from './e2e-conta.mjs';
 import { execucoesDoTester, MOTIVO_SEM_EXECUCAO } from './evidencia-e2e.mjs';
+import { ARQUIVO_ARQUITETURA, atribuirDonos, checarDiff, contextoDoArquiteto, eventoLeiPulada, lerArquitetura } from './arquitetura-lei.mjs';
+import { conferirTdd, suiteDeAceite } from './tdd-build.mjs';
 import { estagiosDoEnxame } from './enxame-estagios.mjs';
 import { gapsDaMae, lerFases } from './enxame.mjs';
+import { barraDoAceite, contestaAceite, devolverAoAceite, estagiosDoAceite, qualidadeDoTeam } from './aceite.mjs';
 
 export { reprovacoesSeguidas } from './convergencia.mjs';
 
@@ -113,6 +121,30 @@ export function permitidosDaTarefa(texto) {
     return (f) => f === i;
   });
   return (f) => { const n = String(f).replace(/\\/g, '/').toLowerCase(); return regras.some((r) => r(n)); };
+}
+
+const AVISO_SEM_DONO = ' (Pode não ser seu: o hub não achou de quem é esta falha. Confira se o arquivo é seu; se não for, não mexa e diga no resumo.)';
+
+/**
+ * F18: gap de falha da integração sem dono (`*`) com arquivo na evidência vai ao dono do arquivo: quem commitou o arquivo
+ * (atribuirDonos), senão a tarefa do plano ou a lista "Arquivos seus" que o lista. Sem arquivo, ou sem dono único, segue
+ * para todos, e o texto diz que pode não ser deles.
+ */
+export function atribuirGapsSemDono(gaps, { detalhes = [], plano = null, tarefas = [] } = {}) {
+  const norm = (f) => String(f).trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  return (gaps || []).map((g) => {
+    if (!g || (g.dono && g.dono !== '*')) return g;
+    const arq = g.arquivo || /^(.+?\.[A-Za-z0-9]+):\d+/.exec(String(g.evidencia || ''))?.[1] || null;
+    if (arq) {
+      const a = norm(arq);
+      const porCommit = atribuirDonos([{ ...g, arquivo: a }], detalhes)[0];
+      if (porCommit.dono && porCommit.dono !== '*') return { ...g, ...(g.arquivo ? {} : { arquivo: a }), dono: porCommit.dono };
+      const porPlano = donosDoArquivo(plano, a);
+      const donos = porPlano.length ? porPlano : tarefas.filter((t) => permitidosDaTarefa(t.texto)?.(a)).map((t) => `dev-${t.n}`);
+      if (donos.length === 1) return { ...g, arquivo: g.arquivo || a, dono: donos[0] };
+    }
+    return { ...g, dono: '*', descricao: /pode não ser seu/i.test(g.descricao || '') ? g.descricao : `${g.descricao || ''}${AVISO_SEM_DONO}` };
+  });
 }
 
 async function emLotes(itens, limite, fn) {
@@ -359,7 +391,8 @@ async function executarNoMotor(repo, team, o) {
   }
   return rodarAgente(o);
 }
-const permBase = (repo, team) => ({ leitura: [repo], rede: team.rede_permitida, docker: team.docker === true });
+// qualidadePasta (E5/T7): a política nega escrita nela a quem não é o papel qualidade; o caminho vem do team.json do projeto.
+const permBase = (repo, team) => ({ leitura: [repo], rede: team.rede_permitida, docker: team.docker === true, ...(qualidadeDoTeam(team) ? { qualidadePasta: qualidadeDoTeam(team).pasta } : {}) });
 
 // Falhas de infraestrutura que valem repetir o mesmo agente numa sessão nova: ele terminou sem resultado.json
 // válido, caiu além do teto, travou, não retomou ou nem abriu. Fora daqui: api do modelo (já tem reserva e
@@ -520,7 +553,7 @@ async function construir(repo, p, team, estadoTarefas) {
     const r = await executarComRepeticao(repo, team, p, c, 'build', agente, run, (rr) => {
       const runDir = runDirDe(c, rr, agente);
       const resultadoArq = join(runDir, 'resultado.json');
-      const completo = promptDev({ slug: p.slug, n: tar.n, tentativa: t, wt, spec: c.spec, tarefa: tar.texto, gaps: gapsDoDev, orientacao, refazer, licoes, resultado: resultadoArq, fase: fase === null ? null : { n: fase, itens: itensDaFase(plano, fase).filter((i) => i.tipo === 'tarefa' && i.dono === agente) } });
+      const completo = promptDev({ slug: p.slug, n: tar.n, tentativa: t, wt, spec: c.spec, tarefa: fase === null ? tar.texto : tarefaDaFase(tar.texto, plano, fase, agente), gaps: gapsDoDev, orientacao, refazer, licoes, resultado: resultadoArq, fase: fase === null ? null : { n: fase, itens: itensDaFase(plano, fase).filter((i) => i.tipo === 'tarefa' && i.dono === agente) } });
       return {
         papel: 'dev', nome: agente, cwd: wt, runDir, ptyId: `${p.slug}.${rr}.dev-${tar.n}`,
         prompt: dec.retomar ? promptCorrecao({ itens: itensDaCorrecao(meus), delta, resultado: resultadoArq }) : completo,
@@ -544,6 +577,7 @@ async function construir(repo, p, team, estadoTarefas) {
     }
     if (r.resultado.status === 'bloqueado') {
       const motivo = comNegacao(`dev-${r.n} bloqueado: ${r.resultado.bloqueio || r.resultado.resumo}`, r);
+      if (contestaAceite(p, r.resultado)) return devolverAoAceite(`dev-${r.n}`, r.resultado, { inicio, run }); // E5/T7: teste de aceite errado volta ao papel qualidade
       if (p.adw !== 'fase') return { resultado: 'erro', motivo, inicio, run };
       bloqueados.push({ dono: `dev-${r.n}`, descricao: motivo, bloqueio: true });
     }
@@ -553,6 +587,8 @@ async function construir(repo, p, team, estadoTarefas) {
   // Commit + verify por dev, depois merge na integração.
   const detalhes = [];
   const suspeitos = [];
+  // F18: gap da integração sem dono vai a quem é dono do arquivo (commit, plano ou lista da tarefa); sem arquivo, a todos, com o aviso.
+  const comDonos = (x) => (x?.gaps?.length ? { ...x, gaps: atribuirGapsSemDono(x.gaps, { detalhes, plano, tarefas }) } : x);
   for (const r of res.filter((x) => x.ok && x.resultado?.status === 'ok')) {
     const wt = c.dev(r.n);
     const permitidos = team.barrar_arquivos_alheios === false ? null : permitidosDaTarefa(tarefas.find((x) => x.n === r.n)?.texto);
@@ -577,11 +613,40 @@ async function construir(repo, p, team, estadoTarefas) {
     if (!m.ok) gapsNovos.push({ dono: `dev-${tar.n}`, descricao: `conflito de merge em: ${m.conflitos.join(', ')} — toque só nos seus arquivos` });
   }
   if (gapsNovos.length) return comBloqueio({ resultado: 'fail', motivo: 'conflito ao integrar', gaps: gapsNovos, inicio, run, detalhes });
+  // F10/F10b: arquivo que só tarefa de fase futura do dev pede não fica na integração desta fase (o aceite da fase seguinte nasceria
+  // verde). Vale o diff da fase inteira, do começo dela ao HEAD: o que uma tentativa anterior já levou continua barrado, e remover não é barrado.
+  if (fase !== null) {
+    const futuros = gapsDeFaseFutura({ wt: c.integracao, inicio: inicioDaFase(p, fase), plano, fase, devs: tarefas.map((x) => ({ dono: `dev-${x.n}`, branch: c.branchDev(x.n) })) });
+    if (futuros?.length) {
+      evento(repo, { slug: p.slug, tipo: 'fase_futura', estagio: 'build', fase, arquivos: futuros.length, run });
+      return comBloqueio({ resultado: 'fail', motivo: `${futuros.length} arquivo(s) de fase futura na integração`, gaps: futuros, inicio, run, detalhes });
+    }
+  }
   if (bloqueados.length) return comBloqueio({ resultado: 'fail', motivo: bloqueados.map((b) => b.descricao).join('; '), inicio, run, detalhes });
+
+  // F11: a integração pode ter ganhado package.json/lockfile agora (projeto que nasceu vazio): prepara de novo antes do verify e do aceite.
+  const prepInt = await prepararWorktree(repo, c.integracao, team);
+  if (!prepInt.ok) return { resultado: 'erro', motivo: `infra: ${prepInt.erro}`, inicio, run, detalhes };
 
   // F7: docs só muda documento; bug só passa com o mesmo teste da reprodução passando (quem roda é o hub, não o agente).
   const barra = barraDoTipo(repo, p, team, c, run, inicio, detalhes);
-  if (barra) return barra;
+  if (barra) return comDonos(barra);
+
+  // E5/T7: o teste de aceite da story, provado vermelho antes do build, tem que estar intacto e verde (quem roda é o hub).
+  const aceiteBarra = barraDoAceite(repo, p, team, c, run, inicio, detalhes);
+  if (aceiteBarra) return comDonos(aceiteBarra);
+
+  // E5/T5: arquitetura como lei. Dependência entre módulos fora do permitido volta ao dev como gap (arquivo:linha, origem, destino).
+  const lei = checarDiff(c.integracao, p.base);
+  evento(repo, { slug: p.slug, tipo: 'arquitetura_lei', estagio: 'build', estado: lei.estado, ...(lei.motivo ? { motivo: lei.motivo } : {}), ...(lei.erro ? { erro: lei.erro } : {}), ...(lei.violacoes ? { violacoes: lei.violacoes.length } : {}), run });
+  const leiPulada = eventoLeiPulada(lei, { slug: p.slug, run });
+  if (leiPulada) evento(repo, leiPulada);
+  if (lei.gaps?.length) return { resultado: 'fail', motivo: `arquitetura: ${lei.gaps.length} violação(ões) da lei de dependências (docs/arquitetura/arquitetura.json)`, gaps: atribuirDonos(lei.gaps, detalhes), inicio, run, detalhes };
+
+  // E5/T8: teste junto com o código e trava contra teste enfraquecido (gap determinístico, antes do verify e da revisão).
+  const tdd = conferirTdd(c.integracao, baseDosDevs(repo, p), p.slug, team, itensDaFase(plano, fase));
+  evento(repo, { slug: p.slug, tipo: 'tdd_conferido', estagio: 'build', estado: tdd.estado, ...(tdd.gaps.length ? { gaps: tdd.gaps.length } : {}), ...(tdd.isentos.length ? { sem_teste: tdd.isentos } : {}), run });
+  if (tdd.gaps.length) return comBloqueio({ resultado: 'fail', motivo: `teste: ${tdd.gaps.length} problema(s) de TDD (código sem teste, teste removido, skip/only ou asserção vazia)`, gaps: atribuirGapsSemDono(tdd.gaps, { detalhes, plano, tarefas }), inicio, run, detalhes });
 
   // Só árvore limpa vira verify_ok: o verify tem que ter visto exatamente o HEAD.
   // O plano.html (caixas marcadas pelo hub) não conta como sujeira: ele muda a cada marca e não entra no verify.
@@ -590,11 +655,18 @@ async function construir(repo, p, team, estadoTarefas) {
   const af = p.adw === 'fase' ? comandoAfetado(team, arquivosMudados(c.integracao, p.base), [`specs/${p.slug}/`, `specs/${p.fase_de}/`, 'docs/planos/']) : null;
   const optsVerify = af ? { aviso: af.motivo, ...(af.cmd ? { cmd: af.cmd } : {}) } : undefined;
   const modo = af?.cmd ? { modo: 'afetado', pastas: af.pastas } : {};
+  // F14: a pasta dos logs da integração (verify e suíte de aceite) existe antes de qualquer um deles rodar.
+  try { mkdirSync(runDirDe(c, run, 'integracao'), { recursive: true }); } catch { /* o log é só diagnóstico */ }
   const vi = await rodarVerifyAsync(c.integracao, team.verify, join(runDirDe(c, run, 'integracao'), 'verify.log'), optsVerify);
   eventoVerify(repo, p.slug, 'build', vi, { onde: 'integracao', commit: head(c.integracao), ...modo });
   let vf = vi;
   const textoDe = (v) => v.completa || v.saida;
   const tocados = arquivosMudados(c.integracao, baseDosDevs(repo, p));
+  // E5/T8: a suíte de aceite roda em todo caminho que aprova o build, inclusive o verify instável que passa mais cedo.
+  const aceiteDaIntegracao = async () => {
+    const r = await suiteDeAceite({ wt: c.integracao, base: baseDosDevs(repo, p), tocados, team, log: join(runDirDe(c, run, 'integracao'), 'aceite.log'), rodar: rodarVerifyAsync, evento: (x) => evento(repo, { slug: p.slug, tipo: 'suite_aceite', estagio: 'build', run, ...x }) });
+    return r ? comDonos({ ...r, inicio, run, detalhes }) : null;
+  };
   // E1: timeout sem arquivo isolável (a suíte inteira disputou CPU), ou falha com sinais de carga só em testes que os devs não
   // tocaram: roda de novo, inteiro e sozinho (sob a trava), uma vez.
   const deCarga = (v) => v.status === 'fail' && falhaDeCarga(textoDe(v), tocados, c.integracao);
@@ -603,6 +675,8 @@ async function construir(repo, p, team, estadoTarefas) {
     eventoVerify(repo, p.slug, 'build', v2, { onde: 'integracao', commit: head(c.integracao), reexecucao: true, ...modo });
     if (v2.status === 'pass') {
       evento(repo, { slug: p.slug, tipo: 'verify_instavel', estagio: 'build', falhas: ['timeout reexecutado'], run, classe: 'infra', motivo: 'timeout ou carga; a suíte passou rodando sozinha' });
+      const aceInst = await aceiteDaIntegracao();
+      if (aceInst) return aceInst;
       return { resultado: 'pass', motivo: 'verify instável (infra): timeout ou carga; a suíte passou rodando sozinha', inicio, run, detalhes, motores: motoresDoBuild(c.runs, tarefas.map((x) => `dev-${x.n}`), team) };
     }
     // De novo com carga e só em teste alheio: a máquina segue sem fôlego (outras suítes, devs rodando testes). Não é do dev:
@@ -626,14 +700,19 @@ async function construir(repo, p, team, estadoTarefas) {
         const classe = arquivosMudados(c.integracao, p.base).length && falhas.every((f) => !arquivosMudados(c.integracao, p.base).includes(f.arquivo)) ? 'infra' : 'instavel';
         evento(repo, { slug: p.slug, tipo: 'verify_instavel', estagio: 'build', falhas: nomes, run, classe });
         if (classe === 'infra') evento(repo, { slug: p.slug, tipo: 'verify_infra', estagio: 'build', falhas: nomes, arquivos: falhas.map((f) => f.arquivo), run });
+        const aceInst = await aceiteDaIntegracao();
+        if (aceInst) return aceInst;
         return { resultado: 'pass', motivo: `verify instável${classe === 'infra' ? ' (infra, teste que o dev não tocou)' : ''}: ${nomes.join('; ')}`, inicio, run, detalhes, motores: motoresDoBuild(c.runs, tarefas.map((x) => `dev-${x.n}`), team) };
       }
     }
     const donos = suspeitos.length ? suspeitos : ['*'];
     const gap = descricaoGapVerify(falhas, optsVerify?.cmd || team.verify.cmd, vf.saida, { log: vf.log, completa: vf.completa });
     const ev = gap.evidencia ? { evidencia: gap.evidencia, arquivo: gap.arquivo } : {};
-    return { resultado: 'fail', motivo: gap.motivo, gaps: donos.map((dono) => ({ dono, descricao: gap.descricao, ...ev, ...(falhas.length ? { falhas: gap.falhas } : {}) })), inicio, run, detalhes };
+    return comDonos({ resultado: 'fail', motivo: gap.motivo, gaps: donos.map((dono) => ({ dono, descricao: gap.descricao, ...ev, ...(falhas.length ? { falhas: gap.falhas } : {}) })), inicio, run, detalhes });
   }
+  // E5/T8: suíte de aceite inteira na integração (team.qualidade), além do verify; regressão aponta a story dona do teste.
+  const ace = await aceiteDaIntegracao();
+  if (ace) return ace;
   // Suíte completa verde neste commit: aprovação e entrega reaproveitam (verify-reuso.mjs).
   if (plano) {
     // Marcas do hub (F5b): V de verify com o comando rodado e T `[wip]` dos devs que entregaram (a revisão as fecha).
@@ -647,7 +726,7 @@ async function construir(repo, p, team, estadoTarefas) {
 
 // ---------------------------------------------------------------- review / e2e / document
 /** Reviewer ou tester que reprovou e apontou gaps: o resultado vale como reprovação, mesmo com status "bloqueado". */
-const reprovouComGaps = (papel, r) => ['reviewer', 'tester', 'gerente'].includes(papel) && r?.veredito === 'reprovado' && Array.isArray(r.gaps) && r.gaps.length > 0;
+const reprovouComGaps = (papel, r) => ['reviewer', 'tester', 'gerente', 'arquiteto'].includes(papel) && r?.veredito === 'reprovado' && Array.isArray(r.gaps) && r.gaps.length > 0;
 
 // extra.nome: agente com id próprio no mesmo papel (lente); extra.run: run já escolhido; extra.pastaDividida: outros
 // agentes usam a integração agora, e o fim desta sessão não encerra os processos deles.
@@ -752,6 +831,8 @@ export async function review(repo, p, team) {
     : {};
   // A lente de arquitetura recebe a seção Arquitetura da visão (VISION.md do checkout principal, escrito pelo dono).
   const arquitetura = lentes.includes('arquitetura') ? lerVisao(repo)?.secoes?.arquitetura || '' : '';
+  // E5/T5: a lente de arquitetura é do papel arquiteto e recebe também o JSON da lei e as ADRs.
+  const lei = lentes.includes('arquitetura') ? contextoDoArquiteto(c.integracao) : null;
   const checklist = estadoRev.checklist.filter((k) => k.estado !== 'feito');
   const orientacao = existsSync(c.orientacao) ? readFileSync(c.orientacao, 'utf8') : '';
   // Erro numa lente (disco, EPERM) vira resultado de infra dela: as outras são aguardadas antes de o estágio soltar a trava.
@@ -759,11 +840,14 @@ export async function review(repo, p, team) {
     const nome = lente ? `reviewer-${lente}` : 'reviewer';
     const ficha = { nome, lente: lente || 'conformidade' };
     try {
-      const a = await revisor(repo, p, team, motorDaLente(team, i, escolhido, disponiveis), ({ resultado }) => {
-        const o = { slug: p.slug, wt: c.integracao, spec: c.spec, base: desde, tarefas, licoes, dividida, resultado, protegidos, arquitetura, orientacao };
+      const montar = ({ resultado }) => {
+        const o = { slug: p.slug, wt: c.integracao, spec: c.spec, base: desde, tarefas, licoes, dividida, resultado, protegidos, arquitetura, lei, orientacao, criteriosPlano, fase, plano };
         if (!lente) gravarIdsDoPlano(dirname(resultado), criteriosPlano);
         return lente ? promptLente(lente, o) : promptReviewer({ ...o, base: desde, rodada: reRevisao ? rodada : 1, desde: reRevisao ? desde : null, checklist, respostasDev, criteriosPlano, fase, bug: /^bug/.test(p.adw || '') });
-      }, { nome, run, pastaDividida: dividida, ...(!lente && decR.retomar ? { retomar: decR.retomar } : {}) });
+      };
+      const extra = { nome, run, pastaDividida: dividida, ...(!lente && decR.retomar ? { retomar: decR.retomar } : {}) };
+      const a = lente === 'arquitetura' ? await agenteUnico(repo, p, team, 'arquiteto', montar, extra) : await revisor(repo, p, team, motorDaLente(team, i, escolhido, disponiveis), montar, extra);
+      if (lente === 'arquitetura' && a.r) a.r = { ...a.r, gaps: gapsDe(a.r).map((g) => (g && typeof g === 'object' && g.regra ? { ...g, descricao: `${g.descricao || ''} (regra: ${g.regra})` } : g)) };
       return { ...a, ...ficha, motor: motorUsado(runDirDe(c, a.run, nome)) };
     } catch (e) { return { ...ficha, resultado: 'erro', motivo: `infra: ${nome}: ${e.message}`, inicio: agora(), run, motor: null }; }
   });
@@ -772,6 +856,8 @@ export async function review(repo, p, team) {
   // Lente que não entregou nunca aprova por omissão: a revisão inteira para (infra, ou agente bloqueado).
   const semResultado = res.find((x) => !x.r && (x.lente !== 'conformidade' || x.resultado === 'erro'));
   if (semResultado) return { resultado: 'erro', motivo: semResultado.motivo, inicio: a.inicio, run: semResultado.run };
+  // E5/T9: o veredito do arquiteto (lente de arquitetura) fica no registro; a rubrica de entrega o lê, o approve não roda revisão.
+  for (const x of res.filter((y) => y.lente)) evento(repo, { slug: p.slug, tipo: 'revisao_lente', lente: x.lente, fase, estagio: 'review', veredito: x.r?.veredito || null, gaps: gapsDe(x.r).length, run: x.run });
   const motores = [...new Set(res.map((x) => x.motor).filter(Boolean))].sort();
   const fecho = { inicio: a.inicio, run: a.run, commit_revisado, motores };
   if (a.r) guardarSessaoDoRun(repo, p.slug, team, 'reviewer', { runDir: runDirDe(c, a.run, 'reviewer'), resultado: a.r }, { cwd: c.integracao, rodada, extra: { commit: commit_revisado } });
@@ -900,7 +986,8 @@ export function ocultarToken(a, token, arquivo = null) {
 
 export async function e2e(repo, p, team) {
   const inicio = agora();
-  if (!team.run?.cmd) return { resultado: 'erro', motivo: 'team.json sem "run" (como subir o app para o e2e)', inicio };
+  // F38: sem run.cmd (biblioteca, sem app) o e2e é a conferência por execução: suíte de aceite e exemplo de uso do README, sem app nem navegador.
+  if (!team.run?.cmd) return e2eSemApp(repo, p, team, inicio);
   const c = caminhos(repo, p.slug);
   const prep = await prepararWorktree(repo, c.integracao, team);
   if (!prep.ok) return { resultado: 'erro', motivo: prep.erro, inicio };
@@ -918,6 +1005,7 @@ export async function e2e(repo, p, team) {
     evento(repo, { slug: p.slug, tipo: 'e2e_seed', status: s.status === 0 ? 'ok' : 'falhou', codigo: s.status });
   }
   const run = novoRun(c, 'e2e', p.tentativa_build);
+  const soltosAntes = naoRastreados(c.integracao); // F32: o que já estava solto antes do e2e não é do e2e
   const appDir = runDirDe(c, run, 'app');
   mkdirSync(appDir, { recursive: true });
   const appLog = createWriteStream(join(appDir, 'app.log'), { flags: 'a' });
@@ -991,11 +1079,71 @@ export async function e2e(repo, p, team) {
       const ultimo = readdirSync(c.runs).filter((d) => d.startsWith(`e2e-${p.tentativa_build}`)).sort().pop();
       guardarPlaywright(c.integracao, join(c.runs, ultimo || `e2e-${p.tentativa_build}`, 'tester'), estudio?.token);
     }
+    // F19: vídeo, trace e screenshot que o Playwright (ou o comando do tester) largou na raiz da integração vão para o run do e2e.
+    try {
+      const ultimoE2e = readdirSync(c.runs).filter((d) => d.startsWith(`e2e-${p.tentativa_build}`)).sort().pop();
+      const mv = guardarArtefatosDeE2e(c.integracao, join(c.runs, ultimoE2e || `e2e-${p.tentativa_build}`, 'tester'), { ignorar: sujosDoPreparo(repo, c.integracao) });
+      if (mv.movidos.length) evento(repo, { slug: p.slug, tipo: 'sobra_guardada', estagio: 'e2e', arquivos: mv.movidos.slice(0, 50), em: mv.destino });
+    } catch { /* guardar é conforto: o document e o approve ainda guardam o que sobrar */ }
+    // F32: arquivo que o tester criou solto na raiz (contraste.json), que não é de tarefa nem está no .gitignore, vai para o run do tester.
+    try {
+      const ultimoE2e = readdirSync(c.runs).filter((d) => d.startsWith(`e2e-${p.tentativa_build}`)).sort().pop();
+      const planoDonos = planoEFase(repo, p).plano;
+      const donos = arquivosDasTarefas(lerTarefas(repo, p.slug).map((t) => t.texto), (planoDonos?.fases || []).flatMap((f) => f.itens || []));
+      const criados = criadosNaRaiz(soltosAntes, naoRastreados(c.integracao), donos);
+      const mv = guardarSobras(c.integracao, criados, join(c.runs, ultimoE2e || `e2e-${p.tentativa_build}`, 'tester'), { ignorar: sujosDoPreparo(repo, c.integracao) });
+      if (mv.movidos.length) evento(repo, { slug: p.slug, tipo: 'sobra_guardada', estagio: 'e2e', origem: 'criado_no_e2e', arquivos: mv.movidos.slice(0, 50), em: mv.destino });
+    } catch { /* guardar é conforto */ }
     // G6/G7: o token não fica em nada do run (traces, snapshots, console, logs do app) nem no arquivo da sessão TUI.
     if (estudio) {
       for (const d of readdirSync(c.runs).filter((x) => x.startsWith(`e2e-${p.tentativa_build}`))) varrerSegredos(join(c.runs, d), [estudio.token]);
       removerArquivoDeSegredos(arquivoSegredos);
     }
+  }
+}
+
+/** F38: e2e de projeto sem app. O tester roda a suíte e o exemplo de uso; a evidência aceita qualquer comando de execução. */
+async function e2eSemApp(repo, p, team, inicio) {
+  const c = caminhos(repo, p.slug);
+  const prep = await prepararWorktree(repo, c.integracao, team);
+  if (!prep.ok) return { resultado: 'erro', motivo: prep.erro, inicio };
+  encerrarProcessosEm(c.integracao);
+  let commitTestado = null;
+  try { commitTestado = head(c.integracao); } catch { /* sem commit legível */ }
+  const run = novoRun(c, 'e2e', p.tentativa_build);
+  const soltosAntes = naoRastreados(c.integracao);
+  const tmp = join(runDirDe(c, run, 'tester'), 'tmp');
+  mkdirSync(tmp, { recursive: true });
+  const { plano, fase } = planoEFase(repo, p);
+  const aceites = plano ? aceitesDaFase(plano, fase) : [];
+  const criterios = aceites.length ? `critérios do plano${fase !== null ? ` (fase ${fase}; confira só estes)` : ''}: ${aceites.map((x) => `${x.id} — ${x.texto}`).join('; ')}` : 'seção "Critérios de aceite"';
+  const orientacao = existsSync(c.orientacao) ? readFileSync(c.orientacao, 'utf8') : '';
+  const delta = deltaDoE2e(p, team, plano, fase);
+  const comandos = { aceite: qualidadeDoTeam(team)?.cmd || null, verify: team.verify?.cmd || null };
+  try {
+    const a = await agenteUnico(repo, p, team, 'tester', ({ c: cc, resultado, runDir }) => promptTester({ slug: p.slug, wt: cc.integracao, spec: cc.spec, url: '', semApp: true, comandos, criterios, tarefas: lerTarefas(repo, p.slug), licoes: licoesDaDemanda(repo, p.slug, team), resultado, orientacao, tmp: join(runDir, 'tmp'), delta, conta: null }), { run, escrita: [tmp], origens: [] });
+    if (!a.r) return a;
+    if (!execucoesDoTester(runDirDe(c, a.run, 'tester'), { semApp: true })) {
+      evento(repo, { slug: p.slug, tipo: 'e2e_sem_execucao', run: a.run, sem_app: true });
+      return { resultado: 'erro', sem_execucao: true, motivo: MOTIVO_SEM_EXECUCAO, inicio: a.inicio, run: a.run };
+    }
+    guardarLicoes(repo, team, a.r.licoes, { slug: p.slug, run: a.run, papel: 'tester' }, runDirDe(c, a.run, 'tester'));
+    const crit = a.r.criterios || [];
+    const falhas = crit.filter((x) => x.status === 'falha');
+    if (a.r.veredito === 'aprovado' && !falhas.length) {
+      marcasDoE2e(repo, p, { plano, fase, resultado: 'pass', criterios: crit, run: a.run });
+      return { resultado: 'pass', motivo: `e2e por execução (sem app) ${a.r.placar || 'aprovado'}`, inicio: a.inicio, run: a.run, ...(commitTestado ? { commit: commitTestado } : {}) };
+    }
+    const gaps = (a.r.gaps || []).length ? a.r.gaps : falhas.map((f) => ({ dono: '*', descricao: `critério ${f.id} falhou: ${f.observado}` }));
+    if (plano) { marcasDoE2e(repo, p, { plano, fase, resultado: 'fail', criterios: crit, run: a.run }); devolverReprovados(repo, p, { plano, fase, gaps, run: a.run, por: 'tester' }); }
+    return { resultado: 'fail', motivo: `e2e reprovado ${a.r.placar || ''}`.trim(), gaps, inicio: a.inicio, run: a.run, criterios_falhos: falhas.map((f) => String(f.id)), criterios_ok: crit.filter((x) => x.status === 'ok').map((x) => String(x.id)) };
+  } finally {
+    encerrarProcessosEm(c.integracao);
+    try {
+      const ultimo = readdirSync(c.runs).filter((d) => d.startsWith(`e2e-${p.tentativa_build}`)).sort().pop();
+      const mv = guardarSobras(c.integracao, [...guardarArtefatosDeE2eLista(c.integracao), ...criadosNaRaiz(soltosAntes, naoRastreados(c.integracao))], join(c.runs, ultimo || `e2e-${p.tentativa_build}`, 'tester'), { ignorar: sujosDoPreparo(repo, c.integracao) });
+      if (mv.movidos.length) evento(repo, { slug: p.slug, tipo: 'sobra_guardada', estagio: 'e2e', arquivos: mv.movidos.slice(0, 50), em: mv.destino });
+    } catch { /* guardar é conforto */ }
   }
 }
 
@@ -1023,15 +1171,47 @@ export async function documentar(repo, p, team) {
   encerrarProcessosEm(c.integracao); // sobras de estágio anterior seguram arquivos (EPERM)
   const orientacao = existsSync(c.orientacao) ? readFileSync(c.orientacao, 'utf8') : '';
   const a = await agenteUnico(repo, p, team, 'document', ({ c: cc, resultado }) =>
-    promptDocument({ slug: p.slug, wt: cc.integracao, spec: cc.spec, base: baseDoDiff(cc.integracao, p.base), runsDir: cc.runs, resultado, orientacao }), { escrita: [join(c.integracao, 'docs')] });
+    promptDocument({ slug: p.slug, lentes: lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl')).filter((e) => e.tipo === 'revisao_lente' && e.slug === p.slug), quedas: quedasDosAgentes(cc.runs), wt: cc.integracao, spec: cc.spec, base: baseDoDiff(cc.integracao, p.base), runsDir: cc.runs, resultado, orientacao }), { escrita: [join(c.integracao, 'docs')] });
   if (!a.r) return a;
   gerarCronograma(repo, join(c.integracao, 'docs', 'cronograma.md'));
   // Já revisado: daqui em diante só entra texto e imagem em docs/ (a entrega barra o resto).
   const cm = commitar(c.integracao, `docs(${p.slug}): progresso, decisões e cronograma`, { so: ehDocumento(c.integracao) });
-  if (cm.fora.length) evento(repo, { slug: p.slug, tipo: 'sobra', estagio: 'document', arquivos: cm.fora.slice(0, 50) });
+  if (cm.fora.length) {
+    // F19: o solto que não é de ninguém vai para a pasta do run (nunca apagado), senão a fase seguinte bloqueia por árvore suja.
+    const sb = guardarSobras(c.integracao, cm.fora.filter(ehSobraMovivel), join(c.runs, a.run || 'document'), { ignorar: sujosDoPreparo(repo, c.integracao) });
+    evento(repo, { slug: p.slug, tipo: 'sobra', estagio: 'document', arquivos: cm.fora.slice(0, 50), ...(sb.movidos.length ? { guardadas: sb.movidos.slice(0, 50), em: sb.destino } : {}) });
+  }
   let commitDoc = null;
   try { commitDoc = head(c.integracao); } catch { /* sem commit legível: a aprovação não é gravada */ }
   return { resultado: 'pass', ...(commitDoc ? { commit: commitDoc } : {}), motivo: `documentação: ${cm.arquivos.join(', ') || 'sem mudanças'}${cm.fora.length ? `; fora do commit (só texto e imagem em docs/ entram depois da revisão): ${cm.fora.slice(0, 10).join(', ')}` : ''}`, inicio: a.inicio, run: a.run };
+}
+
+// ---------------------------------------------------------------- arquitetura (E5/T5)
+/**
+ * Estágio do arquiteto, antes do build, só em demanda cujo plano declara uma ADR. Ele escreve a ADR e o JSON novo na integração
+ * (só docs/arquitetura/** e docs/adr/**); o hub commita só isso. O dono aprovou o plano com a ADR declarada; o build seguinte
+ * confere o código contra o JSON novo.
+ */
+export async function arquitetura(repo, p, team) {
+  const c = caminhos(repo, p.slug);
+  const solto = foraDaBranch(c.integracao, p.branch);
+  if (solto) return { resultado: 'erro', motivo: solto, inicio: agora() };
+  const orientacao = existsSync(c.orientacao) ? readFileSync(c.orientacao, 'utf8') : '';
+  const a = await agenteUnico(repo, p, team, 'arquiteto', ({ c: cc, resultado }) => promptTecnico('arquiteto', {
+    wt: cc.integracao, resultado, orientacao,
+    contexto: [cc.spec, 'VISION.md (seção Arquitetura e Princípios)', 'docs/arquitetura/arquitetura.json', 'docs/adr/'],
+    tarefa: `A SPEC da demanda "${p.slug}" declara uma ADR: a estrutura do projeto muda. Escreva a ADR (docs/adr/NNNN-<tema>.md: contexto, decisão, alternativa descartada e motivo, consequência) e o docs/arquitetura/arquitetura.json novo, juntos, na pasta de trabalho. Mantenha o schema (modulos, permite, ignorar): dependência fora de "permite" é proibida. Só mude os módulos e as dependências que a SPEC pede. Não escreva código nem teste. Liste a ADR em "adrs" e os arquivos em "arquivos".`,
+  }), { escrita: [join(c.integracao, 'docs', 'arquitetura'), join(c.integracao, 'docs', 'adr')] });
+  if (!a.r) return a;
+  const doArq = (f) => /^docs\/(arquitetura|adr)\//.test(String(f).replace(/\\/g, '/'));
+  const cm = commitar(c.integracao, `docs(${p.slug}): ADR e arquitetura`, { permitidos: doArq });
+  const adrs = (Array.isArray(a.r.adrs) ? a.r.adrs : []).map((x) => String(x).replace(/\\/g, '/')).filter((x) => /^docs\/adr\/.+\.md$/.test(x) && existsSync(join(c.integracao, x)));
+  const erro = (m) => ({ resultado: 'erro', motivo: `arquiteto bloqueado: ${m}`, inicio: a.inicio, run: a.run });
+  if (cm.alheios?.length) return erro(`escreveu fora de docs/arquitetura e docs/adr (${cm.alheios.slice(0, 5).join(', ')}); só o arquiteto escreve ali e só ali neste estágio`);
+  if (!adrs.length) return erro('sem ADR: a arquitetura só muda por decisão (liste a ADR em "adrs", em docs/adr/*.md)');
+  const lido = existsSync(join(c.integracao, ARQUIVO_ARQUITETURA)) ? lerArquitetura(readFileSync(join(c.integracao, ARQUIVO_ARQUITETURA), 'utf8')) : { ok: false, erro: 'o arquivo não existe' };
+  if (!lido.ok) return erro(`${ARQUIVO_ARQUITETURA} inválido: ${lido.erro}`);
+  return { resultado: 'pass', motivo: `ADR ${adrs.join(', ')} e ${ARQUIVO_ARQUITETURA} gravados${cm.hash ? '' : ' (nada novo a commitar)'}`, inicio: a.inicio, run: a.run };
 }
 
 // ---------------------------------------------------------------- reproduzir (F7)
@@ -1147,5 +1327,6 @@ function barraDoTipo(repo, p, team, c, run, inicio, detalhes) {
 }
 
 // E4 enxame: o estágio da mãe (`enxame`) e o da fase (`gerente`) recebem de cá o que é daqui (enxame-estagios.mjs não importa este arquivo).
+const { aceite } = estagiosDoAceite({ caminhos, agenteUnico, planoEFase });
 const { enxame, gerente } = estagiosDoEnxame({ caminhos, build, agenteUnico, executar, novoRun, lerTarefas, permBase, rodarVerify: rodarVerifyAsync, eventoVerify, arquivosMudados, falhaDeCarga });
-export const ESTAGIOS = { reproduzir, build, review, e2e, document: documentar, enxame, gerente };
+export const ESTAGIOS = { reproduzir, arquitetura, aceite, build, review, e2e, document: documentar, enxame, gerente };

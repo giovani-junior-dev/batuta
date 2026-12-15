@@ -85,7 +85,7 @@ export function metricas(repo, team) {
   const rev = reversoes(repo, team.pr_base, ds.map((d) => d.slug));
   const linhas = ds.map((d) => {
     const h = d.historico || [];
-    const reprovacoes = h.filter((x) => x.resultado === 'fail' && x.estagio !== 'build' && x.estagio !== 'reproduzir').length;
+    const reprovacoes = h.filter((x) => x.resultado === 'fail' && x.estagio !== 'build' && x.estagio !== 'reproduzir' && x.estagio !== 'aceite').length;
     const fim = d.entrega?.quando || (d.estado === 'concluido' ? h[h.length - 1]?.fim : null);
     return {
       slug: d.slug, estado: d.estado, criado: d.criado || null, fim: fim || null,

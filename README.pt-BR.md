@@ -23,6 +23,8 @@ Claude Code ─ plugin agy-sdlc (orquestrador, comandos, skills, hooks)
 
 Em servidor (VPS Linux, Estúdio pelo navegador atrás do Cloudflare Access): siga `docs/instalacao-vps.md`.
 
+Vindo do plugin sdlc antigo: siga `docs/migracao-do-sdlc.md` (o que foi portado e como migrar um projeto).
+
 ### 2. Uma vez por projeto (novo ou já em andamento)
 1. Abra o Claude Code na pasta do projeto, que precisa ser um repositório git. No PowerShell, caminho com espaço vai entre aspas: `cd "C:\...\Meus Projetos\projeto"`.
 2. Rode `/agy-sdlc:adopt`. Primeiro ele simula e mostra o que detectou no projeto, com a evidência de cada escolha, e só pergunta a branch base. Depois grava `.agy-sdlc/team.json` com:

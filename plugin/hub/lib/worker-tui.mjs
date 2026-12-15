@@ -20,6 +20,7 @@ import { gravarArquivoDeSegredos, notaDeSegredos, semSegredos } from './segredos
 import { registrarSessaoCanal, removerSessaoCanal, garantirCanalAgy } from './canal-sessao.mjs';
 import { cobrancaEntrega, LEMBRETE_ENTREGA } from './canal.mjs';
 import { entregaDoRun } from './resultado.mjs';
+import { PERSONA } from './papeis.mjs';
 
 /** Ids de modelo do `agy models` (o esforço vem no fim do id). Vazio se não deu para listar. */
 export function idsModelosAgy() {
@@ -48,7 +49,6 @@ export function argsModeloAgy(modelo, esforco, ids) {
 // Erro de sistema num comando do agente (sandbox/permissão): é ambiente, não código do agente.
 const NEGADO_SISTEMA = /EPERM|operation not permitted|UnauthorizedAccess|Access is denied|acesso (?:ao caminho .* )?negado|EACCES/i;
 
-const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document', gerente: 'sdlc-gerente' };
 const ERRO_API = /⚠\s*([A-Z_]+)\s*\(code (\d{3})\)/;
 // Ocioso = rodapé "? for shortcuts" (trabalhando mostra "esc to cancel"). Na abertura também vale "Auto mode:".
 const PRONTO = /for shortcuts|Auto mode: edits/i;

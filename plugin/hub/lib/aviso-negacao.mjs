@@ -2,15 +2,19 @@
 // Tudo vem do que a política já sabe (papel e áreas do ctx); nenhuma regra nova.
 
 import { textoDeTestePesado } from './teste-pesado.mjs';
+import { limiteDoPapel } from './limite-papel.mjs';
 
 const MOTIVOS = [
   [/^teste-pesado-trava-ocupada/, 'um verify do hub tem a trava de CPU desta máquina'],
-  [/^plano-protegido/, 'o plano.html e os arquivos de controle do hub só mudam pelo hub'],
+  [/^arquitetura-protegida/, 'docs/arquitetura/** é lei do projeto: só o arquiteto altera, com ADR, no estágio dele; peça ao orquestrador'],
+  [/^aceite-protegido/, 'a pasta da suíte de aceite (team.json → qualidade.pasta) é do papel qualidade: o dev não altera o teste; se ele está errado, chame reportar_bloqueio (tipo spec, citando aceite) e a correção volta à qualidade'],
+  [/^plano-protegido/,'o plano.html e os arquivos de controle do hub só mudam pelo hub'],
   [/^(comando-proibido|comando-indireto|criar-link|docker-desligado)/, 'este comando está na lista de proibidos para os agentes'],
   [/^(tester-|comando-ilegivel)/, 'o shell do tester só aceita leitura simples e gravação na pasta tmp do run'],
   [/^reviewer-/, 'este papel só lê: não instala nem grava por shell'],
   [/^gerente-/, 'o gerente só roda os comandos do hub da própria fase e git de leitura'],
   [/^mcp-/, 'este MCP ou endereço não está liberado para o papel'],
+  [/^limite-do-papel/, 'o limite de escrita da persona (escreve: e nunca:) não cobre este caminho'],
   [/^(escrita-fora|pasta-externa)/, 'o caminho está fora da área de escrita do papel'],
   [/^leitura-fora/, 'o caminho está fora da área de leitura do papel'],
   [/^apagar-proibido/, 'nenhum agente apaga arquivo por ferramenta (use remover_arquivos)'],
@@ -27,6 +31,8 @@ export function permitidoDoPapel(ctx) {
   if (papel === 'tester') partes.push('comandos de shell não são permitidos além de leitura simples e gravação na pasta tmp do run');
   else if (['reviewer', 'batedor', 'gerente'].includes(papel)) partes.push('este papel só lê: use as ferramentas de leitura e não grave por shell');
   if (ctx?.mcp?.length) partes.push(`use as ferramentas do MCP ${lista(ctx.mcp)}${ctx.rede?.length ? ` (hosts permitidos: ${lista(ctx.rede)})` : ''} para o que o shell faria`);
+  const lim = limiteDoPapel(papel);
+  if (lim) partes.push(`o limite do papel ${papel} é escreve: ${lim.escreve.join(', ') || 'nada'}; nunca: ${lim.nunca.join(', ') || 'nada'} (globs relativos à pasta de trabalho)`);
   if (ctx?.escrita?.length) partes.push(`grave só em ${lista(ctx.escrita)}`);
   if (ctx?.leitura?.length) partes.push(`leia só em ${lista(ctx.leitura)}`);
   return partes;

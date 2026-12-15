@@ -18,7 +18,7 @@ test('modelos curto e faseado preservam o contrato literal de marcação do plan
       '<body data-slug="{{SLUG}}" data-intent="intent/{{SLUG}}.md">',
       '<div class="phase" data-fase="1" data-status="draft">',
       '<li data-id="T1.1" data-tipo="tarefa" data-dono="dev-1" data-arquivos="{{',
-      '<li data-id="A1" data-tipo="aceite">',
+      '<li data-id="A1" data-tipo="aceite" data-prova="teste">',
       '<li data-id="V1" data-tipo="validacao" data-por="verify">',
       '<code class="status">[]</code>',
       '<span class="evid" data-run="{{',

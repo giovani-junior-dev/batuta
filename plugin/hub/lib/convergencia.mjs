@@ -6,7 +6,7 @@ export function reprovacoesSeguidas(p) {
   let gapsMaisAntigos;
   for (const h of [...(p.historico || [])].reverse()) {
     if (p.refeito_em && h.estagio === 'build' && h.tentativa === p.refeito_em) break;
-    if (h.estagio === 'build' || h.estagio === 'reproduzir') continue; // reprodução sem prova não é reprovação do que foi construído
+    if (h.estagio === 'build' || h.estagio === 'reproduzir' || h.estagio === 'aceite') continue; // reprodução sem prova não é reprovação do que foi construído
     if (h.resultado === 'pass') continue;
     if (h.resultado === 'erro') break;
     if (h.resultado === 'fail' && !h.ambiente) {
@@ -20,7 +20,12 @@ export function reprovacoesSeguidas(p) {
 }
 
 export function alvoDoRefazer(p) {
-  return [...(p.historico || [])].reverse().find((h) => h.estagio === 'review' && h.resultado === 'pass' && h.commit_revisado)?.commit_revisado || p.commit_inicial;
+  const h = [...(p.historico || [])];
+  const revisado = h.reverse().findIndex((x) => x.estagio === 'review' && x.resultado === 'pass' && x.commit_revisado);
+  // E5/T7: o aceite provado depois da última revisão aprovada é o piso: o "jogar fora" não perde os testes de aceite da story.
+  const aceite = h.findIndex((x) => x.estagio === 'aceite' && x.resultado === 'pass');
+  if (p.aceite?.commit && aceite !== -1 && (revisado === -1 || aceite < revisado)) return p.aceite.commit;
+  return revisado === -1 ? p.commit_inicial : h[revisado].commit_revisado;
 }
 
 export function refazerIntegracao(wt, p, base) {

@@ -1,9 +1,9 @@
 // Executa UM agente agy por ACP até ele gravar o resultado: política, eventos, watchdog, retomada.
 import { existsSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { AcpClient, mcpCanal, mcpServer } from './acp.mjs';
 import { decidir } from './policy.mjs';
-import { criarAvisosDeNegacao } from './aviso-negacao.mjs';
+import { criarAvisosDeNegacao, explicarNegacao } from './aviso-negacao.mjs';
 import { agora, anexarJsonl, gravarJson, gravarTexto, lerJson, lerJsonl } from './util.mjs';
 import { alertar } from './alertas.mjs';
 import { ARQ_SERVIDOR_OC, COTA, MOTORES_ADAPTADOR, ehErroAuth, mensagemQueda, acpDe, avisoDeCota, limiteDoUpdate, resetDaCota, ajustarEsforco, niveisAgy, separarSufixoAgy, textoPersona } from './motores.mjs';
@@ -14,8 +14,8 @@ import { semSegredos as ocultar } from './segredos.mjs';
 import { encerrarProcessosEm } from './processos.mjs';
 import { entregaDoRun, recusaNoTexto, validarResultado } from './resultado.mjs';
 import { cobrancaEntrega, LEMBRETE_ENTREGA } from './canal.mjs';
+import { PERSONA } from './papeis.mjs';
 
-const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-tester', document: 'sdlc-document', batedor: 'sdlc-batedor', gerente: 'sdlc-gerente' };
 
 
 /**
@@ -32,10 +32,23 @@ const PERSONA = { dev: 'sdlc-dev', reviewer: 'sdlc-reviewer', tester: 'sdlc-test
  * @param {string} [o.promptNovo]
  * @returns {Promise<{ ok: boolean, resultado?: object, erro?: string, sessionId?: string, retomada: boolean }>}
  */
+// Agentes em andamento por pasta: vários no mesmo cwd (debate da fundação, lentes da revisão) não podem limpar os processos
+// uns dos outros. A limpeza do fim da sessão (encerrarProcessosEm) casa a linha de comando com a pasta, e o canal MCP
+// (`--sessao <cwd>`) de quem ainda trabalha casava: o primeiro a terminar derrubava a entrega dos outros.
+const ativosPorCwd = new Map();
+const chaveCwd = (cwd) => resolve(String(cwd)).toLowerCase();
+const outrosNaPasta = (cwd) => (ativosPorCwd.get(chaveCwd(cwd)) || 0) > 1;
+
 export async function rodarAgente(o) {
   const abertos = [];
   const info = { retomada: false };
-  try { return { ...(await rodarSessao(o, abertos, info)), retomada: info.retomada }; } finally { await Promise.all(abertos.map((c) => c.encerrar())); } // erro no meio (disco cheio, EPERM) não deixa o processo do agente vivo; e quando o estágio segue, ele já saiu de fato
+  const chave = chaveCwd(o.cwd);
+  ativosPorCwd.set(chave, (ativosPorCwd.get(chave) || 0) + 1);
+  try { return { ...(await rodarSessao(o, abertos, info)), retomada: info.retomada }; } finally {
+    const n = (ativosPorCwd.get(chave) || 1) - 1;
+    if (n > 0) ativosPorCwd.set(chave, n); else ativosPorCwd.delete(chave);
+    await Promise.all(abertos.map((c) => c.encerrar()));
+  } // erro no meio (disco cheio, EPERM) não deixa o processo do agente vivo; e quando o estágio segue, ele já saiu de fato
 }
 
 async function rodarSessao(o, abertos, info) {
@@ -85,6 +98,11 @@ async function rodarSessao(o, abertos, info) {
 
   const avisosNegacao = []; // explicações de negação do turno, ainda não entregues ao agente
   const avisoDeNegacao = criarAvisosDeNegacao(); // uma explicação por regra por execução
+  // F31: negações do turno em curso (com a explicação, mesmo a repetida) e quando a última aconteceu: se o motor encerra a sessão
+  // logo depois de uma negação, o hub registra a causa (sessao_encerrada_por_negacao) e retoma a sessão com a explicação.
+  let negadosTurno = [];
+  let negadoEm = 0;
+  const JANELA_NEGACAO_MS = 30000;
   const abrir = () => {
     let servidor = null;
     if (motor === 'opencode' && process.env.AGY_SDLC_OC_SERVIDOR !== '0') {
@@ -104,6 +122,8 @@ async function rodarSessao(o, abertos, info) {
           // A recusa do ACP não leva texto: a explicação chega como orientação no próximo turno (mesma fila das mensagens do orquestrador).
           const aviso = avisoDeNegacao(d, ctx, { resultado: resultadoArq });
           if (aviso) { avisosNegacao.push(aviso); anexarJsonl(eventos, { tipo: 'negacao_explicada', regra: d.regra }); }
+          negadosTurno.push({ regra: d.regra, ferramenta: d.ferramenta, alvo: String(d.alvo || '').replace(/\s+/g, ' ').slice(0, 160), explicacao: aviso || explicarNegacao(d, ctx, { resultado: resultadoArq }) });
+          negadoEm = Date.now();
         }
         ultimoEvento = Date.now();
         return d.optionId ? { optionId: d.optionId } : null;
@@ -139,7 +159,7 @@ async function rodarSessao(o, abertos, info) {
     Object.assign(sessao, extra);
     gravarJson(join(runDir, 'sessao.json'), sessao);
     cliente.kill();
-    const sobra = o.pastaDividida ? [] : encerrarProcessosEm(cwd); // processos que o agente deixou rodando no worktree (dividida: o estágio limpa no fim)
+    const sobra = o.pastaDividida || outrosNaPasta(cwd) ? [] : encerrarProcessosEm(cwd); // processos que o agente deixou rodando no worktree (dividida: o estágio limpa no fim)
     if (sobra.length) anexarJsonl(eventos, { tipo: 'limpeza', encerrados: sobra.length, exemplos: sobra.slice(0, 3).map((p) => p.cmd) });
   };
 
@@ -223,7 +243,10 @@ async function rodarSessao(o, abertos, info) {
 
   let proximoPrompt = o.prompt;
   const metaDaSessao = ehAdaptador ? SESSAO_ACP[motor].meta : null; // Claude: sem a config pessoal do usuário (settingSources vazio)
-  try {
+  // Vários OpenCode abrindo juntos disputam o SQLite dele: "database is locked" na abertura passa sozinho. Até 3 tentativas.
+  const ESPERA_LOCK = (process.env.AGY_SDLC_OC_ESPERA_LOCK || '1500,4000').split(',').map(Number);
+  let tentativasLock = 0;
+  while (true) try {
     await cliente.initialize();
     let s = null;
     if (retomar) {
@@ -255,7 +278,18 @@ async function rodarSessao(o, abertos, info) {
     // Conversa reaberta sem a lista de modelos: segue no modelo em que estava (o id do agy leva o esforço no fim).
     else if (!info.retomada || idsModelos.length) await aplicarModelo(); else sessao.modelo = o.modelo || null;
     gravarJson(join(runDir, 'sessao.json'), sessao);
+    break;
   } catch (e) {
+    if (motor === 'opencode' && !cliente.vivo) await new Promise((r) => setTimeout(r, 100)); // o stderr final chega logo depois do exit
+    if (motor === 'opencode' && tentativasLock < ESPERA_LOCK.length && /database is locked/i.test(`${e.message}\n${cliente.stderr}`)) {
+      const ms = ESPERA_LOCK[tentativasLock++] + Math.floor(Math.random() * 500);
+      anexarJsonl(eventos, { tipo: 'nova_tentativa', motivo: 'database is locked na abertura', n: tentativasLock, espera_ms: ms });
+      carregando = false;
+      await cliente.encerrar(2000);
+      await new Promise((r) => setTimeout(r, ms));
+      cliente = abrir();
+      continue;
+    }
     anexarJsonl(eventos, { tipo: 'erro', fase: 'abrir', erro: e.message, stderr: cliente.stderr.slice(-800) });
     await alertar(runDir, 'nao_abriu', e.message);
     fechar({ erro: e.message });
@@ -308,6 +342,7 @@ async function rodarSessao(o, abertos, info) {
     textoTurno = '';
     textoFinal = '';
     limiteAcp = null;
+    negadosTurno = [];
     let travou = false;
     interrompidoPorControle = false;
     const vigia = setInterval(() => {
@@ -343,6 +378,18 @@ async function rodarSessao(o, abertos, info) {
     // Cota que o adaptador devolve como erro do prompt (Codex: -32603 usageLimitExceeded; 429): é cota, não queda do processo.
     if (morreu && cliente.vivo && COTA.test(morreu)) { textoTurno += `\n${morreu}`; morreu = null; }
 
+    // F31: a sessão acabou (processo saiu ou o turno foi cancelado sem o hub pedir) logo depois de uma permissão negada. O motor
+    // tratou a negação como fatal: fica registrado com a regra e a sessão é retomada com a explicação, em vez de passar por "queda".
+    const ultimoNegado = negadosTurno[negadosTurno.length - 1] || null;
+    const sessaoCaiu = !!(morreu || !cliente.vivo);
+    const encerradaPorNegacao = !!ultimoNegado && Date.now() - negadoEm < JANELA_NEGACAO_MS && (sessaoCaiu || (stop === 'cancelled' && !travou));
+    if (encerradaPorNegacao) anexarJsonl(eventos, { tipo: 'sessao_encerrada_por_negacao', regra: ultimoNegado.regra, ferramenta: ultimoNegado.ferramenta, alvo: ultimoNegado.alvo, como: sessaoCaiu ? 'processo_saiu' : 'turno_cancelado', detalhe: String(morreu || stop || '').slice(0, 200) });
+    const promptDeNegacao = () => {
+      const msgs = [...new Set(negadosTurno.map((n) => n.explicacao))];
+      avisosNegacao.splice(0);
+      return `Pedido negado pela política do hub (a sua sessão acabou logo depois da negação):\n${msgs.map((m) => `- ${m}`).join('\n')}\n\nContinue a MESMA tarefa por um caminho permitido, sem refazer o que já está pronto. ${LEMBRETE_ENTREGA}`;
+    };
+
     if (morreu || !cliente.vivo) {
       // Token vencido / sem login: relançar não resolve; o dono refaz o login do motor deste papel.
       if (morreu && ehErroAuth(morreu)) {
@@ -352,7 +399,7 @@ async function rodarSessao(o, abertos, info) {
         return { ok: false, fase: 'auth', erro: mensagemQueda(motor, o.modelo, morreu), sessionId: sessao.sessionId };
       }
       if (sessao.relancamentos >= wd.relancamentos) {
-        anexarJsonl(eventos, { tipo: 'erro', fase: 'processo', erro: morreu || 'processo morreu', stderr: cliente.stderr.slice(-800) });
+        anexarJsonl(eventos, { tipo: 'erro', fase: 'processo', erro: morreu || 'processo morreu', stderr: cliente.stderr.slice(-800), ...(encerradaPorNegacao ? { causa: 'negacao', regra: ultimoNegado.regra } : {}) });
         await alertar(runDir, 'caiu_teto', `${morreu || 'processo morreu'}; já relançado ${sessao.relancamentos} vez(es)`);
         fechar({ erro: 'processo_morreu' });
         return { ok: false, erro: mensagemQueda(motor, o.modelo, morreu), sessionId: sessao.sessionId };
@@ -372,7 +419,7 @@ async function rodarSessao(o, abertos, info) {
         fechar({ erro: 'nao_retomou' });
         return { ok: false, erro: `nao retomou sessao: ${e.message}`, sessionId: sessao.sessionId };
       }
-      proximoPrompt = `Você foi interrompido por uma queda técnica. Continue a MESMA tarefa de onde parou, sem refazer o que já está pronto. ${LEMBRETE_ENTREGA}`;
+      proximoPrompt = encerradaPorNegacao ? promptDeNegacao() : `Você foi interrompido por uma queda técnica. Continue a MESMA tarefa de onde parou, sem refazer o que já está pronto. ${LEMBRETE_ENTREGA}`;
       continue;
     }
 
@@ -410,7 +457,7 @@ async function rodarSessao(o, abertos, info) {
         return { ok: false, erro: 'agente travado (passou do teto de cutucadas)', sessionId: sessao.sessionId };
       }
       sessao.cutucadas++;
-      proximoPrompt = `Você ficou parado. Continue a tarefa agora, sem refazer o que já fez. ${LEMBRETE_ENTREGA}`;
+      proximoPrompt = encerradaPorNegacao ? promptDeNegacao() : `Você ficou parado. Continue a tarefa agora, sem refazer o que já fez. ${LEMBRETE_ENTREGA}`;
       continue;
     }
 

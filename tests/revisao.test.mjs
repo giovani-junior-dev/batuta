@@ -469,6 +469,8 @@ test('F2: entrega pelo GitHub empurra e junta só o commit conferido (--match-he
   const gh = join(mkdtempSync(join(tmpdir(), 'agy-gh-')), 'gh.cjs');
   writeFileSync(gh, `const fs=require('fs');const a=process.argv.slice(2);const c=JSON.parse(fs.readFileSync(process.env.GH_CENARIO,'utf8'));fs.appendFileSync(process.env.GH_LOG,JSON.stringify(a)+'\\n');
 if(a[0]==='--version'){console.log('gh 2');process.exit(0)}
+if(a[0]==='api'&&a[1]==='user'){console.log('x');process.exit(0)}
+if(a[0]==='repo'&&a[1]==='view'){console.log(JSON.stringify({owner:{login:'x',type:'User'},viewerPermission:'ADMIN'}));process.exit(0)}
 if(a[0]==='pr'&&a[1]==='merge'&&a[2]==='--help'){console.log(c.velho?'--merge':'--match-head-commit SHA');process.exit(0)}
 const head=()=>require('child_process').execFileSync('git',['rev-parse','refs/heads/feat/todo'],{cwd:process.env.GH_REMOTO,encoding:'utf8'}).trim();
 if(a[0]==='pr'&&a[1]==='view'&&a.includes('number,url,state,baseRefName')){console.log(JSON.stringify(c.pr||{number:1,url:'https://github.com/x/y/pull/1',state:'OPEN',baseRefName:'dev'}));process.exit(0)}
@@ -480,7 +482,8 @@ process.exit(1)`);
   const p = projeto({ envExtra: env });
   p.aprovar();
   git(remoto, 'init', '-q', '--bare');
-  git(p.repo, 'remote', 'add', 'origin', 'https://github.com.invalid/x/y.git');
+  // F39: o dono/repo sai do origin; o host .invalid garante que nenhum fetch chega à rede.
+  git(p.repo, 'remote', 'add', 'origin', 'https://git.invalid/github.com/x/y.git');
   git(p.repo, 'config', 'remote.origin.pushurl', remoto);
   {
     const rodar = (c) => { writeFileSync(env.GH_CENARIO, JSON.stringify(c)); writeFileSync(env.GH_LOG, ''); return p.hub('entregar', 'todo', '--confirmado'); };

@@ -16,7 +16,7 @@ const FIM_DA_SAIDA = 6000;
 const RODADAS = 2; // a prova roda duas vezes: teste que falha ou passa por sorte (Math.random, relógio) não prova nada
 
 /** Fim da saída, sem segredo: é o que vai para log, evidência e gap. */
-const cauda = (texto) => mascarar(String(texto ?? '')).slice(-FIM_DA_SAIDA).trim();
+export const cauda = (texto) => mascarar(String(texto ?? '')).slice(-FIM_DA_SAIDA).trim();
 
 /**
  * Caminho do arquivo de teste: relativo, dentro do projeto, só letras, números e `_ @ + = , . - /`. Sem `..`, sem `-` na
@@ -64,7 +64,7 @@ export function comandoValido(comando, teste, isolado = '') {
 }
 
 // Variáveis que mudariam o que o node carrega (--import, --require) ou o contexto de teste do pai.
-const envDoTeste = () => {
+export const envDoTeste = () => {
   const env = envSemEstudio();
   for (const k of Object.keys(env)) if (/^NODE_(OPTIONS|TEST_CONTEXT)$/i.test(k)) delete env[k];
   return env;
@@ -80,7 +80,7 @@ function rodar(cwd, argv) {
 const gitDe = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 
 /** Remove o worktree sem seguir link (junction/symlink do preparo) para dentro do projeto. */
-function removerWorktree(repo, dir) {
+export function removerWorktree(repo, dir) {
   try {
     if (existsSync(dir)) for (const f of readdirSync(dir)) { try { if (lstatSync(join(dir, f)).isSymbolicLink()) unlinkSync(join(dir, f)); } catch { /* não é link */ } }
   } catch { /* pasta ilegível: o rm abaixo tenta */ }

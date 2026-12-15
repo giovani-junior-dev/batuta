@@ -20,7 +20,7 @@ import { TRAVA_PRESA_MS, comTrava, gravarJson, lerJson, lerJsonl } from './util.
 import { itensDaSecao, lerVisao } from './visao.mjs';
 
 /** Sempre protegidos: a configuração do time, as regras dos agentes (em qualquer pasta: subprojeto também tem) e a licença. */
-export const SEMPRE_PROTEGIDOS = ['.agy-sdlc/**', '**/.claude/**', '**/CLAUDE.md', '**/AGENTS.md', 'LICENSE*', 'COPYING*', 'NOTICE*', 'VISION.md', 'docs/planos/**/plano.html'];
+export const SEMPRE_PROTEGIDOS = ['.agy-sdlc/**', '**/.claude/**', '**/CLAUDE.md', '**/AGENTS.md', 'LICENSE*', 'COPYING*', 'NOTICE*', 'VISION.md', 'docs/planos/**/plano.html', 'docs/arquitetura/**'];
 export const LIMITES = ['demandas_dia', 'entregas_auto_dia', 'sessoes_dia', 'horas_agente_dia'];
 export const LIMITES_PADRAO = Object.fromEntries(LIMITES.map((k) => [k, 0]));
 /** Demandas seguidas bloqueadas ou esgotadas que pausam o hub. */

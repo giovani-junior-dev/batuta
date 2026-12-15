@@ -49,6 +49,7 @@ Inside your project (a git repository):
 ```
 
 Running on a Linux server: see `docs/instalacao-vps.md` (Portuguese).
+Coming from the old sdlc plugin: see `docs/migracao-do-sdlc.md` (Portuguese).
 
 ## Commands
 

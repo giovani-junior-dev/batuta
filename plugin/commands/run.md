@@ -36,7 +36,7 @@ Rode `echo "$AGY_SDLC_DENTRO_ESTUDIO"` (no PowerShell: `$env:AGY_SDLC_DENTRO_EST
   4. Segundo bloqueio igual, ou caso da lista fechada: PushNotification e uma mensagem consolidada ao dono.
   5. **Teto de rodadas de revisão** (motivo "teto de rodadas"): é do dono. Mande a checklist aberta numa mensagem só e pare; não rode `retomar`.
 - **`concluido`:**
-  1. Grave `notes/entrega-<slug>.md` no ai-memory do projeto: o que foi entregue, tentativas, gaps corrigidos, placar do e2e e a branch.
+  1. Rode `HUB memoria <slug>` e grave `notes/entrega-<slug>.md` no ai-memory com o `workspace` e o `project` que ele devolve (o `project` do `.ai-memory.toml` do repositório; sem o TOML ele cai no nome da pasta e traz um aviso: repasse ao dono; nunca grave sem `project`). Conteúdo: o que foi entregue, tentativas, gaps corrigidos, placar do e2e e a branch.
   2. Mostre ao dono o resumo: branch `feat/<slug>`, commits, placar, cronograma e `docs/progress.md`.
   3. Entrega (merge na base):
      - **Modo ausente ligado com merge** (`HUB ausente --status`): rode `HUB entregar <slug>`. O dono autorizou por escrito; o hub confere os gates (todos os estágios aprovados, revisão depois do último build) e nunca faz merge em `main`/`master`. Se os gates falharem, resolva o que falta ou pare com `HUB ausente --parar --motivo "..."`.
