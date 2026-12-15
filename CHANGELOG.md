@@ -2,6 +2,12 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.58.9] - 2026-12-15
+
+### Corrigido
+- **O freio de bloqueios seguidos só conta o que é da demanda.** Bloqueios causados por cota do motor, infraestrutura, ambiente ou agente que caiu sem resultado não entram mais na conta. Uma demanda retomada, ou que começou um estágio de novo, sai da sequência. O limite agora é configurável no `team.json`, em `freios.bloqueios_seguidos` (o padrão continua 3).
+- **A TUI não é mais dada como encerrada por engano no Windows.** Com várias TUIs abertas, o terminal às vezes anunciava o fim sem código de saída (erro "AttachConsole failed" do node-pty) enquanto o agente seguia trabalhando. Agora o Estúdio confere o processo: se ele ainda está vivo, o terminal continua aberto até o processo sair de verdade.
+
 ## [0.58.8] - 2026-12-15
 
 ### Corrigido

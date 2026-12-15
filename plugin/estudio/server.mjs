@@ -369,6 +369,20 @@ export const recusadaNoModoTeste = (caminho, metodo = 'GET', busca = '') => modo
 /** Upgrade de WebSocket no modo de teste: nenhum. Nem o do navegador: a ponte do noVNC repassa teclado e mouse (P1). */
 export const upgradeRecusadoNoModoTeste = () => modoTeste();
 
+/** O processo ainda existe? (sinal 0 só confere; EPERM quer dizer que existe, de outro dono). */
+export function pidVivo(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
+}
+
+/**
+ * M1: fim de pty que não é fim. No Windows, com várias TUIs, o node-pty anuncia a saída sem código (falha no
+ * AttachConsole do agente de console do ConPTY) enquanto o processo segue vivo. Só vale no Windows, sem código e com PID vivo.
+ */
+export function saidaFalsa({ exitCode, pid, plataforma = process.platform, vivo = pidVivo } = {}) {
+  return plataforma === 'win32' && (exitCode === undefined || exitCode === null) && vivo(pid);
+}
+
 /** Um terminal (pty) com replay do que já saiu. Continua guardando o buffer depois de encerrado. */
 class Terminal {
   constructor(id, { rotulo, cmd, args, cwd, env, sobDemanda }) {
@@ -390,14 +404,31 @@ class Terminal {
       this.agendarGravacao();
       for (const c of this.clientes) c.send(JSON.stringify({ tipo: 'saida', dados: d }));
     });
-    this.proc.onExit(({ exitCode }) => {
-      this.proc = null; this.fim = new Date().toISOString(); this.codigo = exitCode;
-      this.gravar();
-      for (const c of this.clientes) c.send(JSON.stringify({ tipo: 'fim', codigo: exitCode }));
+    this.parando = false;
+    const proc = this.proc;
+    proc.onExit(({ exitCode }) => {
+      if (this.proc !== proc) return;
+      // M1: no Windows o ConPTY às vezes anuncia o fim sem código (o "AttachConsole failed" do node-pty com várias TUIs)
+      // com o processo ainda vivo. Fim sem código e PID vivo não é fim: o terminal segue vivo até o PID sair de verdade.
+      if (!this.parando && saidaFalsa({ exitCode, pid: proc.pid })) { this.vigiarPid(proc); return; }
+      this.encerrar(proc, exitCode);
     });
     for (const c of this.clientes) c.send(JSON.stringify({ tipo: 'vivo', rotulo: this.rotulo }));
   }
-  escrever(d) { if (this.proc) this.proc.write(d); }
+  encerrar(proc, codigo) {
+    if (this.proc !== proc) return;
+    if (this.vigiaPid) { clearInterval(this.vigiaPid); this.vigiaPid = null; }
+    this.proc = null; this.fim = new Date().toISOString(); this.codigo = codigo;
+    this.gravar();
+    for (const c of this.clientes) c.send(JSON.stringify({ tipo: 'fim', codigo }));
+  }
+  /** M1: depois de um fim falso, confere o PID a cada 2 s e encerra quando ele sair (ou quando pedirem para parar). */
+  vigiarPid(proc) {
+    if (this.vigiaPid) return;
+    this.vigiaPid = setInterval(() => { if (this.parando || !pidVivo(proc.pid)) this.encerrar(proc, null); }, 2000);
+    this.vigiaPid.unref?.();
+  }
+  escrever(d) { if (this.proc) try { this.proc.write(d); } catch { /* console fechado: o vigia do PID encerra */ } }
   agendarGravacao() {
     if (!this.arquivo || this.timerGravar) return;
     this.timerGravar = setTimeout(() => { this.timerGravar = null; this.gravar(); }, 2000);
@@ -432,6 +463,7 @@ class Terminal {
   }
   parar() {
     const p = this.proc;
+    this.parando = true;
     try { p?.kill(); } catch { /* já saiu */ }
     // No Linux o kill do pty manda SIGHUP, que um programa travado (o agy esperando login, por exemplo) ignora.
     if (p && process.platform !== 'win32') setTimeout(() => { try { p.kill('SIGKILL'); } catch { /* já saiu */ } }, 2000).unref();
