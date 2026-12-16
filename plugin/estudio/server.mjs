@@ -46,7 +46,10 @@ import { HARNESS_TUI, argsSeguros, binDoHarness, envDoHarness, lerReabrir, ponte
 import { EXECUCOES, MOTORES_TUI, execucaoDe } from '../hub/lib/motores.mjs';
 import * as navegador from '../hub/lib/navegador.mjs';
 import { nomeDoProjeto } from '../hub/lib/projetos.mjs';
+import { emitirTokenOrquestrador, gravarMcpDoCanal } from '../hub/lib/canal-orquestrador.mjs';
 import { arquivoModulo, carregarRotas, paginaComModulos } from './modulos.mjs';
+import { MOTORES_ORQ, MOTORES_ORQ_SUPORTADOS, NOME_HARNESS, configOrq, niveisDoOrq } from './orq-config.mjs';
+import { montarComandoOrq, sessaoDaPonte } from './orq-comando.mjs';
 import { vigiarParada } from './parada.mjs';
 import { connect as conectarSocket } from 'node:net';
 import { execFile, execFileSync } from 'node:child_process';
@@ -220,6 +223,8 @@ export function configTime(repo) {
       return [p, { motor, auto: false, modelo: v.modelo, esforco: NIVEIS.includes(esf[p]) ? esf[p] : (proprio ? v.esforco : null), efetivo: proprio || modelos[motor].padrao }];
     })),
     esforcoOrq: NIVEIS_ORQ.includes(team.estudio?.esforco_orq) ? team.estudio.esforco_orq : null,
+    // W9: o orquestrador como linha do painel (harness, modelo e esforço). Sem a chave no team.json vale o Claude de sempre.
+    orquestrador: { ...(({ motor, modelo, esforco }) => ({ motor, modelo, esforco }))(configOrq(team)), motores: MOTORES_ORQ, suportados: MOTORES_ORQ_SUPORTADOS, niveis: Object.fromEntries(MOTORES_ORQ.map((m) => [m, niveisDoOrq(m)])) },
     enxame: enxameDoTime(team),
     autonomia: { ...configAutonomia(team), modos: MODOS_AUTONOMIA },
   };
@@ -324,11 +329,21 @@ export function salvarTime(repo, b, catalogo = null) {
     }
   }
   const estudio = { ...(t.estudio || {}) };
+  let orquestrador;
   if (b.esforcoOrq !== undefined) {
     if (b.esforcoOrq && !NIVEIS_ORQ.includes(b.esforcoOrq)) throw new Error('esforço do orquestrador inválido');
     if (b.esforcoOrq) estudio.esforco_orq = b.esforcoOrq; else delete estudio.esforco_orq;
   }
-  const novo = { ...t, motores, modelos, estudio };
+  // W9: harness, modelo e esforço do orquestrador (team.json → orquestrador). O esforço antigo (estudio.esforco_orq) migra para cá.
+  if (b.orquestrador !== undefined) {
+    const o = b.orquestrador;
+    if (!o || typeof o !== 'object' || Array.isArray(o) || !MOTORES_ORQ.includes(o.motor)) throw new Error('motor do orquestrador inválido');
+    if (o.modelo && !MODELO.test(o.modelo)) throw new Error('modelo do orquestrador inválido');
+    if (o.esforco && !niveisDoOrq(o.motor).includes(o.esforco)) throw new Error('esforço do orquestrador inválido');
+    orquestrador = { motor: o.motor, ...(o.modelo ? { modelo: o.modelo } : {}), ...(o.esforco ? { esforco: o.esforco } : {}) };
+    delete estudio.esforco_orq;
+  }
+  const novo = { ...t, motores, modelos, estudio, ...(orquestrador ? { orquestrador } : {}) };
   if (tetos !== undefined) { novo.limites = { ...(t.limites || {}), agentes_por_motor: tetos }; if (!Object.keys(tetos).length) delete novo.limites.agentes_por_motor; if (!Object.keys(novo.limites).length) delete novo.limites; }
   // F7: navegador visível do tester no desktop (team.json → e2e.navegador_visivel). Continua --isolated; na VPS é ignorado.
   if (b.navegadorVisivel !== undefined) novo.e2e = { ...(t.e2e || {}), navegador_visivel: b.navegadorVisivel === true };
@@ -395,7 +410,7 @@ class Terminal {
   get vivo() { return !!this.proc; }
   iniciar() {
     if (this.proc || this.encerrado || modoTeste()) return; // Estúdio fechando (ou em modo de teste: sem terminal): uma acordada em curso não abre terminal novo
-    if (this.antesDeIniciar) try { this.antesDeIniciar(); } catch { /* segue mesmo assim */ }
+    if (this.antesDeIniciar) { try { if (this.antesDeIniciar() === false) return; } catch { /* segue mesmo assim */ } }
     const pty = exigir('@lydell/node-pty');
     this.proc = pty.spawn(this.cmd, this.args, { name: 'xterm-256color', cols: this.cols, rows: this.rows, cwd: this.cwd, env: this.env, useConptyDll: false });
     this.inicio = new Date().toISOString(); this.fim = null; this.codigo = null; this.desdeInicio = '';
@@ -498,13 +513,6 @@ function confiarNoClaude(repo) {
   writeFileSync(arq, JSON.stringify(j, null, 2));
 }
 
-/** A conversa do Claude Code existe em disco? (~/.claude/projects/<pasta do projeto>/<id>.jsonl) */
-function sessaoClaudeExiste(id) {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return false;
-  const raiz = join(homedir(), '.claude', 'projects');
-  try { return readdirSync(raiz).some((d) => existsSync(join(raiz, d, `${id}.jsonl`))); } catch { return false; }
-}
-
 /** Última ação do Claude na sessão (ferramenta + descrição, ou o começo do texto). Lê só o fim do arquivo. */
 const cacheAtividade = new Map();
 export function atividadeClaude(sessionId) {
@@ -603,16 +611,25 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   // Sessão do orquestrador com id fixo por projeto: a 1ª vez cria (--session-id), as próximas retomam (-r),
   // então depois de uma queda o card volta à mesma conversa. O nome aparece no /resume do Claude Code.
   const regOrq = join(repo, '.agy-sdlc', 'orquestrador.json');
-  const montarCmdOrq = (gravar = true, nova = false) => {
-    if (team.estudio?.orquestrador_cmd) return team.estudio.orquestrador_cmd;
-    // Navegador do projeto (VPS): só o orquestrador recebe o MCP "navegador", ligado ao CDP do Chrome do projeto.
-    const mcpNav = navegadorDisponivel(team) ? ` --mcp-config "${navegador.gravarMcpOrquestrador(repo)}"` : '';
-    const base = `claude --dangerously-skip-permissions -n orquestrador-${nomeProj}${pluginInstalado() ? '' : ` --plugin-dir "${pluginDir}"`}${mcpNav}`;
-    const r = lerJson(regOrq, {});
-    if (!nova && r.sessionId && sessaoClaudeExiste(r.sessionId)) return `${base} -r ${r.sessionId}`;
-    const id = randomUUID();
-    if (gravar) gravarJson(regOrq, { ...r, sessionId: id, nome: `orquestrador-${nomeProj}`, criada: new Date().toISOString(), ...(r.sessionId && nova ? { anterior: r.sessionId } : {}) });
-    return `${base} --session-id ${id}`;
+  // W8: o canal MCP do orquestrador. O Estúdio emite o token uma vez (no disco só o hash) e o grava SÓ na config do servidor MCP, fora do
+  // repo: nunca no ambiente da sessão, que o shell, o hub e os agentes herdariam.
+  let tokenCanal = '';
+  // Configs MCP do orquestrador: o navegador do projeto (VPS) e o canal batuta. O token do canal só existe nesses arquivos.
+  const mcpArquivos = (t) => {
+    const l = [];
+    if (navegadorDisponivel(t)) l.push(navegador.gravarMcpOrquestrador(repo));
+    try { tokenCanal ||= emitirTokenOrquestrador({ repo }); l.push(gravarMcpDoCanal({ repo, token: tokenCanal })); } catch { /* sem canal, o orquestrador segue só com a CLI */ }
+    return l;
+  };
+  /** Por que o orquestrador não abre com a config do painel Time (Antigravity ainda não sobe como orquestrador), ou null. */
+  const recusaOrq = () => { const c = configOrq(lerTeam(repo)); return c.motor === 'agy' || !MOTORES_ORQ.includes(c.motor) ? montarComandoOrq({ repo, team: lerTeam(repo) }).erro : null; };
+  /** Comando do orquestrador pelo harness do painel Time. `orquestrador_cmd` do team.json (legado) manda no comando inteiro. */
+  const prepararOrq = ({ gravar = true, nova = false, perfil = null } = {}) => {
+    const t = lerTeam(repo);
+    if (t.estudio?.orquestrador_cmd) return { ok: true, legado: true, cmd: t.estudio.orquestrador_cmd };
+    const r = montarComandoOrq({ repo, team: t, reg: lerJson(regOrq, {}), nova, nomeProj, pluginInstalado: pluginInstalado(), pluginDir, mcpArquivos: mcpArquivos(t), modeloPadrao: modeloClaude(), semModelo: !!perfil, home: homedir() });
+    if (r.ok && gravar) gravarJson(regOrq, { ...lerJson(regOrq, {}), ...r.reg });
+    return r;
   };
   // Perfil de LLM do orquestrador (claude-kit). null = Claude original (a conta logada).
   const lerRegOrq = () => lerJson(regOrq, {});
@@ -627,11 +644,12 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     return /^[\w.[\]-]{1,80}$/.test(m) ? m : 'opus';
   };
   const argsOrq = (c) => (process.platform === 'win32' ? ['-NoLogo', '-NoExit', '-Command', c] : ['-lc', `${c}; exec ${process.env.SHELL || 'bash'}`]);
-  const cmdOrq = montarCmdOrq(false); // só o rótulo: o id da sessão é gravado ao iniciar de verdade
+  const harnessInicial = configOrq(team).motor; // só o rótulo: o comando de verdade é montado ao iniciar (antesDeIniciar)
+  const cmdOrq = NOME_HARNESS[harnessInicial] || String(harnessInicial);
   const orq = new Terminal('orq', {
     rotulo: cmdOrq, sobDemanda: true, cwd: repo,
     env: envLimpo(ENV_ORQ), // o hook de início de sessão sabe que este Claude já está no Estúdio
-    ...(process.platform === 'win32' ? { cmd: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', cmdOrq] } : { cmd: process.env.SHELL || 'bash', args: ['-lc', `${cmdOrq}; exec ${process.env.SHELL || 'bash'}`] }),
+    cmd: binDoHarness(harnessInicial)[0], args: [], // trocados em antesDeIniciar (o harness e o modelo vêm do painel Time)
   });
   // Alertas do time: o hub manda para cá; vão juntos para o terminal do orquestrador (acorda ele se estiver parado).
   const alertasRecentes = [];
@@ -661,7 +679,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     texto = String(texto).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
     // Sem a tela do Claude pronta (saiu e sobrou o shell, ainda abrindo, pergunta aberta), colar rodaria o texto como comando
     // ou escolheria pelo dono.
-    if (soClaude && !orqEstado.pronto()) throw new Error('o Claude não está pronto no terminal do orquestrador');
+    if (soClaude && !orqEstado.pronto()) throw new Error('o orquestrador não está pronto no terminal (pergunta aberta ou ainda abrindo)');
     orq.escrever(`\x1b[200~${texto}\x1b[201~`);
     // Texto longo demora a entrar na caixa: Enter cedo demais fica perdido e a mensagem não sai.
     // Envia o Enter e confere; se o começo do texto continua na caixa de digitação, envia de novo.
@@ -669,7 +687,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     const naCaixa = () => estaNaCaixa(orq.tela().replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, ''), inicio);
     for (let tentativa = 0; tentativa < 4; tentativa++) {
       await new Promise((r) => setTimeout(r, 900 + tentativa * 600));
-      if (soClaude && !orqEstado.vivo()) throw new Error('o Claude fechou antes de receber a mensagem');
+      if (soClaude && !orqEstado.vivo()) throw new Error('o orquestrador fechou antes de receber a mensagem');
       orq.escrever('\r');
       await new Promise((r) => setTimeout(r, 1500));
       if (!naCaixa()) break;
@@ -687,26 +705,38 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   }
   orq.antesDeIniciar = () => {
     setTimeout(continuarSeAusente, 0);
-    confiarNoClaude(repo);
     const nova = !!orq.novaConversa; orq.novaConversa = false;
-    // Ambiente do perfil gravado; se a chave sumiu, volta ao Claude original e avisa (nunca herda provedor).
+    const t = lerTeam(repo);
+    const cfgO = configOrq(t);
+    const recusa = recusaOrq();
+    if (recusa) { avisarOrq(recusa, 'erro'); return false; } // Antigravity ainda não sobe como orquestrador: o terminal não abre
+    if (cfgO.motor === 'claude') confiarNoClaude(repo);
+    // Ambiente do perfil gravado; se a chave sumiu, volta ao Claude original e avisa (nunca herda provedor). Perfil só vale no Claude.
     const reg = lerRegOrq();
     if (reg.paradoPeloDono) gravarRegOrq({ paradoPeloDono: null });
+    if (reg.perfil && cfgO.motor !== 'claude') { gravarRegOrq({ perfil: null }); avisarOrq(`o perfil ${reg.perfil} só vale no Claude Code; o orquestrador abre com ${NOME_HARNESS[cfgO.motor]}`); reg.perfil = null; }
     try { orq.env = envOrq(reg.perfil || null); orq.perfil = reg.perfil || null; }
     catch (e) { orq.env = envOrq(null); orq.perfil = null; gravarRegOrq({ perfil: null }); avisarOrq(`perfil ${reg.perfil} indisponível (${e.message}); iniciado com o Claude original`); }
-    let c = montarCmdOrq(true, nova); // recalcula: se a sessão já existe agora, retoma em vez de abrir outra
-    // Claude original: modelo explícito. Ao retomar, o Claude Code reaproveita o modelo gravado na sessão; se ela
-    // rodou com outro perfil (glm-5.3-flash, por exemplo), a conta da Anthropic recusaria esse modelo.
-    if (!orq.perfil && !team.estudio?.orquestrador_cmd) c += ` --model ${modeloClaude()}`;
-    // Esforço do orquestrador (team.json → estudio.esforco_orq); sem ele vale o do settings ou do perfil.
-    const esforcoOrq = lerTeam(repo).estudio?.esforco_orq;
-    orq.esforco = NIVEIS_ORQ.includes(esforcoOrq) ? esforcoOrq : null;
-    if (orq.esforco && !team.estudio?.orquestrador_cmd) c += ` --effort ${orq.esforco}`;
-    orq.rotulo = c; orq.args = argsOrq(c);
+    // Esforço do orquestrador (painel Time → team.json orquestrador; sem ele vale o do settings ou do perfil).
+    orq.esforco = cfgO.esforco;
+    const c = prepararOrq({ nova, perfil: orq.perfil });
+    if (!c.ok) { avisarOrq(c.erro, 'erro'); return false; }
+    if (c.legado) {
+      // orquestrador_cmd do team.json: o dono manda no comando inteiro, num shell, como sempre foi.
+      orq.direto = false; orq.harness = 'claude'; orq.eventosPonte = null;
+      orq.cmd = process.platform === 'win32' ? 'powershell.exe' : (process.env.SHELL || 'bash'); orq.rotulo = c.cmd; orq.args = argsOrq(c.cmd);
+    } else {
+      // Pela ponte de hooks (política do papel orquestrador), direto no binário do harness: o terminal é o próprio Claude ou Codex.
+      orq.direto = true; orq.harness = c.motor; orq.eventosPonte = c.eventos;
+      orq.cmd = c.cmd; orq.args = c.args; orq.rotulo = c.rotulo; orq.env = { ...orq.env, ...c.env };
+      if (c.aviso) avisarOrq(c.aviso);
+    }
     orq.limiteVisto = orq.buffer.length; // a detecção de cota só olha o que vier depois deste início
   };
   /** Pedido de início pela tela: grava perfil e "conversa nova" e inicia. Erro (perfil sem chave) volta ao navegador. */
   orq.aoPedirInicio = (m) => {
+    const recusa = recusaOrq();
+    if (recusa) throw new Error(recusa); // volta ao navegador: o Antigravity ainda não sobe como orquestrador
     const perfil = m.perfil ? String(m.perfil) : null;
     envDoPerfil(perfil); // valida antes de iniciar
     gravarRegOrq({ perfil });
@@ -727,7 +757,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   // Reserva automática: cota do Claude acabou (mensagem de limite na tela) → reinicia no perfil reserva,
   // continuando a mesma conversa, e manda ele seguir. No máximo uma troca a cada 30 min.
   setInterval(() => {
-    if (!orq.vivo) return;
+    if (!orq.vivo || (orq.harness && orq.harness !== 'claude')) return; // a cota e o perfil reserva são do Claude
     const reg = lerRegOrq();
     if (reg.perfil || !reg.reserva) return;
     // Só conta a mensagem de limite que apareceu depois do início desta sessão, no fim da tela visível, com o
@@ -747,6 +777,13 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       orq.iniciar();
       enviarAoOrq(comEstado(repo, `[agy-sdlc] A cota do Claude acabou e o Estúdio reiniciou você com o perfil ${rotuloDe(reg.reserva)}, na mesma conversa. Continue de onde parou, sem perguntar.`), true, { soClaude: true }).catch(() => {});
     }, 3000);
+  }, 5000).unref();
+  // Codex não aceita id de sessão fixo: o id nasce com a conversa. A ponte o vê no SessionStart e o registro guarda para o `resume`.
+  setInterval(() => {
+    if (!orq.vivo || orq.harness !== 'codex' || !orq.eventosPonte) return;
+    const id = sessaoDaPonte(orq.eventosPonte);
+    const reg = lerRegOrq();
+    if (id && reg.harness === 'codex' && reg.sessionId !== id) gravarRegOrq({ sessionId: id });
   }, 5000).unref();
   // Mensagem automática que acorda o orquestrador (vigia, despertador): só entra se o terminal estiver livre, no máximo 6 em 10 min.
   const orqEstado = criarOrqEstado({ orq, ocupado: (t) => ocupado(t), lerReg: lerRegOrq, gravarReg: gravarRegOrq });
@@ -855,7 +892,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   // Card mostra terminal se há um vivo, um em memória ou uma tela salva; senão, o resumo de eventos.
   // O terminal diz o que está acontecendo de fato: Claude Code mostra "esc to interrupt" enquanto trabalha,
   // e o agy mostra "esc to cancel".
-  const ocupado = (term) => { if (!term?.vivo) return false; const t = term.tela(3000).replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, ''); return /esc to (interrupt|cancel)/i.test(t.slice(-1500)); };
+  const ocupado = (term) => { if (!term?.vivo) return false; const t = term.tela(3000).replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, ''); return /esc to (interrupt|cancel)|Working \(/i.test(t.slice(-1500)); };
   const orqOcupado = () => orq.vivo && Date.now() - (orq.ultimaSaida || 0) < 4000;
   // OpenCode: o hub sobe o ACP com servidor HTTP (porta + senha em <run>/opencode-servidor.json, que o navegador
   // nunca recebe). O card abre "opencode attach" na mesma sessão: TUI real, enquanto o hub segue decidindo as permissões.
@@ -886,6 +923,12 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     }
     return g;
   };
+  // Sem demanda o card do orquestrador é fixo ("pronto para planejar"); pergunta aberta na TUI (Trust this folder?, sandbox, permissão) vale mais.
+  const comPerguntaDoOrq = (g) => {
+    const o = g.nos.find((x) => x.id === 'orq');
+    if (o && orq.vivo && orqEstado.estado().pergunta) { o.estado = 'atencao'; o.statusChave = 'atencao'; o.status = 'precisa de você'; }
+    return g;
+  };
   const comTerminais = (g) => {
     const o = g.nos.find((x) => x.id === 'orq');
     if (o) {
@@ -893,6 +936,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       o.perfil = orq.vivo ? (orq.perfil || null) : (lerRegOrq().perfil || null);
       o.perfilRotulo = o.perfil ? rotuloDe(o.perfil) : null;
       if (!orq.vivo) { o.estado = 'fila'; o.statusChave = 'parado'; o.status = 'parado'; }
+      else if (orqEstado.estado().pergunta) { o.estado = 'atencao'; o.statusChave = 'atencao'; o.status = 'precisa de você'; } // pergunta aberta na TUI (confiança da pasta, permissão): espera o dono
       else if (orqOcupado() || ocupado(orq)) { o.estado = 'ativo'; o.statusChave = 'ativo'; o.status = 'trabalhando'; }
       else if (o.statusChave === 'ok') { o.estado = 'monitorando'; o.statusChave = 'monitorando'; o.status = 'monitorando'; } // terminal aberto e quieto: esperando
     }
@@ -1086,7 +1130,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
             const lista = demandas(repo);
             // Slug pedido que não existe neste projeto (ex.: lembrado de outro) → a demanda mais recente, ou nenhuma.
             const slug = lista.some((d) => d.slug === slugSse) ? slugSse : lista[0]?.slug;
-            s = JSON.stringify({ versao: VERSAO_ESTUDIO, repo, demandas: lista, ausente: lerAusente(repo), vez: vezAgora(), alertas: alertasRecentes.slice(-10), orq: { vivo: orq.vivo, ocupado: orqOcupado(), atividade: orq.vivo ? (atividadeClaude(lerJson(regOrq, {}).sessionId)?.texto || null) : null }, nav: navSse(), freios: freiosDaTela(repo, lista), grafo: slug ? comTerminais(grafoDemanda(repo, slug)) : comConversas(grafoVazio(repo)) });
+            s = JSON.stringify({ versao: VERSAO_ESTUDIO, repo, demandas: lista, ausente: lerAusente(repo), vez: vezAgora(), alertas: alertasRecentes.slice(-10), orq: { vivo: orq.vivo, ocupado: orqOcupado(), atividade: orq.vivo ? (atividadeClaude(lerJson(regOrq, {}).sessionId)?.texto || null) : null }, nav: navSse(), freios: freiosDaTela(repo, lista), grafo: slug ? comTerminais(grafoDemanda(repo, slug)) : comPerguntaDoOrq(comConversas(grafoVazio(repo))) });
           } catch (e) { s = JSON.stringify({ erro: e.message }); }
           if (s !== ultimo) { ultimo = s; res.write(`data: ${s}\n\n`); }
         };
@@ -1108,8 +1152,8 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       }
       if (url.pathname === '/api/orq/perfis' && req.method === 'GET') {
         const reg = lerRegOrq();
-        const esforcoOrq = lerTeam(repo).estudio?.esforco_orq;
-        return json(res, 200, { perfis: listarPerfis(), atual: orq.vivo ? (orq.perfil || null) : (reg.perfil || null), reserva: reg.reserva || null, vivo: orq.vivo, esforco: NIVEIS_ORQ.includes(esforcoOrq) ? esforcoOrq : null });
+        const cfgO = configOrq(lerTeam(repo));
+        return json(res, 200, { perfis: listarPerfis(), atual: orq.vivo ? (orq.perfil || null) : (reg.perfil || null), reserva: reg.reserva || null, vivo: orq.vivo, esforco: cfgO.esforco, motor: cfgO.motor });
       }
       if (req.method === 'POST' && url.pathname === '/api/orq/reserva') {
         const b = await lerCorpo(req);
@@ -1213,8 +1257,10 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         const texto = String(b.texto || '').trim();
         if (!texto || texto.length > 8000) return json(res, 400, { erro: 'texto inválido' });
         const novo = !orq.vivo;
+        // Pergunta aberta na TUI (Trust this folder?, permissão): o texto colado escolheria pelo dono ou se perderia. Não cola.
+        if (!novo && orqEstado.estado().pergunta) return json(res, 409, { erro: 'o orquestrador está esperando uma resposta sua no terminal (pergunta aberta): responda lá e envie de novo' });
         orq.envioManual = true; // este pedido já leva a instrução: o "continuar" automático não entra
-        const recente = novo || Date.now() - (Date.parse(orq.inicio) || 0) < 120000; // acabou de abrir: pode ainda não ser o Claude
+        const recente = novo || orq.harness === 'codex' || Date.now() - (Date.parse(orq.inicio) || 0) < 120000; // acabou de abrir: pode ainda não ser a TUI (o Codex confere sempre)
         try { orq.iniciar(); await enviarAoOrq(texto, novo, { soClaude: recente }); } finally { orq.envioManual = false; }
         return json(res, 200, { ok: true, iniciado: novo });
       }

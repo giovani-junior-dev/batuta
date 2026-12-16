@@ -746,7 +746,7 @@
       ref.ajuda.setAttribute('aria-label', t('ajuda.botao', { nome: tituloDe(n) }));
       ref.fixar.setAttribute('aria-pressed', String(!!n.fixo));
       ref.fixar.setAttribute('aria-label', t(n.fixo ? 'card.soltar' : 'card.fixar', { nome: tituloDe(n) })); ref.fixar.title = ref.fixar.getAttribute('aria-label');
-      ref.sub.textContent = n.id === 'orq' && n.estado === 'ativo' && n.atividade ? n.atividade : (n.id === 'orq' && n.perfilRotulo ? `Claude Code · ${n.perfilRotulo}` : subDe(n, g));
+      ref.sub.textContent = n.id === 'orq' && n.estado === 'ativo' && n.atividade ? n.atividade : (n.id === 'orq' && n.perfilRotulo ? `${n.sub || 'Claude Code'} · ${n.perfilRotulo}` : subDe(n, g));
       ref.sub.title = ref.sub.textContent;
       ref.status.textContent = statusDe(n);
       ref.status.style.color = COR_TEXTO[n.estado] || 'var(--mut)';
@@ -1516,7 +1516,7 @@
       tr.dataset.chave = chave;
       const selMotor = el('select', 'time-motor');
       selMotor.setAttribute('aria-label', `${rotulo} · ${t('time.motor')}`);
-      for (const m of cfg.motores) selMotor.append(Object.assign(el('option', '', NOMES_MOTOR[m] || m), { value: m, selected: !auto && m === motorAtual }));
+      for (const m of (chave === 'orquestrador' ? cfg.orquestrador.motores : cfg.motores)) selMotor.append(Object.assign(el('option', '', NOMES_MOTOR[m] || m), { value: m, selected: !auto && m === motorAtual }));
       if (chave === 'reviewer') selMotor.prepend(Object.assign(el('option', '', t('time.motorAuto')), { value: 'auto', selected: auto }));
       const selModelo = el('select', 'time-modelo');
       selModelo.setAttribute('aria-label', `${rotulo} · ${t('time.modelo')}`);
@@ -1525,7 +1525,8 @@
         const lista = cfg.disponiveis?.[motor] || [];
         selModelo.replaceChildren();
         if (motor === 'auto') { selModelo.append(Object.assign(el('option', '', t('time.modeloAuto', { modelos: Object.entries(cfg.porPapel.reviewer.porMotor || cfg.padrao.modelos).map(([m, x]) => `${NOMES_MOTOR[m] || m}: ${x}`).join(' · ') })), { value: '' })); return; }
-        if (chave !== 'padrao') selModelo.append(Object.assign(el('option', '', t('time.usarPadrao', { modelo: cfg.padrao.modelos[motor] })), { value: '' }));
+        if (chave === 'orquestrador') selModelo.append(Object.assign(el('option', '', t('time.modeloDoHarness')), { value: '' }));
+        else if (chave !== 'padrao') selModelo.append(Object.assign(el('option', '', t('time.usarPadrao', { modelo: cfg.padrao.modelos[motor] })), { value: '' }));
         const opcoes = [...new Set([...(manter ? [manter] : []), ...(chave === 'padrao' ? [cfg.padrao.modelos[motor]] : []), ...lista])].filter(Boolean);
         // Lista longa (OpenCode tem centenas): agrupa por provedor, o que vem antes da primeira "/".
         const grupos = new Map();
@@ -1542,6 +1543,7 @@
       selEsforco.setAttribute('aria-label', `${rotulo} · ${t('time.esforco')}`);
       const niveisDoModelo = () => {
         const motor = selMotor.value;
+        if (chave === 'orquestrador') return cfg.orquestrador.niveis[motor] || []; // cada harness tem os seus níveis (Antigravity: nenhum)
         const id = selModelo.value || cfg.padrao.modelos[motor];
         const n = cfg.disponiveis?.niveis?.[motor]?.[id];
         return Array.isArray(n) ? n : cfg.niveis; // fora do catálogo: todos (o hub ajusta ao que o modelo aceitar)
@@ -1575,6 +1577,8 @@
     };
     const linhas = [linha(t('time.padrao'), cfg.padrao.motor, cfg.padrao.modelos[cfg.padrao.motor], cfg.padrao.esforco, 'padrao')];
     for (const p of cfg.papeis) linhas.push(linha(t(`time.papel.${p}`), cfg.porPapel[p].motor, cfg.porPapel[p].modelo, cfg.porPapel[p].esforco, p, cfg.porPapel[p].auto));
+    // W9: o orquestrador é uma linha como as dos papéis (harness, modelo, esforço); o time continua misto.
+    linhas.push(linha(t('time.papel.orquestrador'), cfg.orquestrador.motor, cfg.orquestrador.modelo, cfg.orquestrador.esforco, 'orquestrador'));
     $('#time-linhas').replaceChildren(...linhas);
     $('#time-reserva').value = cfg.reserva || '';
     $('#time-navegador-visivel').checked = cfg.navegadorVisivel === true;
@@ -1591,9 +1595,6 @@
       $('#time-autonomia-retomadas').value = autonomiaCarregada.retomadas_max;
     }
     ajudaAutonomia();
-    const selOrq = $('#time-esforco-orq');
-    selOrq.replaceChildren(Object.assign(el('option', '', t('time.esforcoOrqPadrao')), { value: '' }), ...cfg.niveisOrq.map((n) => Object.assign(el('option', '', n), { value: n })));
-    selOrq.value = cfg.esforcoOrq || '';
     try {
       const po = await api('api/orq/perfis');
       const sel = $('#time-reserva-orq');
@@ -1860,12 +1861,12 @@
     if ($('#time-salvar').disabled) return;
     const tetos = Object.fromEntries([...document.querySelectorAll('#time-tetos input')].map((i) => [i.dataset.motor, i.value === '' ? 0 : Number(i.value)]));
     const execucao = Object.fromEntries([...document.querySelectorAll('#time-execucao select')].map((s) => [s.dataset.motor, s.value]));
-    const corpo = { porPapel: {}, padrao: { modelos: {} }, tetos, execucao, reserva: $('#time-reserva').value, navegadorVisivel: $('#time-navegador-visivel').checked, esforcoOrq: $('#time-esforco-orq').value || null };
+    const corpo = { porPapel: {}, padrao: { modelos: {} }, tetos, execucao, reserva: $('#time-reserva').value, navegadorVisivel: $('#time-navegador-visivel').checked };
     for (const tr of $('#time-linhas').children) {
       const motor = tr.querySelector('.time-motor').value;
       const modelo = tr.querySelector('.time-modelo').value;
       const esforco = tr.querySelector('.time-esforco').value || null;
-      if (tr.dataset.chave === 'padrao') { corpo.padrao.motor = motor; corpo.padrao.esforco = esforco; if (modelo) corpo.padrao.modelos[motor] = modelo; } else corpo.porPapel[tr.dataset.chave] = { motor, modelo, esforco };
+      if (tr.dataset.chave === 'padrao') { corpo.padrao.motor = motor; corpo.padrao.esforco = esforco; if (modelo) corpo.padrao.modelos[motor] = modelo; } else if (tr.dataset.chave === 'orquestrador') corpo.orquestrador = { motor, modelo, esforco }; else corpo.porPapel[tr.dataset.chave] = { motor, modelo, esforco };
     }
     const enx = enxameDoDialogo();
     if (enxameCarregado && Object.keys(enx).some((k) => enx[k] !== enxameCarregado[k])) corpo.enxame = enx;

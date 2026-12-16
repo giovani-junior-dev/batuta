@@ -35,9 +35,12 @@ test('F40: cópia solta idêntica à da branch é removida e o merge local passa
   assert.match(readFileSync(join(repo, '.agy-sdlc', 'eventos.jsonl'), 'utf8'), /planejamento_solto_removido/);
 });
 
-test('F40: cópia solta diferente bloqueia, sem apagar, dizendo o motivo', () => {
+test('F40: cópia solta diferente (planejamento mais novo do orquestrador) não bloqueia: vai ao merge, sem perder nada', () => {
   const { repo, sha } = cenario('texto do dono, outro\n');
-  assert.throws(() => mergear(repo, { branch: 'feat/x', slug: 'x' }, 'dev', sha), /cópia solta \(não rastreada\) diferente da da branch: specs\/x\/orientacao\.md.*conteúdo difere/);
-  assert.equal(readFileSync(join(repo, 'specs', 'x', 'orientacao.md'), 'utf8'), 'texto do dono, outro\n');
-  assert.equal(existsSync(join(repo, 'feito.js')), false, 'nada foi juntado');
+  const r = mergear(repo, { branch: 'feat/x', slug: 'x' }, 'dev', sha);
+  assert.equal(r.via, 'local');
+  assert.equal(git(repo, 'show', 'HEAD:specs/x/orientacao.md'), 'texto do dono, outro');
+  assert.equal(existsSync(join(repo, 'feito.js')), true);
+  assert.equal(git(repo, 'status', '--porcelain', '--', 'specs'), '');
+  assert.match(readFileSync(join(repo, '.agy-sdlc', 'eventos.jsonl'), 'utf8'), /planejamento_base_commitado/);
 });

@@ -6,7 +6,10 @@ import { comandoDeRedeLocal } from './rede-local.mjs';
 import { motivoDeNegar } from './gerente-escrita.mjs';
 import { regraDeTestePesado } from './teste-pesado.mjs';
 import { casaLiteral, casaSemAspas, indirecaoDeAgente } from './shell-literal.mjs';
+import { DESTINO_NULO, SEPARADOR, lexar } from './shell-lexar.mjs';
 import { violaLimite } from './limite-papel.mjs';
+import { escritaDoOrquestrador, shellDoOrquestrador } from './politica-orq.mjs';
+import { raizAdotada } from '../../hooks/comum.mjs';
 
 // Comandos que nenhum agy roda (git que muda história/remoto, apagar, rede, sistema).
 // É uma lista de negação sobre o texto do comando: barra os caminhos comuns, não é uma caixa de areia.
@@ -101,40 +104,6 @@ const GIT_LEITURA = new Set(['status', 'diff', 'log', 'show', 'ls-files', 'rev-p
 // O git aceita abreviar opção longa (--outp= vale --output=), então só passa opção da lista, sem argumento de arquivo.
 const GIT_OPCOES_OK = new Set(['--stat', '--name-only', '--name-status', '--oneline', '--no-color', '--cached', '--staged', '--shortstat', '--numstat', '--graph', '--decorate', '--short', '--branch', '--porcelain', '--abbrev-commit', '--', '-n', '-s', '-b', '-sb', '-p', '--patch']);
 const gitOpcaoOk = (a) => !a.startsWith('-') || GIT_OPCOES_OK.has(a) || /^-\d+$/.test(a) || /^-n\d+$/.test(a) || /^--(format|pretty)=[^\s]*$/.test(a);
-const DESTINO_NULO = /^(?:\/dev\/null|nul|\$null)$/i;
-const SEPARADOR = new Set(['&&', '||', ';', '|', '&', '\n']);
-
-/** Quebra o comando em palavras e operadores. `null` quando há expansão (`$VAR`, `$(`, crase, `%VAR%`) ou aspas abertas. */
-function lexar(cmd) {
-  const toks = [];
-  let atual = ''; let tem = false; let aspas = '';
-  const fim = () => { if (tem) toks.push({ p: atual }); atual = ''; tem = false; };
-  for (let i = 0; i < cmd.length; i++) {
-    const c = cmd[i];
-    if (aspas) {
-      if (c === aspas) { aspas = ''; continue; }
-      if (aspas === '"' && c === '\\' && cmd[i + 1] === '"') return null;
-      if (aspas === '"' && (c === '`' || (c === '$' && !/[?]/.test(cmd[i + 1] || '')))) return null;
-      atual += c; continue;
-    }
-    if (c === '"' || c === "'") { aspas = c; tem = true; continue; }
-    if (c === '\\') return null; // fora de aspas a barra escapa no shell e vira outro caminho: não dá para provar
-    if (c === '`' || (c === '$' && cmd[i + 1] !== '?') || c === '%') return null;
-    if (/\s/.test(c)) { fim(); if (c === '\n') toks.push({ op: '\n' }); continue; }
-    const dois = cmd.slice(i, i + 2); const tres = cmd.slice(i, i + 3);
-    const op = tres === '&>>' ? tres : ['&&', '||', '>>', '>&', '>|', '&>'].includes(dois) ? dois : /[;|&<>()]/.test(c) ? c : null;
-    if (op) {
-      // "2>" e "2>>": o descritor gruda no operador
-      if (/^\d+$/.test(atual) && op[0] === '>' && tem) { atual = ''; tem = false; }
-      fim(); toks.push({ op }); i += op.length - 1; continue;
-    }
-    atual += c; tem = true;
-  }
-  if (aspas) return null;
-  fim();
-  return toks;
-}
-
 function dentroDe(p, raizes, cwd) {
   const abs = isAbsolute(p) || /^[a-zA-Z]:[\\/]/.test(p) ? p : cwd && resolve(cwd, p);
   return !!abs && raizes.some((r) => dentro(abs, r));
@@ -230,6 +199,52 @@ function comando(tc) {
   return textoDoComando(base ?? a.args ?? '');
 }
 
+// Ferramentas do Claude Code e do Codex sem efeito em arquivo nem processo que o orquestrador usa (além de leitura, shell, escrita e MCP, tratados à parte).
+const FERRAMENTA_CONHECIDA_ORQ = /^(Skill|SlashCommand|AskUserQuestion|Cron(Create|Delete|List)|ScheduleWakeup|Monitor|PushNotification|EnterWorktree|ExitWorktree|Task(Create|Get|List|Update|Output|Stop)?|SendMessage|ListAgents|TodoWrite|WebSearch|WebFetch|search_web|write_stdin|view_image|ToolSearch|NotebookRead|ListMcpResources|ReadMcpResource|Read|Glob|Grep|LS)$/i;
+const CANAL_BATUTA = /^(?:mcp__)?(?:batuta(?:__|[_/:.]))?(entregar_resultado|reportar_bloqueio|remover_arquivos|reportar_reproducao)$/i;
+
+/**
+ * W7: o papel orquestrador tem a MESMA política dos hooks do Claude (guard-orquestrador e guard-bash), em qualquer harness. Não
+ * passa pela lista de comandos dos agentes (ele roda git e o hub): vale só o que é do hub e do dono (politica-orq.mjs), o
+ * segredo do Estúdio e do portal, e a escrita fora do que o papel pode. `ctx.raiz` é o projeto adotado (sem ele, sobe do cwd; fora de projeto adotado, como no hook, só vale o limite da persona).
+ */
+function decidirOrquestrador(req, ctx, { tc, nome, titulo, kind, ps }) {
+  const cwd = typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : null;
+  const raiz = ctx.raiz || (cwd ? raizAdotada(cwd) : null);
+  const saida = (decisao, regra, alvo) => {
+    const opts = req.options || [];
+    const quer = decisao === 'permitir' ? /allow_once/ : /reject_once/;
+    const opt = opts.find((o) => quer.test(o.kind || '')) || opts.find((o) => (decisao === 'permitir' ? /allow/ : /reject|deny/).test(`${o.kind} ${o.optionId}`));
+    return { decisao, regra, ferramenta: nome || titulo || kind, alvo, optionId: opt?.optionId ?? null };
+  };
+  if (CANAL_BATUTA.test(titulo.replace(/^MCP Tool\s*/i, '')) || CANAL_BATUTA.test(nome)) return saida('permitir', 'canal-batuta', nome);
+  if (ps.some((p) => SEGREDO.test(p))) return saida('negar', 'arquivo-com-segredo', ps.join(', '));
+  if (kind === 'execute' || /run_command|execute|shell/i.test(nome)) {
+    const cmd = comando(tc);
+    const motivo = !cmd.trim() ? 'comando ilegível' : !raiz ? null : shellDoOrquestrador({ cmd, raiz, cwd: cwd || raiz, sempre: true });
+    return saida(motivo ? 'negar' : 'permitir', motivo ? 'orquestrador-shell' : 'orquestrador-liberado', cmd.slice(0, 300));
+  }
+  // Ferramenta de servidor MCP (o canal batuta confere cada caminho no hub; o navegador): vale o que o config do orquestrador liberou.
+  if (/^MCP Tool\b/i.test(titulo) || /^mcp[_:]/i.test(nome) || /^mcp__/i.test(titulo)) return saida('permitir', 'orquestrador-mcp', nome || titulo);
+  // Escrita: ferramenta de arquivo (kind) ou nome de ferramenta que escreve COM caminho; sem caminho (CronCreate...) não é escrita de arquivo.
+  const escreve = kind === 'edit' || kind === 'move' || kind === 'delete' || (ps.length > 0 && FERRAMENTA_QUE_ESCREVE.test(nome));
+  if (escreve) {
+    const entrada = tc.rawInput || tc.args || {};
+    if (!ps.length) return saida('negar', 'orquestrador-escrita-sem-caminho', '');
+    // O limite da persona (escreve:/nunca:: nunca src/**, tests/**, ADR, arquitetura, VISION.md) vale primeiro, como para os outros papéis.
+    if (ps.some((p) => violaLimite('orquestrador', p, cwd || raiz))) return saida('negar', 'limite-do-papel', ps.join(', '));
+    for (const p of raiz ? ps : []) { // sem projeto adotado só vale o limite da persona (o hook também deixa passar)
+      const motivo = escritaDoOrquestrador({ abs: cwd && !isAbsolute(p) ? resolve(cwd, p) : resolve(p), raiz, ferramenta: nome, entrada, sempre: true });
+      if (motivo) return saida('negar', 'orquestrador-escrita', ps.join(', '));
+    }
+    return saida('permitir', 'orquestrador-liberado', ps.join(', ')); // escrita dentro do que o papel pode
+  }
+  // Falha fechada (W9): o que não é leitura, busca, rede, MCP nem shell que a política leu só passa se for uma ferramenta conhecida e sem
+  // efeito em arquivo (agendar, perguntar, tarefa, skill...). Ferramenta desconhecida é negada: sem a sandbox (Windows) a ponte é a única trava.
+  if (['read', 'search', 'fetch', 'think', 'switch_mode'].includes(kind) || FERRAMENTA_CONHECIDA_ORQ.test(nome || titulo)) return saida('permitir', 'orquestrador-liberado', ps.join(', '));
+  return saida('negar', 'orquestrador-ferramenta-desconhecida', nome || titulo || kind);
+}
+
 function hostDe(url) {
   try { return new URL(url).hostname; } catch { return null; }
 }
@@ -246,6 +261,7 @@ export function decidir(req, ctx) {
   const titulo = String(tc.title || '');
   const kind = String(tc.kind || '');
   const ps = caminhos(tc, typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : null);
+  if (ctx.papel === 'orquestrador') return decidirOrquestrador(req, ctx, { tc, nome, titulo, kind, ps });
   let decisao = 'negar';
   let regra = 'padrao-negar';
   let alvo = ps.join(', ');
@@ -367,6 +383,14 @@ export function decidir(req, ctx) {
     const textoAceite = comando(tc);
     const shellAceite = !!textoAceite && reShell.test(textoAceite.split('\\').join('/').toLowerCase()) && casaLiteral(ESCREVE_POR_SHELL, textoAceite);
     if (escreveAceite || shellAceite) { decisao = 'negar'; regra = 'aceite-protegido'; }
+  }
+
+  // W7: nenhum papel de agente escreve na pasta de controle do hub (team.json, registros): uma chave do dono mudada num worktree
+  // entraria na branch pelo merge. O segmento `wt` logo depois dela é só o caminho do worktree do próprio agente e não conta.
+  if (decisao === 'permitir' && regra !== 'canal-batuta') {
+    const naPasta = (x) => /(^|\/)\.agy-sdlc(\/(?!wt(\/|$))|$)/.test(String(x).split('\\').join('/').replace(/::\$data.*$/i, '').replace(/[ .]+$/, '').toLowerCase());
+    const escreveNela = (kind === 'edit' || kind === 'move' || kind === 'delete' || FERRAMENTA_QUE_ESCREVE.test(nome)) && ps.some((p) => naPasta(posix.normalize(String(p).split('\\').join('/'))));
+    if (escreveNela) { decisao = 'negar'; regra = 'controle-do-hub-protegido'; }
   }
 
   // E5/T5: docs/arquitetura/** só o arquiteto escreve (e só no estágio dele), por ferramenta de arquivo ou por shell que escreve.

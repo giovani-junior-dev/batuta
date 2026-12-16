@@ -722,7 +722,7 @@ test('A4 e A7: nada é colado num shell; alerta e envio manual logo após abrir 
     await pausa(1000);
     await post('/api/orq/alerta', { codigo: 'bloqueado', nivel: 'atencao', slug: 'x', agente: 'dev-1', run: 'b', detalhe: 'MARCA-ALERTA', acao: 'a' });
     const manual = await post('/api/orq/enviar', { texto: 'MARCA-MANUAL' });
-    assert.equal(manual.status, 500, 'o envio manual falha com motivo'); assert.match((await manual.json()).erro, /Claude/);
+    assert.equal(manual.status, 500, 'o envio manual falha com motivo'); assert.match((await manual.json()).erro, /orquestrador não está pronto/);
     await pausa(3000);
     assert.doesNotMatch(await tela(), /batuta_estado|MARCA-/);
     const corte = new AbortController(); setTimeout(() => corte.abort(), 5000).unref();

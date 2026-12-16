@@ -5,9 +5,10 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agyBin, argsNavegador } from './acp.mjs';
+import { conferirVersaoDoSmoke } from './orquestrador-agy.mjs';
 import { gravarJson, lerJson } from './util.mjs';
 import { lerTeam } from './pipeline.mjs';
-import { INFO_MOTORES, MOTORES_ADAPTADOR, PAPEIS, execucaoDe, modeloDe, motorDe, motorReserva, opencodeBin } from './motores.mjs';
+import { INFO_MOTORES, MOTORES, MOTORES_ADAPTADOR, PAPEIS, execucaoDe, modeloDe, motorDe, motorReserva, opencodeBin } from './motores.mjs';
 import { binDoHarness } from './harness-tui.mjs';
 import { avisosDeQualidade } from './aceite.mjs';
 
@@ -19,6 +20,8 @@ import { conferirSkills } from './skills.mjs';
 import { areasIgnoradasDaVisao, avisoAreasIgnoradas } from './freios.mjs';
 import { lerVisao } from './visao.mjs';
 import { conferirReason } from './reason-network.mjs';
+import { NOME_HARNESS, avaliarOrquestrador, orquestradorDoTeam } from './capacidades.mjs';
+import { lerSmoke, versaoDoHarness } from './smoke-registro.mjs';
 
 const raizOuPasta = (p) => { try { return raizRepo(p); } catch { return p; } };
 
@@ -32,16 +35,57 @@ const roda = (cmd, args, timeout = 60000) => {
 };
 
 /**
- * P5: arquiteto e qualidade no mesmo motor e modelo do dev tendem a concordar com ele. Só avisa (item não obrigatório).
- * Um item por papel que repete o modelo do dev; nenhum item quando todos divergem.
+ * N1: quem constrói (dev) e quem julga (arquiteto, qualidade e o reviewer que o dono fixou) no mesmo motor e modelo. Só informa
+ * (item não obrigatório, sem ação): o dono decide se isso lhe serve; o doctor não recomenda trocar nem unificar.
  */
 export function avisosDeModelo(team) {
   const dev = modeloDe(team, 'dev');
-  return ['arquiteto', 'qualidade'].filter((p) => { const m = modeloDe(team, p); return m.motor === dev.motor && m.modelo === dev.modelo; }).map((p) => ({
+  const reviewerFixo = ['arquiteto', 'qualidade', 'reviewer'].filter((p) => p !== 'reviewer' || MOTORES.includes(team?.motores?.reviewer));
+  return reviewerFixo.filter((p) => { const m = modeloDe(team, p); return m.motor === dev.motor && m.modelo === dev.modelo; }).map((p) => ({
     nome: `${p}: mesmo modelo do dev`, ok: false, obrigatorio: false,
-    detalhe: `${p} e dev usam ${dev.motor} (${dev.modelo}): agentes do mesmo modelo tendem a concordar. Aviso, não bloqueia.`,
-    acao: `painel Time: escolha outro motor ou modelo para ${p}`,
+    detalhe: `${p} e dev usam ${dev.motor} (${dev.modelo}). Informativo: não bloqueia.`,
+    acao: null,
   }));
+}
+
+/**
+ * A5: o harness do orquestrador (team.json → orquestrador) tem o que o papel exige? Claude e Codex servem pela ponte; o agy só
+ * pelo MCP sem shell (E6-7); o OpenCode não. A reserva é conferida com a mesma régua e precisa ser outro harness (a cota é por conta).
+ */
+export function avisosDeOrquestrador(team) {
+  const o = orquestradorDoTeam(team);
+  const itens = [];
+  const a = avaliarOrquestrador(o.harness);
+  if (!a.serve || a.via !== 'ponte') {
+    itens.push({ nome: `orquestrador: harness ${o.harness}`, ok: false, obrigatorio: !a.serve, detalhe: a.motivo, acao: 'team.json → orquestrador.harness: claude ou codex (painel Time)' });
+  }
+  if (o.reserva) {
+    const r = avaliarOrquestrador(o.reserva.harness);
+    if (!r.serve || r.via !== 'ponte') itens.push({ nome: `orquestrador: reserva ${o.reserva.harness}`, ok: false, obrigatorio: false, detalhe: `a reserva não serve: ${r.motivo}`, acao: 'team.json → orquestrador.reserva.harness: claude ou codex' });
+    else if (o.reserva.harness === o.harness) itens.push({ nome: `orquestrador: reserva ${o.reserva.harness} igual ao principal`, ok: false, obrigatorio: false, detalhe: `a cota do ${NOME_HARNESS[o.harness]} acaba junto nos dois: a reserva só ajuda em outro harness`, acao: 'team.json → orquestrador.reserva.harness: outro harness' });
+  }
+  return itens;
+}
+
+/**
+ * A6: o smoke de segurança real (scripts/smoke-orquestrador.mjs) passou por último com que versão? Avisa se nunca rodou ou se a
+ * versão instalada mudou. Só vale para Claude e Codex (os que seguram a política pela ponte). `versaoDe` e `registro` entram nos testes.
+ */
+export function avisosDeSmoke(team, { versaoDe = versaoDoHarness, registro = lerSmoke() } = {}) {
+  const o = orquestradorDoTeam(team);
+  const harnesses = [...new Set([o.harness, o.reserva?.harness].filter((h) => h && avaliarOrquestrador(h).via === 'ponte'))];
+  const itens = [];
+  for (const h of harnesses) {
+    const reg = registro[h];
+    if (!reg?.ok && !(h === o.reserva?.harness || (h === o.harness && o.explicito))) continue; // padrão sem registro: o doctor não chama o CLI à toa
+    const atual = versaoDe(h);
+    const nome = `smoke do orquestrador (${NOME_HARNESS[h]})`;
+    const acao = `node scripts/smoke-orquestrador.mjs --harness ${h} (gasta cota; roda à mão)`;
+    if (!reg?.ok) itens.push({ nome, ok: false, obrigatorio: false, detalhe: `nunca passou nesta máquina (versão instalada: ${atual || 'desconhecida'})`, acao });
+    else if (atual && atual !== reg.versao) itens.push({ nome, ok: false, obrigatorio: false, detalhe: `a versão instalada mudou: o smoke passou em ${reg.versao} (${reg.quando}) e agora é ${atual}`, acao });
+    else itens.push({ nome, ok: true, obrigatorio: false, detalhe: `passou em ${reg.versao} (${reg.quando})`, acao: null });
+  }
+  return itens;
 }
 
 export function doctor({ fix = false } = {}) {
@@ -55,6 +99,11 @@ export function doctor({ fix = false } = {}) {
   if (temAgy && !process.env.AGY_SDLC_AGY_BIN) {
     const v = spawnSync(agy, ['--version'], { encoding: 'utf8', timeout: 30000, windowsHide: true });
     add('agy versão', v.status === 0, (v.stdout || '').trim() || 'sem resposta');
+    // E6-7: a trava do orquestrador no Antigravity é a lista de ferramentas do agy; versão nova pede o smoke de novo.
+    if (v.status === 0) {
+      const conf = conferirVersaoDoSmoke(/\d+\.\d+\.\d+(?:[-.\w]*)?/.exec(v.stdout || '')?.[0] || '');
+      add('agy como orquestrador (versão do smoke)', conf.ok, conf.detalhe, false, conf.ok ? null : 'node scripts/smoke-orquestrador-agy.mjs (um prompt real, consome cota)');
+    }
   }
 
   const nodeMaj = Number(process.versions.node.split('.')[0]);
@@ -207,8 +256,10 @@ export function doctor({ fix = false } = {}) {
 
   // Reason Network (app padrão): daemon e MCP. Com a rede ausente só orienta; o login é do dono.
   itens.push(...conferirReason({ fix, team }));
-  itens.push(...conferirSkills({ fix, team }));
+  itens.push(...conferirSkills({ team }));
   itens.push(...avisosDeModelo(team));
+  itens.push(...avisosDeOrquestrador(team));
+  itens.push(...avisosDeSmoke(team));
   itens.push(...avisosDeQualidade(team));
   const ok = itens.filter((i) => i.obrigatorio).every((i) => i.ok);
   return { ok, itens };

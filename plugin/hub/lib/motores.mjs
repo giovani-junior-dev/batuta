@@ -20,8 +20,9 @@ import { comandoDoAdaptador, envDoAdaptador, envRemovidoDoAdaptador } from './ad
 import { semComentarios } from './detectar.mjs';
 import { comTrava, gravarJson } from './util.mjs';
 import { PAPEIS } from './papeis.mjs';
+import { HARNESSES, harnessesCom } from './capacidades.mjs';
 
-export const MOTORES = ['agy', 'opencode', 'claude', 'codex'];
+export const MOTORES = HARNESSES; // capacidades.mjs: a lista de harnesses é a tabela de capacidades
 /** Nome na tela e marca (arquivo em estudio/public/marcas) de cada motor. O Estúdio recebe isto do servidor. */
 export const INFO_MOTORES = {
   agy: { nome: 'Antigravity (agy)', rotulo: 'agy', marca: 'antigravity' },
@@ -39,7 +40,7 @@ export const MODELOS_PADRAO = {
 /** Esforço de quem não pediu nenhum (cota: o meio-termo, não o máximo do adaptador). */
 export const ESFORCO_PADRAO = { claude: 'medium', codex: 'medium' };
 /** Motores que falam com um adaptador ACP e precisam de modo seguro, modelo e esforço por set_config_option. */
-export const MOTORES_ADAPTADOR = ['claude', 'codex'];
+export const MOTORES_ADAPTADOR = harnessesCom('adaptador_acp');
 
 /** Modelos conhecidos dos adaptadores (spike E2); o Estúdio oferece estes e aceita qualquer id digitado. */
 export const MODELOS_CONHECIDOS = {

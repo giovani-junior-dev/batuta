@@ -24,9 +24,12 @@ export function agyBin() {
 }
 
 /** process.env + env do motor; valor null/undefined remove a variável (segredo que o processo filho não herda). */
-function montarEnv(env) {
-  if (!env) return process.env;
-  const r = { ...process.env, ...env };
+export function montarEnv(env) {
+  // O canal MCP do orquestrador (token) e a identidade do canal nunca chegam a um agente por herança.
+  const base = { ...process.env };
+  for (const k of Object.keys(base)) if (/^BATUTA_/.test(k) || k === 'AGY_SDLC_ORQ_TOKEN') delete base[k];
+  if (!env) return base;
+  const r = { ...base, ...env };
   for (const [k, v] of Object.entries(env)) if (v === null || v === undefined) delete r[k];
   return r;
 }

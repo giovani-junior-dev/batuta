@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validarArquitetura } from '../plugin/hub/lib/arquitetura-schema.mjs';
 import {
-  aprovarFundacao, conferirFundacao, iniciarFundacao, juntarDebate, lerFundacao, MAX_RODADAS_DEBATE, modoFundacao, projetoTemCodigo,
+  aprovarFundacao, conferirFundacao, iniciarFundacao, juntarDebate, lerFundacao, lerRespostasCli, MAX_RODADAS_DEBATE, modoFundacao, projetoTemCodigo,
   responderPerguntas, rodarAteODono, rodarEstagio, statusFundacao,
 } from '../plugin/hub/lib/fundacao.mjs';
 import { lerTextoVisao, SECOES } from '../plugin/hub/lib/visao.mjs';
@@ -124,6 +124,100 @@ test('juntarDebate: o que convergiu vira decisão; escolha diferente vira pergun
   const r2 = juntarDebate(pos, { qualidade: [{ tema: 'Idioma', alternativa: 'en-US', motivo: 'mercado' }] });
   assert.equal(r2.convergidas.length, 0);
   assert.equal(r2.perguntas.length, 2);
+});
+
+test('juntarDebate: decisão que adia ao dono (campo ao_dono ou texto) vira pergunta com resposta livre, nunca decisão', () => {
+  const pos = {
+    produto: { decisoes: [
+      { tema: 'Categorias', escolha: 'Não definir antecipadamente se as categorias são fixas ou livres; manter como pergunta aberta ao dono', estrutural: true },
+      { tema: 'Formato do CSV', escolha: 'a definir', ao_dono: true },
+      { tema: 'Idioma', escolha: 'pt-BR' },
+      { tema: 'Local', escolha: 'Confirmar com o dono se o uso é local' },
+    ] },
+    arquiteto: { decisoes: [{ tema: 'Formato do CSV', escolha: 'UTF-8 com ponto e vírgula' }, { tema: 'Idioma', escolha: 'pt-BR' }] },
+    qualidade: { decisoes: [] },
+  };
+  const { convergidas, perguntas, pendencias } = juntarDebate(pos, {});
+  assert.deepEqual(convergidas.map((c) => c.tema), ['Idioma']);
+  assert.deepEqual(pendencias, [], '"confirmar com o dono" não é pedido a outro papel');
+  assert.deepEqual(perguntas.map((q) => q.tema), ['Categorias', 'Formato do CSV', 'Local']);
+  assert.ok(perguntas.every((q) => q.ao_dono === true && q.livre === true));
+  assert.deepEqual(perguntas[0].opcoes, [], 'sem opção concreta: só o campo livre');
+  assert.deepEqual(perguntas[1].opcoes.map((o) => o.escolha), ['UTF-8 com ponto e vírgula'], 'a opção concreta de outro papel fica');
+  assert.deepEqual(perguntas[0].adiada_por, ['produto']);
+});
+
+test('adiar ao dono: vira Q, a resposta livre vira decisão do dono e o arquiteto a recebe no pedido', async () => {
+  const repo = projeto();
+  const adiada = 'Manter como pergunta aberta ao dono se as categorias são fixas ou livres';
+  const { executar, chamadas } = agentes({
+    'debate-r1-produto': { ok: true, resultado: { papel: 'produto', status: 'ok', arquivos: [], posicao: { resumo: 'x', decisoes: [{ tema: 'Categorias', escolha: adiada, motivo: 'não sei', estrutural: true }, { tema: 'Escopo', escolha: 'Só web' }] } } },
+    'debate-r1-arquiteto': { ok: true, resultado: { papel: 'arquiteto', status: 'ok', arquivos: [], posicao: { resumo: 'x', decisoes: [{ tema: 'Camadas', escolha: 'rotas, serviços e dados', estrutural: true }] } } },
+    'debate-r2-qualidade': { ok: true, resultado: { papel: 'qualidade', status: 'ok', arquivos: [], objecoes: [] } },
+  });
+  iniciarFundacao(repo, { descricao: PRODUTO });
+  const r1 = await rodarAteODono(repo, team(repo), { executar });
+  assert.equal(r1.ok, true, JSON.stringify(r1));
+  const f = lerFundacao(repo);
+  assert.equal(f.estado, 'aguardando_dono');
+  assert.equal(f.perguntas.length, 1);
+  assert.equal(f.perguntas[0].tema, 'Categorias');
+  assert.equal(f.perguntas[0].ao_dono, true);
+  assert.deepEqual(f.perguntas[0].opcoes, []);
+  assert.ok(!f.decisoes.some((d) => d.tema === 'Categorias'), 'o adiamento não vira decisão');
+  assert.match(readFileSync(join(repo, 'docs', 'fundacao', 'debate.md'), 'utf8'), /resposta livre/);
+  // Opção que não existe (e texto sem o prefixo, numa pergunta comum) continua recusada; texto livre vale na adiada.
+  assert.throws(() => responderPerguntas(repo, { Q1: 'O1' }), /escolha uma das opções/);
+  assert.equal(responderPerguntas(repo, { Q1: 'Categorias livres, o usuário cria as suas' }).proximo, 'visao');
+  const f2 = lerFundacao(repo);
+  const d = f2.decisoes.find((x) => x.tema === 'Categorias');
+  assert.equal(d.origem, 'dono');
+  assert.equal(d.escolha, 'Categorias livres, o usuário cria as suas');
+  assert.equal(d.estrutural, true);
+  assert.equal(d.pergunta, 'Q1');
+  assert.equal(statusFundacao(repo, team(repo)).perguntas[0].resposta, 'Categorias livres, o usuário cria as suas');
+  // Estágios seguintes: o arquiteto recebe a decisão do dono no pedido, e ela pede ADR (estrutural).
+  const r2 = await rodarAteODono(repo, team(repo), { executar });
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  const arq = chamadas.find((c) => c.etapa === 'arquitetura').prompt;
+  assert.match(arq, new RegExp(`${d.id} \\[Categorias\\] \\(estrutural\\): Categorias livres, o usuário cria as suas`));
+  assert.doesNotMatch(arq, /pergunta aberta ao dono/);
+});
+
+test('responder: texto livre com o prefixo "texto:" ou { texto } vale em pergunta comum; não responde com texto vazio', async () => {
+  const repo = projeto();
+  const { executar } = agentes();
+  iniciarFundacao(repo, { descricao: PRODUTO });
+  await rodarAteODono(repo, team(repo), { executar });
+  const [a, b] = lerFundacao(repo).perguntas;
+  assert.equal(responderPerguntas(repo, { [a.id]: 'texto: MariaDB, o dono já tem servidor' }).abertas, 1);
+  assert.equal(responderPerguntas(repo, { [b.id]: { texto: 'Só web por ora' } }).proximo, 'visao');
+  const ds = lerFundacao(repo).decisoes.filter((x) => x.origem === 'dono');
+  assert.deepEqual(ds.map((x) => x.escolha).sort(), ['MariaDB, o dono já tem servidor', 'Só web por ora']);
+});
+
+test('--responder: o parse separa por Q<n>=, aceita texto livre com vírgula, = e aspas, e mantém o formato antigo', () => {
+  assert.deepEqual(lerRespostasCli('Q1=O1+O2'), { Q1: 'O1+O2' });
+  assert.deepEqual(lerRespostasCli('Q1=O2,Q2=O1+O2'), { Q1: 'O2', Q2: 'O1+O2' });
+  assert.deepEqual(lerRespostasCli('Q1=O1,Q2="texto, com vírgula e = sinal"'), { Q1: 'O1', Q2: 'texto, com vírgula e = sinal' });
+  assert.deepEqual(lerRespostasCli('Q1=O1, Q2=texto, com vírgula e = sinal'), { Q1: 'O1', Q2: 'texto, com vírgula e = sinal' });
+  assert.deepEqual(lerRespostasCli('Q2=texto: livre'), { Q2: 'texto: livre' });
+  assert.deepEqual(lerRespostasCli('Q1=,Q2=O1, lixo'), { Q2: 'O1, lixo' }, 'resposta vazia cai');
+});
+
+test('--responder pelo CLI do hub: opção, texto livre com vírgula e "texto:" viram as decisões do dono', async () => {
+  const repo = projeto();
+  const { executar } = agentes();
+  iniciarFundacao(repo, { descricao: PRODUTO });
+  await rodarAteODono(repo, team(repo), { executar });
+  const [a, b] = lerFundacao(repo).perguntas;
+  const r1 = hub(repo, ['fundacao', '--responder', `${a.id}=texto: MariaDB, o dono já tem servidor = ok`]);
+  assert.equal(r1.ok, true, JSON.stringify(r1));
+  assert.equal(r1.abertas, 1);
+  const r2 = hub(repo, ['fundacao', '--responder', `${b.id}=O1`]);
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  assert.equal(r2.proximo, 'visao');
+  assert.ok(lerFundacao(repo).decisoes.some((d) => d.origem === 'dono' && d.escolha === 'MariaDB, o dono já tem servidor = ok'));
 });
 
 test('projeto novo: debate, divergência ao dono, visão proposta, arquitetura válida e ADRs, aprovação grava o VISION.md', async () => {

@@ -197,8 +197,11 @@ export function mergear(repo, p, base, sha, team = null) {
     git(repo, ['worktree', 'add', '-q', temporario, base]);
     onde = temporario;
   } else {
-    baseLimpa(repo, onde, base, p.slug);
-    soltosDoPlanejamento(repo, onde, base, p.slug, sha);
+    // Planejamento editado na base não é "sujeira": o baseLimpa o ignora e o hub só o move (aplicar) depois de a base passar por
+    // ele, para a recusa por outro arquivo sujo não deixar o planejamento do orquestrador mexido.
+    const plan = soltosDoPlanejamento(repo, onde, base, p.slug, sha);
+    baseLimpa(repo, onde, base, p.slug, plan.tratados);
+    sha = plan.aplicar().sha;
   }
   try {
     const r = git(onde, ['-c', 'user.name=agy-sdlc', '-c', 'user.email=agy-sdlc@local', 'merge', '--no-ff', '-q', '-m', `merge ${p.branch} (${p.slug}, agy-sdlc)`, sha], { permitirFalha: true });
@@ -211,21 +214,64 @@ export function mergear(repo, p, base, sha, team = null) {
 
 /**
  * F40: o planejamento da demanda (SPEC, orientacao.md, tarefas) nasce não rastreado na base e a branch leva a cópia; o merge
- * recusa ("untracked working tree files would be overwritten"). Cópia solta idêntica à da branch não é de ninguém: remove
- * (só ela) e registra. Cópia diferente pode ser trabalho do dono: não remove, e a entrega para dizendo isso.
+ * recusa ("untracked working tree files would be overwritten"). O orquestrador também edita esses arquivos na base no meio da
+ * demanda (tarefa que ficou curta, orientação nova). Tratamento por arquivo (só planejamento desta demanda, nunca código):
+ *  - igual ao da branch (cópia solta ou edição que a branch já tem): o hub descarta a cópia da base; evento
+ *    `planejamento_solto_removido`;
+ *  - diferente: é o planejamento mais novo do orquestrador e não pode se perder. O hub monta um commit de planejamento em cima
+ *    do commit conferido (o da branch NÃO se move: o gate do commit revisado, o cache do verify e a pasta da integração
+ *    seguem como estão), tira a cópia da base e o merge leva esse commit; evento `planejamento_base_commitado`.
+ * Arquivo sujo fora do planejamento segue recusando (baseLimpa). Devolve { tratados, aplicar }: `tratados` são os arquivos
+ * rastreados sujos que o baseLimpa deve ignorar; `aplicar()` faz o commit, limpa a base e devolve { sha, removidos, commitados }:
+ * `sha` é o que o merge deve juntar (o conferido, ou o commit de planejamento em cima dele).
  */
 export function soltosDoPlanejamento(repo, onde, base, slug, sha) {
-  const soltos = (git(onde, ['ls-files', '--others', '--exclude-standard']) || '').split(/\r?\n/).map((f) => f.trim()).filter((f) => f && ehPlanejamentoDaDemanda(slug, f));
-  const iguais = []; const diferentes = [];
-  for (const f of soltos) {
-    let daBranch;
-    try { daBranch = execFileSync('git', ['show', `${sha}:${f}`], { cwd: onde, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, maxBuffer: 64 * 1024 * 1024 }); } catch { continue; } // fora da branch: não atrapalha o merge
-    (readFileSync(join(onde, f)).equals(daBranch) ? iguais : diferentes).push(f);
+  const lista = (args) => (git(onde, args) || '').split(/\r?\n/).map((f) => f.trim()).filter((f) => f && ehPlanejamentoDaDemanda(slug, f));
+  const soltos = lista(['ls-files', '--others', '--exclude-standard']);
+  const editados = sujosRastreados(onde).filter((f) => ehPlanejamentoDaDemanda(slug, f));
+  const removidos = []; const novos = [];
+  const daBranch = (f) => { try { return execFileSync('git', ['show', `${sha}:${f}`], { cwd: onde, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, maxBuffer: 64 * 1024 * 1024 }); } catch { return null; } };
+  for (const f of [...soltos.map((x) => ({ f: x, rastreado: false })), ...editados.map((x) => ({ f: x, rastreado: true }))]) {
+    const ramo = daBranch(f.f);
+    if (ramo === null) continue; // fora da branch: não atrapalha o merge (e arquivo rastreado sujo fica para o baseLimpa dizer)
+    let atual; try { atual = readFileSync(join(onde, f.f)); } catch { continue; } // apagado na base: deixa para o baseLimpa
+    (atual.equals(ramo) ? removidos : novos).push({ ...f, conteudo: atual });
   }
-  if (diferentes.length) throw new Error(`a base ${base} tem em ${onde} cópia solta (não rastreada) diferente da da branch: ${diferentes.join(', ')}. Não removo porque o conteúdo difere e pode ser trabalho seu: compare com o da branch, commite ou apague à mão e rode entregar de novo`);
-  for (const f of iguais) rmSync(join(onde, f), { force: true });
-  if (iguais.length) evento(repo, { slug, tipo: 'planejamento_solto_removido', base, arquivos: iguais });
-  return iguais;
+  const aplicar = () => {
+    let novoSha = sha;
+    if (novos.length) {
+      novoSha = commitDePlanejamento(onde, sha, novos, slug); // antes de tocar em qualquer arquivo: se falhar, nada foi apagado
+      evento(repo, { slug, tipo: 'planejamento_base_commitado', base, arquivos: novos.map((x) => x.f), commit: novoSha });
+    }
+    for (const x of [...removidos, ...novos]) {
+      if (x.rastreado) git(onde, ['checkout', 'HEAD', '--', x.f]); else rmSync(join(onde, x.f), { force: true });
+    }
+    if (removidos.length) evento(repo, { slug, tipo: 'planejamento_solto_removido', base, arquivos: removidos.map((x) => x.f) });
+    return { sha: novoSha, removidos: removidos.map((x) => x.f), commitados: novos.map((x) => x.f) };
+  };
+  return { tratados: new Set([...removidos, ...novos].filter((x) => x.rastreado).map((x) => x.f)), aplicar };
+}
+
+/**
+ * Commit com os arquivos de planejamento da base em cima de `sha`, sem mexer em branch, índice nem pasta de ninguém: índice
+ * temporário (GIT_INDEX_FILE), blobs gravados e git commit-tree. Devolve o hash do commit.
+ */
+function commitDePlanejamento(onde, sha, arquivos, slug) {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-plan-'));
+  const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'index') };
+  const roda = (args, input) => execFileSync('git', ['-c', 'user.name=agy-sdlc', '-c', 'user.email=agy-sdlc@local', ...args], { cwd: onde, env, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 64 * 1024 * 1024 }).trim();
+  try {
+    roda(['read-tree', sha]);
+    for (const a of arquivos) {
+      const modo = /^(\d{6}) /.exec(roda(['ls-tree', sha, '--', a.f]))?.[1] || '100644';
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: onde, input: a.conteudo, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }).trim();
+      roda(['update-index', '--add', '--cacheinfo', `${modo},${blob},${a.f}`]);
+    }
+    const arvore = roda(['write-tree']);
+    return roda(['commit-tree', arvore, '-p', sha, '-m', `docs(${slug}): planejamento editado na base durante a demanda`]);
+  } catch (e) {
+    throw new Error(`não consegui guardar o planejamento editado na base (${arquivos.map((a) => a.f).join(', ')}): ${String(e.stderr || e.message).slice(0, 300)}. Nada foi apagado; commite os arquivos à mão e rode entregar de novo`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 export const TEAM ='.agy-sdlc/team.json';
@@ -239,8 +285,8 @@ const sujosRastreados = (wt) => nomes(gitCru(wt, ['status', '--porcelain=v1', '-
  * fixa e sem co-autor, e registra team_commit. O orquestrador não commita na .agy-sdlc (hook); quem commita é o hub.
  * Fora disso, lança com o que está sujo e, se for o team.json, o comando exato para o dono.
  */
-function baseLimpa(repo, onde, base, slug) {
-  const sujos = sujosRastreados(onde);
+function baseLimpa(repo, onde, base, slug, ignorar = new Set()) {
+  const sujos = sujosRastreados(onde).filter((f) => !ignorar.has(f));
   if (!sujos.length) return;
   const doPainel = sujos.includes(TEAM) && timeDoPainel(onde);
   if (sujos.length === 1 && doPainel) {

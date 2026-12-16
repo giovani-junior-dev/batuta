@@ -55,7 +55,7 @@ export function pedidoDoHook(entrada) {
     const p = i.path ?? (/^([a-zA-Z]:)?[\\/]/.test(String(i.pattern || '')) ? semCuringa(i.pattern) : undefined);
     return { req: { toolCall: { name: nome, kind: 'search', title: nome, rawInput: p ? { path: p } : {} } } };
   }
-  if (ESCRITA.test(nome)) return { req: { toolCall: { name: nome, kind: 'edit', title: nome, rawInput: { file_path: i.file_path ?? i.notebook_path } } } };
+  if (ESCRITA.test(nome)) return { req: { toolCall: { name: nome, kind: 'edit', title: nome, rawInput: { file_path: i.file_path ?? i.notebook_path, content: i.content, old_string: i.old_string, new_string: i.new_string, replace_all: i.replace_all, edits: i.edits } } } }; // o texto novo vai junto: o papel orquestrador confere o intent e o team.json por ele
   if (nome === 'WebFetch') return { req: { toolCall: { name: nome, kind: 'fetch', title: nome, rawInput: { url: i.url } } } };
   if (nome === 'WebSearch' || nome === 'web_search') return { req: { toolCall: { name: 'search_web', kind: 'fetch', title: nome, rawInput: {} } } };
   return { req: { toolCall: { name: nome, kind: 'other', title: nome, rawInput: i } } };

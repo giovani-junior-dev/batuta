@@ -434,7 +434,7 @@ test('N4: asserção que cita SyntaxError na mensagem não é erro de carga; err
 test('N5: .agy-sdlc/segredos/ fica fora do git (gitignore do repo, lista do init e commit do hub)', async () => {
   const raiz = join(import.meta.dirname, '..');
   assert.match(readFileSync(join(raiz, '.gitignore'), 'utf8'), /^\.agy-sdlc\/segredos\/$/m);
-  assert.match(readFileSync(join(raiz, 'plugin', 'hub', 'agy-hub.mjs'), 'utf8'), /'\.agy-sdlc\/segredos\/'/);
+  assert.match(readFileSync(join(raiz, 'plugin', 'hub', 'lib', 'gitignore.mjs'), 'utf8'), /'\.agy-sdlc\/segredos\/'/); // a lista do adopt/init vive em gitignore.mjs (W4e)
   const { proibido } = await import('../plugin/hub/lib/git.mjs');
   assert.equal(proibido('.agy-sdlc/segredos/x-tester.txt'), true);
   assert.equal(proibido('src/segredos/x.js'), false);

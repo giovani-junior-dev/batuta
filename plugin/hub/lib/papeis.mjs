@@ -23,5 +23,15 @@ export const PAPEIS_MCP = PAPEIS.filter((p) => PAPEIS_TIME[p].mcp);
 export const PAPEIS_TECNICOS = PAPEIS.filter((p) => PAPEIS_TIME[p].tecnico);
 /** Persona de cada papel; o batedor não tem motor próprio (usa o do dev) mas tem persona. */
 export const PERSONA = { ...Object.fromEntries(PAPEIS.map((p) => [p, PAPEIS_TIME[p].persona])), batedor: 'sdlc-batedor' };
+/**
+ * Identidade do orquestrador na política (W7). Fica fora de PAPEIS: ele não tem motor, modelo nem MCP no team.json do time.
+ * `nunca`: o que o orquestrador não escreve nunca (hub e dono); `escreveComDemanda`: com demanda rodando, só isto (o resto é
+ * código do produto, do time). A mesma lista vale no hook do Claude (guard-orquestrador) e na política (policy.mjs).
+ */
+export const ORQUESTRADOR = {
+  persona: 'orquestrador',
+  nunca: ['.agy-sdlc/wt/**', 'specs/*/pipeline.json', 'specs/*/revisao.json', 'specs/*/rubrica-revisao.md', '.agy-sdlc/ausente.json', 'VISION.md', '.agy-sdlc/batedor/**', '.agy-sdlc/pausa.json', '.agy-sdlc/parada.json', '.agy-sdlc/team-origem.json', '.agy-sdlc/intents-de-fora.json', '.agy-sdlc/intents-aprovados.json', 'docs/arquitetura/**', 'docs/adr/**', '.agy-sdlc/segredos/**'],
+  escreveComDemanda: ['specs/**', 'intent/**', '.agy-sdlc/**'],
+};
 /** team.json → mcp de um projeto novo: uma lista por papel que recebe MCP. */
 export const mcpPadrao = () => Object.fromEntries(PAPEIS_MCP.map((p) => [p, [...(PAPEIS_TIME[p].mcpPadrao || [])]]));

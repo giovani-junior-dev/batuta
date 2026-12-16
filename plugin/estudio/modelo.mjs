@@ -12,6 +12,7 @@ import { lerTrava } from '../hub/lib/ausente.mjs';
 import { agentesDoEstagio, categoriaDe } from '../hub/lib/vagas.mjs';
 import { estadoDaFase, fasesDe } from '../hub/lib/enxame.mjs';
 import { cardsDoTime, fiosDoTime } from './time.mjs';
+import { rotulosDoOrq } from './orq-config.mjs';
 
 /** E4: as fases da demanda-mãe como grupos (gerente + devs) para o fluxo: [{ id, estado, estagio, dependeDe, devs, gerente, integrada }]. */
 export function fasesDoEnxame(repo, mae) {
@@ -197,7 +198,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   // Orquestrador (terminal real do Claude Code).
   const precisa = ['bloqueado', 'esgotado'].includes(p.estado);
   const orqEstado = p.estado === 'aguardando_aprovacao' ? 'aprovando' : p.estado === 'aguardando_infra' ? 'monitorando' : precisa ? 'atencao' : p.estado === 'concluido' ? 'ok' : 'monitorando';
-  nos.push(comAcaoDoOrq(repo, { id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: orqEstado, status: STATUS[orqEstado], statusChave: orqEstado, w: 560, h: 420, linhas: [] }));
+  nos.push(comAcaoDoOrq(repo, { id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', ...rotulosOrq(repo), persona: 'orquestrador', estado: orqEstado, status: STATUS[orqEstado], statusChave: orqEstado, w: 560, h: 420, linhas: [] }));
 
   const team = lerTeam(repo);
   // `alvo`: de onde vêm os runs (padrão a própria demanda; a fase do enxame tem a sua pasta). `pasta`: o nome do agente nos runs.
@@ -319,6 +320,11 @@ const donosDosGaps = (p, devs) => {
   return devs.filter((d) => donos.has('*') || donos.has(d));
 };
 
+/** `sub` (harness) e `motor` (marca) do card do orquestrador, pelo painel Time (team.json → orquestrador); sem a chave, Claude Code. */
+function rotulosOrq(repo) {
+  try { return rotulosDoOrq(lerTeam(repo)); } catch { return { sub: 'Claude Code', motor: 'Claude' }; }
+}
+
 // O servidor preenche `atividade` e `estado` do orquestrador depois de montar o grafo: a ação é lida na hora de enviar.
 const comAcaoDoOrq = (repo, n) => Object.defineProperty(n, 'acao', { enumerable: true, get() { return this.estado === 'ativo' ? acaoDaAtividade(this.atividade, repo) : null; } });
 
@@ -330,7 +336,7 @@ export function grafoVazio(repo) {
   try { team = lerTeam(repo); } catch { team = {}; }
   return {
     slug: null, estado: 'sem_demanda', estagio: null, estagios: [], tentativa: 0, motivo: null, branch: '—', base: null, rodando: false, historico: [], atualizado: null,
-    nos: [comAcaoDoOrq(repo, { id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: 'monitorando', status: 'pronto para planejar', statusChave: 'pronto', w: 760, h: 520, x: 20, y: 20, linhas: [], ...(layout.orq || {}) })],
+    nos: [comAcaoDoOrq(repo, { id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', ...rotulosOrq(repo), persona: 'orquestrador', estado: 'monitorando', status: 'pronto para planejar', statusChave: 'pronto', w: 760, h: 520, x: 20, y: 20, linhas: [], ...(layout.orq || {}) })],
     fios: [],
     time: timeComLayout(repo, team, [], layout), fiosTime: [],
   };

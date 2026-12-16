@@ -9,13 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { dentro, gravarJson, lerJson } from './util.mjs';
 import { ajustarEsforco } from './motores.mjs';
 import { envRemovidoDoAdaptador, prepararCodexHome } from './adaptadores.mjs';
+import { CAPACIDADES, harnessesCom } from './capacidades.mjs';
 
-export const HARNESS_TUI = ['claude', 'codex'];
+export const HARNESS_TUI = harnessesCom('tui_ponte');
 /** Níveis do `--effort` do Claude Code e do `model_reasoning_effort` do Codex. */
-export const NIVEIS_HARNESS = {
-  claude: ['low', 'medium', 'high', 'xhigh', 'max'],
-  codex: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-};
+export const NIVEIS_HARNESS = Object.fromEntries(HARNESS_TUI.map((h) => [h, CAPACIDADES[h].niveis_esforco]));
 
 const homeAgy = () => process.env.AGY_SDLC_HOME || join(homedir(), '.agy-sdlc');
 /** Raiz das configurações de run da TUI: fora do projeto (o agente não lê nem altera a própria política). */
@@ -102,29 +100,35 @@ export const canalDoHarness = ({ runDir, papel, cwd, token }) => ({ name: 'batut
 
 // ---------------------------------------------------------------- argumentos
 /** Claude Code: sessão nova com id fixo, ou retomada; settings do run, nenhum settings do usuário, só os MCPs do run. */
-export function argsClaude({ sessionId, retomar = false, settings, mcp, modelo = null, esforco = null, nome = null }) {
+export function argsClaude({ sessionId, retomar = false, settings, mcp, modelo = null, esforco = null, nome = null, settingSources = '' }) {
   return [
     ...(retomar ? ['--resume', sessionId] : ['--session-id', sessionId]),
-    '--setting-sources', '', '--settings', settings, '--permission-mode', 'dontAsk', '--strict-mcp-config', '--mcp-config', mcp,
+    '--setting-sources', settingSources, '--settings', settings, '--permission-mode', 'dontAsk', '--strict-mcp-config', '--mcp-config', mcp,
     ...(modelo ? ['--model', modelo] : []), ...(esforco ? ['--effort', esforco] : []), ...(nome ? ['-n', nome] : []),
   ];
 }
 
 /** Codex: config do run inteira por -c (nada gravado no CODEX_HOME do time); hooks da ponte; pasta do projeto untrusted. */
-export function argsCodex({ sessionId = null, retomar = false, cwd, escrita = [], modelo = null, esforco = null, mcps = {}, hooks }) {
+export function argsCodex({ sessionId = null, retomar = false, cwd, escrita = [], modelo = null, esforco = null, mcps = {}, hooks, semMcp = false, confianca = 'untrusted', plataforma = process.platform, projetos = null, excluirTmp = false, sandbox = 'workspace-write' }) {
   const c = (k, v) => ['-c', `${k}=${toml(v)}`];
   return [
     ...(retomar && sessionId ? ['resume', sessionId] : []),
     '--dangerously-bypass-hook-trust',
     ...(modelo ? ['-m', modelo] : []),
     ...(esforco ? c('model_reasoning_effort', esforco) : []),
-    ...c('sandbox_mode', 'workspace-write'),
+    ...c('sandbox_mode', sandbox),
     ...c('approval_policy', 'never'),
-    ...c('sandbox_workspace_write', { writable_roots: [...new Set(escrita.map(String))], network_access: true }),
-    ...c('projects', { [cwd]: { trust_level: 'untrusted' } }),
+    // excluirTmp: a pasta temporária do sistema não entra como raiz gravável. No Windows, a sandbox sem administrador aplica ACL em todas as
+    // raízes antes de rodar o comando, e o %TEMP% de um usuário (milhares de arquivos) trava o shell por minutos sem erro nenhum.
+    ...c('sandbox_workspace_write', { writable_roots: [...new Set(escrita.map(String))], network_access: true, ...(excluirTmp ? { exclude_tmpdir_env_var: true, exclude_slash_tmp: true } : {}) }),
+    // projetos: as chaves da pasta de confiança (no Windows o Codex compara o caminho nativo, às vezes com \\?\ ou em minúsculas).
+    ...c('projects', Object.fromEntries((projetos?.length ? projetos : [cwd]).map((k) => [k, { trust_level: confianca }]))),
+    // Windows: sandbox de token restrito (sem administrador), senão o Codex para num menu na primeira abertura de um CODEX_HOME novo.
+    ...(plataforma === 'win32' ? c('windows.sandbox', 'unelevated') : []),
     ...c('features.hooks', true),
     ...c('hooks', hooks),
-    ...c('mcp_servers', mcps),
+    // semMcp: os servidores vêm do config.toml do CODEX_HOME (o do orquestrador, com o token fora da linha de comando).
+    ...(semMcp ? [] : c('mcp_servers', mcps)),
   ];
 }
 
@@ -132,6 +136,8 @@ export function argsCodex({ sessionId = null, retomar = false, cwd, escrita = []
  * Prepara a sessão de um run: grava ponte.json, settings e mcp (Claude) na pasta do run em ~/.agy-sdlc/tui e devolve o
  * que o worker precisa: `args(retomar, sessionId)`, o env do pedido ao Estúdio e o esforço aplicado.
  * @param {object} o { motor, ptyId, runDir, cwd, papel, permissoes, mcps (formato ACP, com o canal), modelo, esforco, nome }
+ *   Só o orquestrador (W9) usa as opções: `deny` (regras de recusa do Claude no lugar das padrão), `settingSources` (o Claude
+ *   carrega os settings do usuário e do projeto, como sempre fez), `argsExtra` (plugin e MCPs a mais) e `semMcp` (Codex).
  */
 export function prepararHarness(o) {
   const cfg = pastaConfigTui(o.ptyId, o.runDir);
@@ -148,12 +154,13 @@ export function prepararHarness(o) {
     const settings = join(cfg, 'claude-settings.json');
     const mcp = join(cfg, 'claude-mcp.json');
     // permissions: o dontAsk nega o que a ponte não liberar; deny explícito para o que nunca passa (vale até sem a ponte).
-    gravarJson(settings, { permissions: { defaultMode: 'dontAsk', deny: ['Bash(git push:*)', 'Bash(git commit:*)', 'Bash(gh:*)', 'Bash(rm:*)', 'Bash(curl:*)', 'Bash(wget:*)'] }, hooks: hooksDaPonte('claude'), disableAllHooks: false, enableAllProjectMcpServers: false }, { privado: true });
+    const deny = Array.isArray(o.deny) ? o.deny : ['Bash(git push:*)', 'Bash(git commit:*)', 'Bash(gh:*)', 'Bash(rm:*)', 'Bash(curl:*)', 'Bash(wget:*)'];
+    gravarJson(settings, { permissions: { defaultMode: 'dontAsk', deny }, hooks: hooksDaPonte('claude'), disableAllHooks: false, enableAllProjectMcpServers: false }, { privado: true });
     gravarJson(mcp, { mcpServers: mcps }, { privado: true });
-    args = (retomar, sessionId) => argsClaude({ sessionId, retomar, settings, mcp, modelo: o.modelo, esforco, nome: o.nome });
+    args = (retomar, sessionId) => [...argsClaude({ sessionId, retomar, settings, mcp, modelo: o.modelo, esforco, nome: o.nome, settingSources: o.settingSources ?? '' }), ...(o.argsExtra || [])];
   } else {
     const escrita = [o.runDir, ...((o.permissoes?.escrita) || [])];
-    args = (retomar, sessionId) => argsCodex({ sessionId, retomar, cwd: o.cwd, escrita, modelo: o.modelo, esforco, mcps, hooks: hooksDaPonte('codex') });
+    args = (retomar, sessionId) => [...argsCodex({ sessionId, retomar, cwd: o.cwd, escrita, modelo: o.modelo, esforco, mcps, hooks: hooksDaPonte('codex'), semMcp: o.semMcp === true, ...(o.confianca ? { confianca: o.confianca } : {}), ...(o.plataforma ? { plataforma: o.plataforma } : {}), ...(o.projetos ? { projetos: o.projetos } : {}), ...(o.excluirTmp ? { excluirTmp: true } : {}), ...(o.sandbox ? { sandbox: o.sandbox } : {}) }), ...(o.argsExtra || [])];
   }
   return { cfg, arqPonte, eventos, esforco, args, env: { npm_config_yes: 'true', BATUTA_PONTE: arqPonte } };
 }
