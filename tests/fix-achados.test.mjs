@@ -185,7 +185,8 @@ test('N4: barra invertida fora de aspas é negada; argumentos de leitura passam 
   assert.equal(quem(`echo x > C:${B}proj${B}src${B}a`, 'C:/proj/src').decisao, 'negar');
   assert.equal(quem(`echo x > C:${B}proj${B}specs${B}x${B}runs${B}e2e-1${B}tester${B}tmp${B}a`).decisao, 'negar', 'sem aspas a barra escapa');
   assert.equal(quem(`echo x > "C:${B}proj${B}src${B}a"`, 'C:/proj/src').decisao, 'negar', 'entre aspas e fora da tmp');
-  assert.equal(quem(`echo x > "C:${B}proj${B}specs${B}x${B}runs${B}e2e-1${B}tester${B}tmp${B}a"`).decisao, 'permitir', 'entre aspas e dentro da tmp');
+  // Dentro de aspas a barra invertida só vira separador no Windows; no Linux o caminho não é o da tmp e a negação é o certo.
+  if (process.platform === 'win32') assert.equal(quem(`echo x > "C:${B}proj${B}specs${B}x${B}runs${B}e2e-1${B}tester${B}tmp${B}a"`).decisao, 'permitir', 'entre aspas e dentro da tmp');
   for (const c of ['cat C:/Users/fulano/.ssh/id_rsa', 'cat ../../../../../outro/segredo', 'head -5 /etc/passwd', 'grep -r x C:/Users/fulano']) assert.equal(quem(c, 'C:/proj').decisao, 'negar', c);
   assert.equal(quem('cat C:/proj/specs/x/SPEC.md', 'C:/proj/specs/x').decisao, 'permitir');
 });

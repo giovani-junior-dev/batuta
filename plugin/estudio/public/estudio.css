@@ -675,3 +675,11 @@ body::before { display: none; }
 .time-enxame-avisos .erro { color: #ff8a80; }
 .fios path.enxame { stroke-dasharray: 4 6; }
 .fios path.enxame.ativo { stroke-dasharray: 2 10; }
+
+/* Time visível (E6-5): card permanente por papel */
+.card .corpo-card.corpo-papel { gap: 6px; padding: 10px 12px; overflow: hidden; font-size: 12px; }
+.corpo-papel .papel-id { font-weight: 600; }
+.corpo-papel .papel-lim, .corpo-papel .papel-entrega { color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.corpo-papel .papel-motivo { color: var(--mut); font-size: 11px; }
+.corpo-papel .conversar { align-self: flex-start; margin-top: auto; }
+.corpo-card > .fechar-conversa { align-self: flex-end; margin: 4px 8px; }

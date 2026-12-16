@@ -273,6 +273,23 @@ test('F6: aprovar commita a fundação (só os caminhos dela) na branch atual; m
   assert.equal(out('show', 'HEAD:VISION.md'), readFileSync(join(repo, 'VISION.md'), 'utf8').trim());
 });
 
+test('aprovar devolve as linhas de Áreas protegidas que não viraram caminho', async () => {
+  const repo = projeto();
+  const { executar } = agentes();
+  iniciarFundacao(repo, { descricao: PRODUTO });
+  await rodarAteODono(repo, team(repo), { executar });
+  responderPerguntas(repo, Object.fromEntries(lerFundacao(repo).perguntas.map((q) => [q.id, 'O1'])));
+  await rodarAteODono(repo, team(repo), { executar });
+  const base = readFileSync(join(repo, 'docs', 'fundacao', 'visao-proposta.md'), 'utf8').replace(/## Áreas protegidas[\s\S]*$/, '');
+  const texto = `${base}## Áreas protegidas\n- \`src/storage/**\` (escrita atômica)\n- Exposição de rede (\`HOST\` / bind além de \`127.0.0.1\`)\n`;
+  const ap = aprovarFundacao(repo, { texto, por: 'dono' });
+  assert.equal(ap.ok, true);
+  assert.equal(ap.areas_ignoradas.length, 1);
+  assert.match(ap.areas_ignoradas[0].linha, /^Exposição de rede/);
+  assert.match(ap.areas_ignoradas[0].motivo, /não é caminho de arquivo/);
+  assert.match(ap.aviso, /Exposição de rede/);
+});
+
 test('F6: sem git a aprovação vale e avisa que não commitou; o adopt ignora .agy-sdlc/fundacao.json', async () => {
   const repo = projeto();
   const { executar } = agentes();

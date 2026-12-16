@@ -14,7 +14,7 @@ const MOTIVOS = [
   [/^reviewer-/, 'este papel só lê: não instala nem grava por shell'],
   [/^gerente-/, 'o gerente só roda os comandos do hub da própria fase e git de leitura'],
   [/^mcp-/, 'este MCP ou endereço não está liberado para o papel'],
-  [/^limite-do-papel/, 'o limite de escrita da persona (escreve: e nunca:) não cobre este caminho'],
+  [/^limite-do-papel/, 'o limite de escrita da persona (escreve: e nunca:) não cobre este caminho; se o arquivo é gerado (lockfile, snapshot) e legítimo para a tarefa, chame reportar_bloqueio com o caminho: o dono o libera em team.json → limites.gerados, e o bloqueio não conta no freio'],
   [/^(escrita-fora|pasta-externa)/, 'o caminho está fora da área de escrita do papel'],
   [/^leitura-fora/, 'o caminho está fora da área de leitura do papel'],
   [/^apagar-proibido/, 'nenhum agente apaga arquivo por ferramenta (use remover_arquivos)'],

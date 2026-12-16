@@ -2,6 +2,24 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.59.0] - 2026-12-16
+
+### Adicionado
+- **Time visível no Estúdio.** Cada papel do time tem um card fixo desde a abertura do projeto, com estado, motor, modelo, limites de escrita e a última entrega. Produto e arquiteto ganharam o botão **Conversar**: o Estúdio abre uma sessão do papel com o estado atual do projeto e ela fecha quando você encerra. A qualidade não conversa, porque quem julga chega sem história.
+- **Orquestrador sem amarra ao Claude Code.** O passo a passo de cada comando agora vive em `plugin/procedimentos/`, escrito sem ferramenta de nenhum harness. Os comandos `/agy-sdlc:*` só apontam para eles. Novo comando `HUB alerta`, que avisa o dono em qualquer harness. É o primeiro passo para escolher Codex ou Antigravity como orquestrador.
+- **Config do time por botão.** Quando o orquestrador preenche o `team.json`, a caixa do dono mostra o diff e o botão "Revisar e commitar a configuração do time". Também dá para usar `HUB team --commitar`. Ninguém precisa mais digitar git.
+- **Arquivos gerados liberados.** Lockfile, snapshot e código gerado podem ser escritos pelos papéis que constroem, com a lista em `limites.gerados` no `team.json`, uma chave do dono.
+
+### Corrigido
+- **Áreas protegidas que não protegiam.** A seção "Áreas protegidas" da visão escrita pela fundação, com caminho entre crases e explicação ao lado, não era lida, e nenhuma área ficava protegida. Agora esse formato vale, e o que não vira caminho aparece como aviso na aprovação da fundação, no `HUB freios` e no doctor.
+- **Testes por story em qualquer projeto.** Em projeto que não é Node (Python, Go, ou testes fora de `tests/`), o verify do dev podia passar sem rodar nada. Agora roda o aceite da story e das anteriores, ou o verify completo.
+- **Teste de aceite que falha pelo motivo errado.** Import quebrado, erro de sintaxe ou de coleta não valem mais como vermelho. Módulo do produto que a story ainda vai criar continua valendo. Quando o hub não sabe ler o executor, o produto confirma com o trecho da saída.
+- **Erro de configuração não gasta tentativa do dev.** Comando de aceite que não roda e arquivo da SPEC fora da lista da tarefa voltam ao orquestrador, sem consumir as tentativas de build.
+- **Crash é sempre gap.** Derrubar o servidor por uma requisição de fora, exceção não tratada e vazamento de segredo não podem mais sair da revisão como sugestão. O hub promove a gap se a lente errar.
+- **Negação repetida de escrita.** A mesma negação de limite de escrita três vezes na demanda vira pendência do dono e não conta no freio. Comando negado (como `git push`) não para a demanda.
+- **Fundação no modo ausente.** Pergunta da fundação sem resposta fica com o dono: o orquestrador não decide por ele e não gira em falso.
+- **Orquestrador reaberto por engano.** Logo depois de o dono fechar o orquestrador, o vigia podia reabri-lo, porque o terminal que estava fechando ainda contava como vivo.
+
 ## [0.58.9] - 2026-12-15
 
 ### Corrigido

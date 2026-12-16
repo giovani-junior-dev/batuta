@@ -39,7 +39,7 @@ test('modelos curto e faseado preservam o contrato literal de marcação do plan
 });
 
 test('comando plan manda gerar plano, SPEC e tarefas pelo hub após usar planf3', () => {
-  const comando = ler('plugin/commands/plan.md');
+  const comando = ler('plugin/procedimentos/plan.md');
   assert.ok(comando.includes('agy-sdlc:planf3'));
   assert.ok(comando.includes('agy-hub plano gerar <slug>'));
   assert.match(comando, /data-status="approved"[\s\S]*agy-hub plano gerar <slug>/);

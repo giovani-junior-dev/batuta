@@ -9,6 +9,8 @@ import { join, resolve } from 'node:path';
 import { suaVez } from '../../estudio/painel-orq.mjs';
 import { lerRascunhos } from './batedor.mjs';
 import { exigeDono } from './aprovacao.mjs';
+import { esperaDoDono } from './fundacao.mjs';
+import { revisarTeam } from './team-commit.mjs';
 import { FONTES_CAIXA, textoCaixa } from './batedor-caixa.mjs';
 import { lerBloqueiosAviso, lerPausa } from './freios.mjs';
 import { mascarar } from './mascarar.mjs';
@@ -252,9 +254,25 @@ registrarFonte((repo) => {
   return out;
 });
 
+// W4: a fundação espera o dono (pergunta fechada sem resposta ou aprovação). Só ele resolve; o orquestrador não decide e o
+// laço do ausente não o cobra. Alta, sem cobertura do vigia: vai no push da caixa. Some quando o dono responde e aprova.
+registrarFonte(function fundacaoDoDono(repo) {
+  const e = esperaDoDono(repo);
+  return e ? [{ tipo: e.tipo, gravidade: 'alta', marca: e.desde || e.tipo, titulo: e.situacao, desde: e.desde, link: '' }] : [];
+});
+
 // F8: rascunhos do batedor, entregas para conferir (o link abre o diálogo do batedor, com "Tudo certo" e "Achei um
 // problema") e o resumo do dia.
 for (const f of FONTES_CAIXA) registrarFonte(f);
+
+// W4b: configuração do time (team.json) com mudança por commitar. Só o dono commita `.agy-sdlc/`; sem o commit a entrega é
+// barrada (config_base). O item abre o diff na caixa, com o botão que commita. Some quando não há mais diff.
+registrarFonte(function teamPorCommitar(repo) {
+  const r = revisarTeam(repo);
+  if (!r.pendente) return [];
+  const marca = createHash('sha256').update(r.diff).digest('hex').slice(0, 12);
+  return [{ tipo: 'team_por_commitar', gravidade: 'media', marca, titulo: 'team.json', detalhe: r.valido ? (r.chavesDono.length ? `muda chaves do dono: ${r.chavesDono.join(', ')}` : '') : `inválido: ${r.erros.join('; ')}`, link: '' }];
+});
 
 // F7: pausa dos freios em vigor, um item por motivo (limite do dia, bloqueios seguidos, verify da base). Média e sem
 // push: o V7 do vigia já avisa. lerPausa só lê (item vencido não entra; quem limpa o arquivo é o hub).

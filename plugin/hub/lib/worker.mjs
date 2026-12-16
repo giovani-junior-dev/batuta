@@ -6,6 +6,7 @@ import { decidir } from './policy.mjs';
 import { criarAvisosDeNegacao, explicarNegacao } from './aviso-negacao.mjs';
 import { agora, anexarJsonl, gravarJson, gravarTexto, lerJson, lerJsonl } from './util.mjs';
 import { alertar } from './alertas.mjs';
+import { registrarNegacao } from './negacoes.mjs';
 import { ARQ_SERVIDOR_OC, COTA, MOTORES_ADAPTADOR, ehErroAuth, mensagemQueda, acpDe, avisoDeCota, limiteDoUpdate, resetDaCota, ajustarEsforco, niveisAgy, separarSufixoAgy, textoPersona } from './motores.mjs';
 import { SESSAO_ACP } from './adaptadores.mjs';
 import { randomBytes } from 'node:crypto';
@@ -117,6 +118,7 @@ async function rodarSessao(o, abertos, info) {
         const d = decidir(req, ctx);
         sessao.permissoes[d.decisao]++;
         anexarJsonl(eventos, { tipo: 'permissao', ferramenta: d.ferramenta, alvo: d.alvo, decisao: d.decisao, regra: d.regra });
+        if (d.decisao === 'negar') registrarNegacao(runDir, { papel, regra: d.regra, alvo: d.alvo }); // W3: a terceira igual vira pendência do dono
         if (d.decisao === 'negar' && sessao.permissoes.negar === 3) alertar(runDir, 'permissao', `3 pedidos negados; o último: ${d.ferramenta} ${String(d.alvo).slice(0, 200)} (${d.regra})`);
         if (d.decisao === 'negar') {
           // A recusa do ACP não leva texto: a explicação chega como orientação no próximo turno (mesma fila das mensagens do orquestrador).

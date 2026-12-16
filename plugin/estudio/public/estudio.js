@@ -612,6 +612,45 @@
     return caixa;
   }
 
+  // ---------- time visível: card permanente por papel (E6-5) ----------
+  const quandoDe = (iso) => String(iso || '').slice(0, 16).replace('T', ' ');
+  function botaoFecharConversa(n) {
+    const b = el('button', 'botao pequeno fechar-conversa', t('time.fechar')); b.type = 'button';
+    b.onclick = async (e) => {
+      e.stopPropagation(); b.disabled = true;
+      try { await api('api/papel/conversar/fechar', { method: 'POST', body: JSON.stringify({ papel: n.papel }) }); } catch (err) { b.disabled = false; notificar({ titulo: t('time.erroConversa'), texto: err.message, marca: null, tipo: 'erro' }); }
+    };
+    return b;
+  }
+  /** Corpo do card sem conversa aberta: identidade, última entrega e o botão Conversar (produto e arquiteto). */
+  function corpoDoPapel(ref, n) {
+    const sig = JSON.stringify([n.motor, n.modelo, n.esforco, n.identidade, n.ultimaEntrega, n.conversa, estado.abrindo === n.id]);
+    if (ref.sigPapel === sig) return;
+    ref.sigPapel = sig;
+    const id = n.identidade || { escreve: [], nunca: [] };
+    const linhas = [
+      el('div', 'papel-id', [n.motor, n.modelo, n.esforco].filter(Boolean).join(' · ')),
+      el('div', 'papel-lim', `${t('time.escreve')}: ${id.escreve.join(', ') || '—'}`),
+      el('div', 'papel-lim', `${t('time.nunca')}: ${id.nunca.join(', ') || '—'}`),
+      el('div', 'papel-entrega', n.ultimaEntrega ? `${t('time.entrega')}: ${n.ultimaEntrega.demanda} · ${quandoDe(n.ultimaEntrega.quando)} · ${n.ultimaEntrega.resultado || '—'}` : t('time.semEntrega')),
+    ];
+    for (const l of linhas) l.title = l.textContent;
+    if (n.conversa) {
+      const b = el('button', 'botao pequeno conversar', estado.abrindo === n.id ? t('card.abrindo') : t('time.conversar')); b.type = 'button';
+      b.disabled = !n.conversa.possivel || estado.abrindo === n.id;
+      if (!n.conversa.possivel) { b.title = t(`time.motivo.${n.conversa.motivo}`); linhas.push(el('div', 'papel-motivo', b.title)); }
+      b.onclick = async (e) => {
+        e.stopPropagation(); estado.abrindo = n.id; ref.sigPapel = null; corpoDoPapel(ref, n);
+        try { await api('api/papel/conversar', { method: 'POST', body: JSON.stringify({ papel: n.papel }) }); estado.abrirMaximo = n.id; }
+        catch (err) { notificar({ titulo: t('time.erroConversa'), texto: err.message, marca: null, tipo: 'erro' }); }
+        finally { estado.abrindo = null; ref.sigPapel = null; }
+      };
+      linhas.push(b);
+    }
+    ref.corpo.replaceChildren(...linhas);
+    ref.corpo.classList.add('corpo-papel');
+  }
+
   /** Corpo do card: terminal real quando há pty (orquestrador sempre; agy em modo tui), senão o resumo dos eventos. */
   function corpoDoCard(ref, n) {
     const pty = n.id === 'orq' ? 'orq' : n.pty;
@@ -623,8 +662,17 @@
         ref.corpo.append(host);
         ref.tela = new Tela(host, pty, { sobDemanda: n.id === 'orq' });
         ref.corpo.append(caixaMensagem(ref.tela));
-        ref.ptyAtual = pty; ref.linhas = null;
+        ref.ptyAtual = pty; ref.linhas = null; ref.sigPapel = null; ref.corpo.classList.remove('corpo-papel');
+        if (n.tipo === 'papel') {
+          ref.corpo.prepend(botaoFecharConversa(n));
+          if (estado.abrirMaximo === n.id) { estado.abrirMaximo = null; if (estado.maximo !== n.id) setTimeout(() => alternarMaximo(n.id), 0); }
+        }
       }
+      return;
+    }
+    if (n.tipo === 'papel') {
+      if (ref.tela) { ref.tela.destruir(); ref.tela = null; ref.ptyAtual = null; ref.corpo.replaceChildren(); ref.sigPapel = null; if (estado.maximo === n.id) setTimeout(() => alternarMaximo(n.id), 0); }
+      corpoDoPapel(ref, n);
       return;
     }
     if (ref.tela) { ref.tela.destruir(); ref.tela = null; ref.ptyAtual = null; ref.corpo.replaceChildren(); }
@@ -1102,11 +1150,11 @@
     sel.title = t('dem.abrir');
     $('#lista-demandas').replaceChildren();
     if (!$('#painel-demandas').hidden) renderPainelDemandas();
-    const todos = g?.nos || [];
+    const todos = (g?.nos || []).filter((n) => n.tipo !== 'papel'); // os cards permanentes do time não são sessões
     const vivos = new Set(todos.map((n) => n.id));
     for (const k of avatares.keys()) if (!vivos.has(k.split('|')[1])) avatares.delete(k);
     // A lateral segue o palco: agentes que já terminaram saem da lista (ficam a um clique, em "N encerradas").
-    const nos = nosDoPalco();
+    const nos = nosDoPalco().filter((n) => n.tipo !== 'papel');
     const ocultas = todos.length - nos.length;
     const maisEncerradas = [];
     if (ocultas > 0) {
@@ -1980,6 +2028,8 @@
       const slugTela = s.grafo?.slug || null;
       if (slugTela !== (estado.grafo?.slug ?? slugTela)) estado.pos = {}; // trocou de demanda: posições locais não valem
       if (slugTela && slugTela !== estado.slug) { estado.slug = slugTela; lembrar('slug', slugTela); }
+      // E6-5: os cards permanentes do time entram no palco junto das sessões (tipo 'papel'), ligados aos cards de run do papel.
+      if (s.grafo) { s.grafo.nos = [...s.grafo.nos, ...(s.grafo.time || [])]; s.grafo.fios = [...s.grafo.fios, ...(s.grafo.fiosTime || [])]; }
       estado.grafo = s.grafo;
       for (const w of esperandoDemanda.splice(0)) { if (w.slug === slugTela) w.ok(true); else esperandoDemanda.push(w); }
       // Posições locais (arraste) ficam por cima do layout salvo até a troca de demanda ou Reorganizar.

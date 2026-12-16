@@ -14,7 +14,9 @@ import { promptTecnico } from './prompts.mjs';
 import { provaDoAceite } from './stories.mjs';
 import { cauda, caminhoDoTeste, envDoTeste, removerWorktree } from './reproducao.mjs';
 import { placarDe } from './tdd-build.mjs';
+import { comandoQueNaoRoda, resultadoDeConfig } from './falha-config.mjs';
 import { conferirVermelhoPorTeste } from './aceite-tap.mjs';
+import { classificarVermelho, trechoConfere } from './aceite-motivo.mjs';
 import { prepararWorktreeSync, sujosDoPreparo } from './worktrees.mjs';
 
 /** ADW que ganham o estágio `aceite` (quando o team.json tem `qualidade`). */
@@ -112,7 +114,7 @@ Liste em "arquivos" os testes que criou ou alterou e entregue "testes": { "coman
 }
 
 /** Pedido ao papel produto: lê cada teste de aceite contra o critério e aprova ou devolve. */
-export function tarefaDeProduto({ slug, story, arquivos, spec }) {
+export function tarefaDeProduto({ slug, story, arquivos, spec, confirmar = null }) {
   const crit = story.criterios.length ? story.criterios.map((c) => `- ${c.id}${c.regressao ? ' [regressão: o teste deve passar na base]' : ''} — ${limpa(c.texto)}`).join('\n') : '- (o plano não lista critérios com id: use os da SPEC)';
   return `Confira os testes de aceite da story${story.fase !== null ? ` da fase ${story.fase}` : ''} da demanda "${slug}" contra o critério de cada um. Você não altera nada: só julga. SPEC: ${spec}
 Critérios:
@@ -120,7 +122,12 @@ ${crit}
 Testes a ler (todos, por inteiro):
 ${arquivos.map((a) => `- ${a}${ehRegressao(a) ? ' (regressão: passa na base por definição)' : ''}`).join('\n')}
 Para cada critério, responda: existe teste que o prova? O teste passaria com uma implementação errada ou parcial (asserção fraca, só confere que a função existe, mocka o que devia provar, sempre verdadeira)? O teste exige algo que o critério não pede?
-Veredito "aprovado" só se TODO critério tem teste que o prova e nenhum teste passa sem provar. Senão "reprovado", com um gap por problema (descricao e evidencia: arquivo:linha ou id do critério).`;
+Veredito "aprovado" só se TODO critério tem teste que o prova e nenhum teste passa sem provar. Senão "reprovado", com um gap por problema (descricao e evidencia: arquivo:linha ou id do critério).${confirmar ? `
+## Vermelho a confirmar (${confirmar.motivo})
+O hub rodou os testes novos na base sem a implementação e eles falharam, mas não consegue dizer se a falha é de ASSERÇÃO dentro do teste (ou de módulo do produto que a story cria) ou de import, sintaxe, pacote que falta, coleta ou zero testes executados. Leia a saída abaixo. Só confirme se a falha é de asserção do teste novo. Se for erro de import, sintaxe, coleta ou nada executado, reprove com gap citando o trecho.
+Para aprovar, devolva "vermelho_confirmado": [{ "arquivo": "<teste>", "motivo": "por que a falha é de asserção", "trecho": "linha copiada da saída abaixo que mostra a asserção falhando" }] com um item por teste (${confirmar.arquivos.join(', ')}). O hub confere que o trecho está na saída; sem isso o aceite não fecha.
+Saída:
+${confirmar.trecho}` : ''}`;
 }
 
 // ---------------------------------------------------------------- execução dos testes
@@ -139,13 +146,16 @@ const cita = (saida, arquivo) => String(saida).replace(/\\/g, '/').toLowerCase()
  * como falha e, com `{arquivos}`, rodam sozinhos e passam). `arquivos` traz todos os arquivos a copiar; `testes` só os vermelhos.
  * → { ok, saida, motivo?, comando }
  */
-export function provarVermelho({ repo, base, wt, arquivos, testes = arquivos, regressao = [], q, preparar = null }) {
+export function provarVermelho({ repo, base, wt, arquivos, testes = arquivos, regressao = [], q, preparar = null, baseVazia = false }) {
   const comando = comandoDeAceite(q, [...testes, ...regressao]);
   const raiz = mkdtempSync(join(tmpdir(), 'agy-aceite-'));
   const dir = join(raiz, 'base');
   let saida = '';
   let res = null;
   let porArquivo = null;
+  let bruta = '';
+  let saidasPorArquivo = null;
+  let confirmar = null;
   try {
     git(repo, ['worktree', 'add', '--detach', '--force', dir, base]);
     if (preparar) {
@@ -161,9 +171,11 @@ export function provarVermelho({ repo, base, wt, arquivos, testes = arquivos, re
     for (let i = 1; i <= RODADAS && !res; i++) {
       const r = rodarShell(dir, comando, q.timeout_s);
       saida = cauda(r.saida);
+      bruta = r.saida;
       const sufixo = i > 1 ? ' (na 2ª rodada: o teste não falha sempre)' : '';
       if (r.estourou) res = { ok: false, saida, comando, motivo: `a suíte de aceite estourou ${q.timeout_s}s na base` };
       else if (r.erro) res = { ok: false, saida, comando, motivo: `infra: ${r.erro}` };
+      else if (r.codigo !== 0 && comandoQueNaoRoda(r.codigo, r.saida)) res = { ok: false, config: true, saida, comando, motivo: `${comandoQueNaoRoda(r.codigo, r.saida)} ("${comando}")` };
       else if (r.codigo === 0) res = { ok: false, saida, comando, motivo: `a suíte de aceite passou inteira na base${sufixo}: teste que já nasce verde não prova o critério` };
       else {
         const verdes = testes.filter((a) => !cita(r.saida, a));
@@ -179,6 +191,19 @@ export function provarVermelho({ repo, base, wt, arquivos, testes = arquivos, re
       else if (porTeste.verdes.length) {
         const lista = porTeste.verdes.slice(0, 8).map((v) => `"${v.nome}" (${v.arquivo})`).join(', ');
         res = { ok: false, saida, comando, motivo: `na base, ${porTeste.verdes.length} de ${porTeste.total} teste(s) novo(s) já passa(m): ${lista}. Todo teste novo precisa falhar sem a implementação (teste que já nasce verde não prova o critério)` };
+      } else saidasPorArquivo = porTeste.saidas;
+    }
+    // W2: vermelho só vale por asserção. Import, sintaxe, módulo não encontrado, coleta ou zero testes reprovam; executor desconhecido vira "a confirmar".
+    if (!res) {
+      const alvos = saidasPorArquivo ? testes.map((arquivo) => ({ arquivo, saida: saidasPorArquivo[arquivo] ?? '' })) : [{ arquivo: '', saida: bruta }];
+      const julgados = alvos.map(({ arquivo, saida: s }) => ({ arquivo, ...classificarVermelho({ cmd: q.cmd, saida: s, baseVazia, dir, pasta: q.pasta, arquivo }) }));
+      const ruins = julgados.filter((j) => j.veredito === 'invalido');
+      if (ruins.length) {
+        const lista = ruins.slice(0, 5).map((j) => `${j.arquivo ? `${j.arquivo}: ` : ''}${j.motivo}`).join('; ');
+        res = { ok: false, saida: cauda(ruins[0].trecho || saida), comando, motivo: `o teste falha pelo motivo errado, não por asserção (${lista}). O vermelho do aceite só vale quando uma asserção do teste novo falha; erro de import, sintaxe, módulo não encontrado, coleta ou nenhum teste executado não prova o critério`, tipo_vermelho: ruins[0].tipo };
+      } else {
+        const conf = julgados.find((j) => j.veredito === 'confirmar');
+        if (conf) confirmar = { executor: conf.executor, motivo: conf.motivo, trecho: conf.trecho, arquivos: testes };
       }
     }
     if (!res && regressao.length && q.cmd.includes('{arquivos}')) {
@@ -195,7 +220,7 @@ export function provarVermelho({ repo, base, wt, arquivos, testes = arquivos, re
     removerWorktree(repo, dir);
     try { rmSync(raiz, { recursive: true, force: true }); } catch { /* pasta temporária */ }
   }
-  return { ...(res || { ok: true, saida, comando }), ...(porArquivo ? { por_arquivo: porArquivo } : {}) };
+  return { ...(res || { ok: true, saida, comando }), ...(porArquivo ? { por_arquivo: porArquivo } : {}), ...(confirmar && !res ? { confirmar } : {}) };
 }
 
 /** Verde exigido: o mesmo comando, na integração, tem que passar 2 vezes. → { ok, saida, motivo?, comando } */
@@ -208,6 +233,7 @@ export function provarVerde({ wt, arquivos, q }) {
     const sufixo = i > 1 ? ' (na 2ª rodada: o teste não passa sempre)' : '';
     if (r.estourou) return { ok: false, saida, comando, motivo: `a suíte de aceite estourou ${q.timeout_s}s${sufixo}` };
     if (r.erro) return { ok: false, saida, comando, motivo: `infra: ${r.erro}` };
+    if (r.codigo !== 0 && comandoQueNaoRoda(r.codigo, r.saida)) return { ok: false, config: true, saida, comando, motivo: `${comandoQueNaoRoda(r.codigo, r.saida)} ("${comando}")` };
     if (r.codigo !== 0) return { ok: false, saida, comando, motivo: `a suíte de aceite falhou${sufixo}` };
     if (placarDe(r.saida).placar === '0/0') return { ok: false, saida, comando, motivo: `a suíte de aceite não executou nenhum teste${sufixo}` };
   }
@@ -235,6 +261,8 @@ export function barraDoAceite(repo, p, team, c, run, inicio, detalhes) {
   evento(repo, { slug: p.slug, tipo: 'aceite_verde', ok: res.ok, arquivos: ac.arquivos.length, ...(res.motivo ? { motivo: res.motivo } : {}), run });
   if (res.ok) return null;
   if (/^infra:/.test(res.motivo || '')) return { resultado: 'erro', motivo: res.motivo, inicio, run, detalhes };
+  // W4c: comando de aceite que nem roda é erro de configuração (team.json → qualidade.cmd), não do dev: volta ao orquestrador.
+  if (res.config) return resultadoDeConfig({ motivo: `o comando de aceite do team.json não roda: ${res.motivo}`, gaps: [{ descricao: `team.json → qualidade.cmd ("${q.cmd}") não roda na integração: ${res.motivo}.\nSaída:\n${res.saida.slice(-1200)}\nCorrija o comando (ele roda na raiz da integração; {arquivos} vira a lista de testes da story) e rode retomar. Não é culpa do dev.` }], inicio, run, detalhes });
   return gap(`os testes de aceite da story ainda falham depois do build (o hub rodou "${res.comando}" na integração): ${res.motivo}.\nSaída:\n${res.saida.slice(-1500)}\n${dica}`);
 }
 
@@ -255,6 +283,7 @@ function aceitesSemFechar(p) {
   const falhas = [];
   for (let i = (p.historico || []).length - 1; i >= 0; i--) {
     const h = p.historico[i];
+    if (h.estagio === 'aceite' && h.falha_config) continue; // erro de configuração não é rodada da qualidade
     if (h.estagio !== 'aceite' || h.resultado !== 'fail') break;
     falhas.unshift(h.motivo || 'sem motivo');
   }
@@ -325,17 +354,21 @@ export function estagiosDoAceite(d) {
 
     p.aceite_pend = { chave, base, arquivos };
     // O hub prova o vermelho: nada que o agente declara vale como prova.
-    const prova = provarVermelho({ repo, base, wt: c.integracao, arquivos, testes, regressao, q, preparar: (dir) => prepararWorktreeSync(repo, dir, team) });
+    const prova = provarVermelho({ repo, base, wt: c.integracao, arquivos, testes, regressao, q, baseVazia, preparar: (dir) => prepararWorktreeSync(repo, dir, team) });
     evento(repo, { slug: p.slug, tipo: 'aceite_vermelho', ok: prova.ok, fase: chave, arquivos: testes, ...(regressao.length ? { regressao } : {}), base, ...(baseVazia ? { base_vazia: true } : {}), ...(prova.motivo ? { motivo: prova.motivo } : {}) });
+    if (prova.confirmar) evento(repo, { slug: p.slug, tipo: 'aceite_vermelho_a_confirmar', fase: chave, executor: prova.confirmar.executor, arquivos: testes, motivo: prova.confirmar.motivo });
+    if (!prova.ok && prova.tipo_vermelho) evento(repo, { slug: p.slug, tipo: 'aceite_falso_vermelho', fase: chave, vermelho: prova.tipo_vermelho, arquivos: testes });
     if (prova.por_arquivo) evento(repo, { slug: p.slug, tipo: 'aceite_por_arquivo', fase: chave, motivo: prova.por_arquivo, arquivos: testes });
     if (!prova.ok) {
       if (/^infra:/.test(prova.motivo || '')) return { resultado: 'erro', motivo: prova.motivo, inicio, run: aq.run };
+      // W4c: o comando de aceite não roda (não é teste que falha): erro de configuração do orquestrador, não rodada da qualidade.
+      if (prova.config) return resultadoDeConfig({ motivo: `o comando de aceite do team.json não roda: ${prova.motivo}`, gaps: [{ descricao: `team.json → qualidade.cmd ("${q.cmd}") não roda: ${prova.motivo}.\nSaída:\n${prova.saida.slice(-1200)}\nCorrija o comando (ele roda na raiz do worktree; {arquivos} vira a lista de testes) e rode retomar.` }], inicio, run: aq.run });
       return semProva(prova.motivo, [{ dono: 'qualidade', descricao: `O hub rodou "${prova.comando}" no código SEM a implementação, só com os seus testes (${testes.join(', ')}): ${prova.motivo}. Reescreva até cada teste novo falhar pelo motivo certo (a saída tem que citar o arquivo dele).\nSaída do hub:\n${prova.saida.slice(-1500)}`, origem: 'hub' }], aq.run);
     }
 
     // O produto lê cada teste contra o critério: a defesa contra teste que passa sem provar.
     const ap = await d.agenteUnico(repo, p, team, 'produto', ({ c: cc, resultado }) => promptTecnico('produto', {
-      wt: cc.integracao, resultado, orientacao, contexto: [cc.spec, ...todosTestes], tarefa: tarefaDeProduto({ slug: p.slug, story, arquivos: todosTestes, spec: cc.spec }),
+      wt: cc.integracao, resultado, orientacao, contexto: [cc.spec, ...todosTestes], tarefa: tarefaDeProduto({ slug: p.slug, story, arquivos: todosTestes, spec: cc.spec, confirmar: prova.confirmar || null }),
     }));
     if (!ap.r) return doAgente(ap, 'produto');
     const veredito = ap.r.veredito;
@@ -345,10 +378,21 @@ export function estagiosDoAceite(d) {
       return semProva('o produto devolveu os testes de aceite', lista.length ? lista : [{ dono: 'qualidade', descricao: 'o produto não aprovou os testes de aceite e não disse por quê: releia cada critério e reforce a asserção', origem: 'produto' }], ap.run);
     }
 
+    // W2: executor desconhecido: o produto tem que confirmar o motivo do vermelho citando um trecho que está na saída guardada pelo hub.
+    if (prova.confirmar) {
+      const lista = Array.isArray(ap.r.vermelho_confirmado) ? ap.r.vermelho_confirmado.filter((x) => x && typeof x === 'object') : [];
+      const guardado = `${prova.confirmar.trecho}\n${prova.saida}`;
+      const faltam = testes.filter((t) => !lista.some((x) => rel(x.arquivo || '') === rel(t) && String(x.motivo || '').trim() && trechoConfere(x.trecho, guardado)));
+      evento(repo, { slug: p.slug, tipo: 'aceite_vermelho_confirmado', ok: !faltam.length, fase: chave, executor: prova.confirmar.executor, ...(faltam.length ? { faltam } : {}) });
+      if (faltam.length) return semProva('o produto não confirmou o motivo do vermelho', [{ dono: 'qualidade', descricao: `O comando de aceite usa um executor que o hub não lê (${prova.confirmar.executor}); o produto precisa confirmar, com o trecho da saída, que cada teste falha por asserção. Sem confirmação para: ${faltam.join(', ')}. Deixe a falha de asserção explícita e visível na saída (mensagem da asserção).`, origem: 'produto' }], ap.run);
+    }
+
     // Prova feita: o commit com os testes é o piso do "jogar fora" (convergencia.alvoDoRefazer) e o build confere esses mesmos arquivos.
-    p.aceite = { chave, fase, base, pasta: q.pasta, arquivos, testes: todosTestes, ...(regressao.length ? { regressao } : {}), comando: q.cmd, shas: Object.fromEntries(arquivos.map((a) => [a, shaDe(c.integracao, a)])), commit: head(c.integracao), run: aq.run };
+    p.aceite = { chave, fase, base, pasta: q.pasta, ...(prova.confirmar ? { vermelho_confirmado_por: 'produto' } : {}), arquivos, testes: todosTestes, ...(regressao.length ? { regressao } : {}), comando: q.cmd, shas: Object.fromEntries(arquivos.map((a) => [a, shaDe(c.integracao, a)])), commit: head(c.integracao), run: aq.run };
+    // W1: os aceites de cada story ficam guardados; o verify do dev da story N roda os das stories 1..N-1 junto com o dela.
+    p.aceites_fases = { ...(p.aceites_fases || {}), [chave]: { arquivos: todosTestes } };
     delete p.gaps_aceite; delete p.bloqueio_tipo; delete p.aceite_pend;
-    try { const disco = lerJson(arqPipeline(repo, p.slug), null); if (disco) gravarJson(arqPipeline(repo, p.slug), { ...disco, aceite: p.aceite }); } catch { /* o transicionar grava no fim */ }
+    try { const disco = lerJson(arqPipeline(repo, p.slug), null); if (disco) gravarJson(arqPipeline(repo, p.slug), { ...disco, aceite: p.aceite, aceites_fases: p.aceites_fases }); } catch { /* o transicionar grava no fim */ }
     evento(repo, { slug: p.slug, tipo: 'aceite', ok: true, fase: chave, arquivos: testes, base });
     return { resultado: 'pass', motivo: `aceite provado pelo hub: ${testes.join(', ')} falha(m) na base e o produto os conferiu`, inicio, run: ap.run };
   }

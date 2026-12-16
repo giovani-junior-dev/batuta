@@ -122,6 +122,39 @@ export function falhasDe(r) {
 const donoDe = (v, validos) => (/^dev-\d{1,3}$/.test(v) && (!validos || validos.includes(v)) ? v : '*');
 const arquivoDe = (evidencia) => evidencia.replace(/[:#]L?\d[\d,:L-]*$/, '').replace(/\\/g, '/');
 
+// W4d (LB7): o texto de uma sugestão descreve crash, travamento ou DoS do processo? Sem acento e sem caixa; em português e inglês.
+// De propósito estreito no objeto (servidor, processo, app): "crash report" e "derrubar o cache" não contam.
+const ALVO = '(servidor|processo|app|aplicacao|programa|api|node|worker|event loop|server|process|application)';
+const CRASH = [
+  new RegExp(`derrub\\w*\\s+(\\w+\\s+){0,3}${ALVO}`),
+  new RegExp(`(trav|bloque|congel)\\w*\\s+(\\w+\\s+){0,3}${ALVO}`),
+  new RegExp(`encerr\\w*\\s+(\\w+\\s+){0,3}${ALVO}`),
+  new RegExp(`(mata|matar|matam|kills?|crashes|crashed|takes? down|brings? down|hangs?|freezes?|blocks?)\\s+(\\w+\\s+){0,3}${ALVO}`),
+  /\bcrash(a|am|ar|ando|ou|es|ing|ed)?\b(?!\s+report)/,
+  /processo\s+(sai|morre|cai|termina|aborta)\b/,
+  /\buncaught\b|\bunhandled\s+(exception|rejection|error|promise)/,
+  /excecao nao tratada|erro nao tratado|exception not handled/,
+  /process\.exit|\bprocess exit\b/,
+  /\bdos\b|denial of service|negacao de servico/,
+];
+export function descreveCrash(texto) {
+  const t = String(texto ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  return CRASH.some((re) => re.test(t));
+}
+const gapPromovido = (lente, texto, evidencia) => ({ dono: '*', lente, evidencia, descricao: `crash ou travamento por entrada externa (o hub promoveu a sugestão a gap): ${texto}`, promovido_pelo_hub: true });
+
+/** Revisor único: tira das sugestões as que descrevem crash e devolve como gaps promovidos. → { sugestoes, gaps } */
+export function promoverCrashes(sugestoes, lente = 'conformidade') {
+  const gaps = [];
+  const resto = [];
+  for (const s of itensDe(sugestoes)) {
+    const texto = limparTexto(typeof s === 'string' ? s : s?.texto, 600);
+    if (texto && descreveCrash(texto)) gaps.push(gapPromovido(lente, texto, limparTexto(s?.evidencia, 300)));
+    else resto.push(s);
+  }
+  return { sugestoes: resto, gaps };
+}
+
 /**
  * Junta os resultados das lentes. Uma lente com gap reprova tudo; "reprovado" sem gap (ou item da SPEC em falha) vira
  * gap sem dono. Duplicado (mesmo dono e mesma evidência, ou mesmo texto no mesmo arquivo) vira um só, com os textos e as
@@ -134,6 +167,15 @@ export function consolidar(resultados, donos = null) {
   const sugestoes = [];
   let cortados = 0;
   const vistas = new Set();
+  const promovidas = [];
+  const somar = (g) => {
+    const igual = gaps.find((x) => x.dono === g.dono && ((g.evidencia && x.evidencia.split('; ').includes(g.evidencia))
+      || (normal(x.descricao) === normal(g.descricao) && (!g.evidencia || !x.evidencia || arquivoDe(x.evidencia.split('; ')[0]) === arquivoDe(g.evidencia)))));
+    if (!igual) { gaps.push(g); return; }
+    if (g.evidencia && !igual.evidencia.split('; ').includes(g.evidencia)) igual.evidencia = [igual.evidencia, g.evidencia].filter(Boolean).join('; ');
+    if (!normal(igual.descricao).includes(normal(g.descricao))) igual.descricao += `; também (${g.lente}): ${g.descricao}`;
+    if (g.promovido_pelo_hub) igual.promovido_pelo_hub = true;
+  };
   for (const { lente, resultado: r } of resultados) {
     const brutos = gapsDe(r);
     cortados += Math.max(0, brutos.length - MAX_GAPS);
@@ -142,21 +184,18 @@ export function consolidar(resultados, donos = null) {
       descricao: limparTexto(typeof g === 'string' ? g : g?.descricao, 1500) || 'gap sem descrição',
     }));
     if (!meus.length && (r.veredito !== 'aprovado' || falhasDe(r))) meus.push({ dono: '*', lente, evidencia: '', descricao: `revisão (${lente}) reprovou sem gap detalhado: ${limparTexto(r.resumo, 600)}` });
-    for (const g of meus) {
-      const igual = gaps.find((x) => x.dono === g.dono && ((g.evidencia && x.evidencia.split('; ').includes(g.evidencia))
-        || (normal(x.descricao) === normal(g.descricao) && (!g.evidencia || !x.evidencia || arquivoDe(x.evidencia.split('; ')[0]) === arquivoDe(g.evidencia)))));
-      if (!igual) { gaps.push(g); continue; }
-      if (g.evidencia && !igual.evidencia.split('; ').includes(g.evidencia)) igual.evidencia = [igual.evidencia, g.evidencia].filter(Boolean).join('; ');
-      if (!normal(igual.descricao).includes(normal(g.descricao))) igual.descricao += `; também (${lente}): ${g.descricao}`;
-    }
+    for (const g of meus) somar(g);
     for (const s of itensDe(r.sugestoes).slice(0, MAX_SUGESTOES)) {
       const texto = limparTexto(typeof s === 'string' ? s : s?.texto, 600);
       if (!texto || vistas.has(normal(texto))) continue;
       vistas.add(normal(texto));
-      sugestoes.push({ lente, texto, evidencia: limparTexto(s?.evidencia, 300) });
+      const evidencia = limparTexto(s?.evidencia, 300);
+      // W4d (LB7): crash, travamento ou DoS por entrada externa nunca é só sugestão: o hub promove a gap, com a origem marcada.
+      if (descreveCrash(texto)) { const g = gapPromovido(lente, texto, evidencia); somar(g); promovidas.push(g); continue; }
+      sugestoes.push({ lente, texto, evidencia });
     }
   }
-  return { aprovado: !gaps.length, gaps, sugestoes, cortados };
+  return { aprovado: !gaps.length, gaps, sugestoes, cortados, promovidas };
 }
 
 /** Gap da revisão com um revisor só: como sempre, com o que parece segredo mascarado. */

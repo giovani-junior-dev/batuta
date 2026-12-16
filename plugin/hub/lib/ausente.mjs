@@ -7,11 +7,13 @@ import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { gravarJson, lerJson } from './util.mjs';
 import { lerParada, lerPausa, protegidosDaBranch } from './freios.mjs';
-import { lerTeam } from './pipeline.mjs';
+import { adwDoIntent, lerTeam } from './pipeline.mjs';
+import { conferirFundacao, esperaDoDono, lerFundacao } from './fundacao.mjs';
 import { git } from './git.mjs';
 import { aprovadoPeloDono, exigeDono } from './aprovacao.mjs';
 import { ehEscura, modoAutonomia } from './autonomia.mjs';
 import { jaNaBase } from './entregue-fora.mjs';
+import { pendenciaNegacao } from './negacoes.mjs';
 
 export const arqAusente = (repo) => join(repo, '.agy-sdlc', 'ausente.json');
 // Autonomia do plano (dono presente): SPEC aprovada autoriza conduzir o plano inteiro sem pedir licença.
@@ -129,6 +131,12 @@ export function pendencias(repo, ausente, { plano = false, comDono = false } = {
   const naBase = (d) => { try { team ||= lerTeam(repo); return !!jaNaBase(repo, d, team); } catch { return false; } };
   const podeEntregar = (d) => !d.entrega && !pausa && !parada && !esperaDono(d) && (plano ? !PROTEGIDAS.includes(d.base) : !!ausente?.merge) && !tocaProtegido(d) && !naBase(d);
   const escura = plano && (() => { try { return ehEscura(lerTeam(repo)); } catch { return false; } })();
+  // W4: a fundação espera o dono (pergunta fechada, aprovação). Não é do orquestrador: nem ele nem um papel decide a
+  // divergência, e o laço não o cobra (senão gira em falso). Só aparece com `comDono`, como "esperando o dono".
+  const fundacaoDono = esperaDoDono(repo);
+  if (comDono && fundacaoDono) itens.push({ slug: 'fundacao', doDono: true, situacao: fundacaoDono.situacao, instrucao: 'é do dono (aviso na caixa dele): não responda, não aprove e não decida a divergência por ele; deixe a pendência e siga o resto do trabalho autorizado' });
+  // Intent de feature/enxame com a SPEC aprovada, mas o init barrado pela fundação (team.json: exigir): espera o dono também.
+  const barradoPelaFundacao = (slug) => { try { team ||= lerTeam(repo); return !conferirFundacao(repo, team, adwDoIntent(ler(join(repo, 'intent', `${slug}.md`)))).ok; } catch { return false; } };
   let ativa = false; // alguma demanda em andamento: não inicia outra (uma por vez; planejar pode)
   for (const d of demandas(repo)) {
     const rodando = estagioRodando(repo, d.slug);
@@ -138,7 +146,8 @@ export function pendencias(repo, ausente, { plano = false, comDono = false } = {
     if (d.estado === 'rodando') itens.push({ slug: d.slug, situacao: `rodando · ${d.estagio} · tentativa ${d.tentativa_build}`, instrucao: `rode o próximo estágio: HUB stage ${d.slug} (em segundo plano) e acompanhe` });
     else if (d.estado === 'aguardando_aprovacao') itens.push({ slug: d.slug, situacao: 'aguardando a sua aprovação', instrucao: `aplique a skill aprovar e rode HUB approve ${d.slug} --rubrica ... ou HUB reject ${d.slug} --gaps ...` });
     else if (d.estado === 'aguardando_infra') itens.push({ slug: d.slug, situacao: `aguardando ambiente até ${d.infra?.proxima || 'nova tentativa'}`, instrucao: `o hub repete sozinho às ${d.infra?.proxima || 'na próxima verificação'}; não aja` });
-    else if (d.estado === 'bloqueado' && d.revisao_teto) { if (comDono) itens.push({ slug: d.slug, doDono: true, situacao: `teto de rodadas de revisão: ${d.motivo || ''}`.trim(), instrucao: `é do dono (checklist aberta na caixa dele): não rode retomar; mande a ele a checklist numa mensagem só e rode ${pararCmd}` }); }
+    else if (d.estado === 'bloqueado' && d.revisao_teto) { if (comDono) itens.push({ slug: d.slug, doDono: true, situacao: (d.revisao_teto.config ? `teto de falhas de configuração: ${d.motivo || ''}` : `teto de rodadas de revisão: ${d.motivo || ''}`).trim(), instrucao: d.revisao_teto.config ? `é do dono (aviso na caixa dele): não rode retomar; diga a ele numa mensagem só o que está errado na configuração (gaps_config no pipeline.json) e rode ${pararCmd}` : `é do dono (checklist aberta na caixa dele): não rode retomar; mande a ele a checklist numa mensagem só e rode ${pararCmd}` }); }
+    else if (['bloqueado', 'esgotado'].includes(d.estado) && pendenciaNegacao(repo, d.slug)) { if (comDono) { const n = pendenciaNegacao(repo, d.slug); itens.push({ slug: d.slug, doDono: true, situacao: `${n.papel} negado 3 vezes pela política (${n.regra}: ${n.alvo})`, instrucao: `é do dono: o limite de escrita do papel (team.json → limites.gerados, protegidos) só ele muda; não amplie nem contorne. Mande a ele uma mensagem só com o papel, a regra e o caminho e rode ${pararCmd}` }); } }
     else if (d.estado === 'bloqueado') itens.push({ slug: d.slug, situacao: `bloqueada: ${d.motivo || 'sem motivo'}`, instrucao: `analise o motivo; se der para resolver (tarefa ambígua, infra passageira), ajuste e rode HUB retomar ${d.slug}; se não der, rode ${pararCmd}` });
     else if (d.estado === 'esgotado') itens.push({ slug: d.slug, situacao: `esgotada: ${d.motivo || 'tentativas acabaram'}`, instrucao: `diagnostique pela saída do verify e pelos runs/ (falha de ambiente ou teste instável não é culpa do dev). Se há caminho dentro do intent, corrija o que for preciso (SPEC, tarefa, orientacao.md, ambiente) e rode HUB retomar ${d.slug} --mais-tentativas 2 --motivo "<o que mudou>"; se não há, rode ${pararCmd}` });
     else if (d.estado === 'concluido' && podeEntregar(d)) itens.push({ slug: d.slug, situacao: 'concluída, falta entregar', instrucao: `rode HUB entregar ${d.slug} (o hub confere os gates e faz o merge na base)` });
@@ -148,6 +157,7 @@ export function pendencias(repo, ausente, { plano = false, comDono = false } = {
     if (plano && !escura && i.spec !== 'approved') continue; // com o dono presente, o gate do plano é dele (na fábrica escura é do orquestrador)
     if (i.spec === 'falta') itens.push({ slug: i.slug, situacao: 'intent aprovado, sem SPEC', instrucao: `escreva specs/${i.slug}/SPEC.md e as tarefas pela skill planejar-spec, revise contra o intent e grave "Status: approved (modo ausente, orquestrador)"; registre em docs/decisions.md` });
     else if (i.spec === 'draft') itens.push({ slug: i.slug, situacao: 'SPEC em rascunho', instrucao: `revise specs/${i.slug}/SPEC.md contra o intent pela skill planejar-spec, corrija o que faltar e grave "Status: approved (modo ausente, orquestrador)"; registre em docs/decisions.md` });
+    else if (barradoPelaFundacao(i.slug)) { if (comDono) itens.push({ slug: i.slug, doDono: true, situacao: 'SPEC aprovada, init barrado: fundação não aprovada', instrucao: 'espera a aprovação da fundação pelo dono (team.json: fundacao "exigir"): não rode init nem aprove a fundação; siga o resto' }); }
     else if (!ativa && !pausa?.tudo && !parada) itens.push({ slug: i.slug, situacao: 'SPEC aprovada, falta iniciar', instrucao: `se o intent depende de demanda ainda não entregue, comece por ela; senão rode HUB init ${i.slug} e conduza como em /agy-sdlc:run ${i.slug}` });
   }
   // Fábrica escura: intent em rascunho de autor confiável (sem Origem/Sugestão) também é do orquestrador aprovar.
@@ -176,7 +186,12 @@ export function rascunhosDoDono(repo) {
 export const assinatura = (repo) => [
   ...demandas(repo).map((d) => `${d.slug}:${d.estado}:${d.estagio}:${d.tentativa_build}:${d.entrega ? 1 : 0}`),
   ...semPipeline(repo).map((i) => `${i.slug}:spec-${i.spec}`),
+  ...fundacaoNaAssinatura(repo), // o dono responder ou aprovar é progresso: acorda o ausente parado
 ].sort().join('|');
+function fundacaoNaAssinatura(repo) {
+  const f = lerFundacao(repo);
+  return f ? [`fundacao:${f.estado}:${f.estagio}:${(f.perguntas || []).filter((q) => q.resposta).length}`] : [];
+}
 
 // Modo ausente parado: quem acorda o orquestrador é o Estúdio (sempre no ar), não ele mesmo.
 // Acorda quando (1) chegou a hora marcada no --parar (--retomar-em, ex.: reset da cota), (2) o progresso mudou

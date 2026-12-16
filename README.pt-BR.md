@@ -248,7 +248,8 @@ Quem já tem o plugin instalado atualiza com `claude plugin marketplace update a
 | `plugin/hub/` | motor: `acp.mjs`, `worker.mjs` (watchdog), `policy.mjs`, `pipeline.mjs`, `stages.mjs`, `git.mjs`, `painel/` |
 | `plugin/agy-plugin/` | lado agy: personas `sdlc-*`, `rules/AGENTS.md`, skills `tdd`, `revisar-spec`, `e2e-playwright`, `documentar-historico` |
 | `plugin/agents/orquestrador.md` | persona do Claude |
-| `plugin/commands/` | setup, adopt, intent, plan, run, status, painel |
+| `plugin/commands/` | setup, adopt, intent, plan, run, status, painel (invólucros finos do Claude Code) |
+| `plugin/procedimentos/` | o passo a passo de cada comando, sem ferramenta de harness |
 | `plugin/skills/` | `planejar-spec`, `aprovar`, `agy-assistir` (modo TUI) |
 | `plugin/hooks/` | regras no início da sessão; guard que impede o orquestrador de escrever código do produto |
 | `tests/` | `node --test`, com um agy falso (`fake-agy.mjs`) que fala ACP |

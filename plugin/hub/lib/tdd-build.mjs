@@ -9,6 +9,7 @@ import { git } from './git.mjs';
 import { gapsDaSuiteDeAceite } from './regressao.mjs';
 import { checarTestes, conferirTesteJunto, semTesteDoDono } from './test-guard.mjs';
 import { falhaDeCarga } from './verify-falhas.mjs';
+import { comandoQueNaoRoda, resultadoDeConfig } from './falha-config.mjs';
 
 const norm = (f) => String(f || '').replace(/\\/g, '/').replace(/^\.\//, '');
 const linhas = (s) => String(s || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -97,6 +98,12 @@ export async function suiteDeAceite({ wt, base, tocados, team, log, rodar, event
   }
   if (v.status === 'pass' || v.status === 'sem_verify') { evento({ estado: 'ok', duracao_s: v.duracao_s ?? 0, comando: q.cmd, ...placarDe(texto(v)) }); return null; }
   if (v.status === 'timeout') { evento({ estado: 'timeout' }); return { resultado: 'erro', ambiente: true, motivo: 'suíte de aceite estourou o tempo' }; }
+  // W4c: o comando de aceite que nem roda (não achado, script ausente) é erro de configuração do orquestrador, não regressão do dev.
+  const naoRoda = comandoQueNaoRoda(v.codigo, texto(v));
+  if (naoRoda) {
+    evento({ estado: 'config', motivo: naoRoda, comando: q.cmd });
+    return resultadoDeConfig({ motivo: `a suíte de aceite do team.json não roda (${q.cmd}): ${naoRoda}`, gaps: [{ descricao: `team.json → qualidade.cmd ("${q.cmd}") não roda na raiz da integração: ${naoRoda}. Log: ${v.log || ''}\nCorrija o comando e rode retomar. Não é culpa do dev.` }] });
+  }
   const gaps = gapsDaSuiteDeAceite(wt, base, texto(v), { pasta: '', cmd: q.cmd, log: v.log, ...configDeTeste(team) });
   evento({ estado: 'reprovada', quebrados: gaps.length, regressoes: gaps.filter((g) => g.tipo === 'regressao').length });
   const reg = gaps.filter((g) => g.tipo === 'regressao');

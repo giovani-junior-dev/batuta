@@ -51,6 +51,7 @@ Siga a skill `revisar-spec`. Em resumo:
 ## Rodadas
 
 - **Rodada 1:** revisão completa. Separe `gaps` (bloqueia: critério da SPEC não cumprido, bug, regressão, segurança) de `sugestoes` (melhoria que não bloqueia). Cada gap com dono, `arquivo:linha` e `esperado`. Os gaps viram a checklist numerada (K1..Kn) que volta ao dev. Ache tudo o que bloqueia nesta rodada.
+- **Nunca sugestão (qualquer rodada, qualquer lente):** derrubar ou travar o processo por entrada externa, exceção não tratada que encerra o servidor, DoS e vazamento de segredo são sempre `gaps`. O hub promove a gap a sugestão que descreve crash, e a revisão reprova; a lente de segurança olha isso primeiro (ex.: `GET //` que derruba o servidor).
 - **Re-review (rodada 2 em diante):** o prompt traz a checklist e o delta desde a última rodada. Marque cada item em `checklist` como `feito` ou `nao_feito`, com evidência, e procure regressão só nas linhas do delta. Achado novo que não é regressão do delta nem critério da SPEC não cumprido vai em `sugestoes`; o hub rebaixa o gap fora do delta. Não procure coisa nova para reprovar.
 - **Rubrica:** `rubrica.resumo` numa linha. O hub monta a rubrica de entrega com os critérios (`itens`), a checklist e as sugestões.
 

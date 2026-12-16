@@ -40,19 +40,20 @@ export function folhasDoTap(saida) {
 
 /**
  * Confere teste a teste, na base: `rodar(comando)` devolve `{ saida, estourou, erro }`. `arquivos`: os testes novos (sem regressão).
- * @returns {{ modo: 'teste', verdes: Array<{ arquivo: string, nome: string }>, total: number } | { modo: 'arquivo', motivo: string }}
+ * @returns {{ modo: 'teste', verdes: Array<{ arquivo: string, nome: string }>, total: number, saidas: Record<string, string> } | { modo: 'arquivo', motivo: string }}
  */
 export function conferirVermelhoPorTeste({ q, arquivos, comandoDeAceite, rodar }) {
   if (!ehNodeTest(q.cmd)) return { modo: 'arquivo', motivo: 'o runner de qualidade.cmd não é node:test' };
   if (!q.cmd.includes('{arquivos}')) return { modo: 'arquivo', motivo: 'qualidade.cmd não tem {arquivos}: não dá para rodar cada arquivo novo sozinho' };
-  const verdes = []; let total = 0;
+  const verdes = []; const saidas = {}; let total = 0;
   for (const arquivo of arquivos) {
     const r = rodar(comandoDeAceite({ ...q, cmd: comandoTap(q.cmd) }, [arquivo]));
     if (r.estourou || r.erro) return { modo: 'arquivo', motivo: `a rodada teste a teste de ${arquivo} ${r.estourou ? 'estourou o tempo' : `deu erro (${String(r.erro).slice(0, 120)})`}` };
+    saidas[arquivo] = r.saida;
     const tap = folhasDoTap(r.saida);
     if (!tap) return { modo: 'arquivo', motivo: `a saída de ${arquivo} não é TAP interpretável` };
     for (const t of tap.testes.filter((x) => !x.ignorado)) { total++; if (t.passou) verdes.push({ arquivo, nome: t.nome }); }
   }
   if (!total) return { modo: 'arquivo', motivo: 'a saída TAP não trouxe nenhum teste' };
-  return { modo: 'teste', verdes, total };
+  return { modo: 'teste', verdes, total, saidas };
 }

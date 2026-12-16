@@ -16,6 +16,8 @@ const FLAGS_TUI = { claude: ['--setting-sources', 'dontAsk', '--effort', '--sett
 import { ADAPTADORES, authDoCodex, pacoteInstalado, pastaAdaptadores, prepararCodexHome, versaoInstalada } from './adaptadores.mjs';
 import { raizRepo } from './git.mjs';
 import { conferirSkills } from './skills.mjs';
+import { areasIgnoradasDaVisao, avisoAreasIgnoradas } from './freios.mjs';
+import { lerVisao } from './visao.mjs';
 import { conferirReason } from './reason-network.mjs';
 
 const raizOuPasta = (p) => { try { return raizRepo(p); } catch { return p; } };
@@ -141,6 +143,12 @@ export function doctor({ fix = false } = {}) {
 
   // OpenCode: obrigatório só quando o team.json do projeto põe algum papel nele.
   const team = lerTeam(raizOuPasta(process.cwd()));
+
+  // Áreas protegidas da visão que não viraram caminho: a trava não vale para elas e o dono precisa saber.
+  {
+    const ign = areasIgnoradasDaVisao(lerVisao(raizOuPasta(process.cwd())));
+    if (ign.length) add('Áreas protegidas da visão sem efeito', false, avisoAreasIgnoradas(ign), false, 'escreva cada item como caminho ou glob entre crases (ex.: `src/storage/**`); regra que não é caminho vai na seção Arquitetura');
+  }
   // Papel no OpenCode ou OpenCode como motor reserva: aí ele é obrigatório.
   const ehReserva = motorReserva(team) === 'opencode';
   const usaOpencode = ehReserva || PAPEIS.some((p) => motorDe(team, p) === 'opencode');

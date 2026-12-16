@@ -23,6 +23,9 @@ function projeto(nome) {
   mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
   execFileSync('git', ['init', '-q', '-b', 'main'], { windowsHide: true, cwd: repo });
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ pr_base: 'dev' }));
+  // team.json commitado: sem isso a caixa lista "configuração do time por commitar" (W4b) e as listas exatas mudam.
+  execFileSync('git', ['add', '.agy-sdlc/team.json'], { windowsHide: true, cwd: repo });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'team'], { windowsHide: true, cwd: repo });
   return repo;
 }
 function demanda(repo, slug, estado, extra = {}) {
@@ -108,6 +111,7 @@ test('G3: pergunta e cota fecham quando o agente segue (evento depois do alerta,
   alerta(repo, { t: '2026-12-03T12:00:00.000Z', slug: 'x', agente: 'dev-3', codigo: 'cota', detalhe: '' });
   assert.deepEqual(tipos(repo), ['cota_sem_reserva']);
   writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ motores: { padrao: 'agy', reserva: 'opencode' } }));
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-a', '-m', 'reserva'], { windowsHide: true, cwd: repo }); // mudança commitada: não vira item do time por commitar
   assert.deepEqual(tipos(repo), [], 'motor reserva configurado fecha a cota');
   alerta(repo, { t: '2026-12-03T12:01:00.000Z', slug: 'x', agente: '../..', codigo: 'pergunta', detalhe: '' });
   assert.deepEqual(tipos(repo), ['pergunta_agente'], 'agente com nome estranho não vira caminho');

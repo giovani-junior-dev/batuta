@@ -11,7 +11,7 @@
       ligando: 'Ligando o Estúdio…', explica: 'Tudo o que espera você, em todos os projetos. Visto sai do contador; o item some quando o problema some.', erroAbrir: 'Não deu para abrir: ',
       'g.alta': 'urgente', 'g.media': 'importante', 'g.baixa': 'quando der',
       'tipo.pedido_navegador': 'pedido no navegador', 'tipo.bloqueada': 'demanda bloqueada', 'tipo.revisao_teto': 'teto de rodadas de revisão', 'tipo.rodadas_serie': 'rodadas de ajustes em série', 'tipo.esgotada': 'tentativas esgotadas', 'tipo.pergunta_agente': 'agente numa pergunta',
-      'tipo.cota_sem_reserva': 'cota sem motor reserva', 'tipo.troca_motor': 'motor trocado pelo reserva', 'tipo.motor_volta': 'motor principal de volta', 'tipo.config_fora': 'team.json mudou fora do painel', 'tipo.entrega_protegida': 'entrega espera o seu OK', 'tipo.spec_por_aprovar': 'SPEC por aprovar', 'tipo.intent_rascunho': 'intent em rascunho',
+      'tipo.cota_sem_reserva': 'cota sem motor reserva', 'tipo.troca_motor': 'motor trocado pelo reserva', 'tipo.motor_volta': 'motor principal de volta', 'tipo.config_fora': 'team.json mudou fora do painel', 'tipo.entrega_protegida': 'entrega espera o seu OK', 'tipo.spec_por_aprovar': 'SPEC por aprovar', 'tipo.intent_rascunho': 'intent em rascunho', 'tipo.fundacao_pergunta': 'fundação: pergunta para você decidir', 'tipo.fundacao_aprovacao': 'fundação espera a sua aprovação', 'tipo.team_por_commitar': 'configuração do time por commitar',
       'tipo.vigia': 'vigia sem solução', 'tipo.sugestao': 'sugestão da revisão', 'tipo.pausa': 'pausa', 'tipo.rascunho_batedor': 'rascunho do batedor', 'tipo.conferir_entrega': 'conferir entrega', 'tipo.resumo_dia': 'resumo do dia', 'tipo.outro': 'item',
     },
     en: {
@@ -19,7 +19,7 @@
       ligando: 'Starting the Studio…', explica: 'Everything waiting for you, across all projects. Seen leaves the counter; the item goes away when the problem does.', erroAbrir: 'Could not open: ',
       'g.alta': 'urgent', 'g.media': 'important', 'g.baixa': 'when you can',
       'tipo.pedido_navegador': 'browser request', 'tipo.bloqueada': 'demand blocked', 'tipo.revisao_teto': 'review round limit reached', 'tipo.rodadas_serie': 'fix-up rounds in a row', 'tipo.esgotada': 'attempts exhausted', 'tipo.pergunta_agente': 'agent on a question',
-      'tipo.cota_sem_reserva': 'quota with no backup engine', 'tipo.troca_motor': 'engine switched to the backup', 'tipo.motor_volta': 'main engine back', 'tipo.config_fora': 'team.json changed outside the panel', 'tipo.entrega_protegida': 'delivery awaits your OK', 'tipo.spec_por_aprovar': 'SPEC to approve', 'tipo.intent_rascunho': 'draft intent',
+      'tipo.cota_sem_reserva': 'quota with no backup engine', 'tipo.troca_motor': 'engine switched to the backup', 'tipo.motor_volta': 'main engine back', 'tipo.config_fora': 'team.json changed outside the panel', 'tipo.entrega_protegida': 'delivery awaits your OK', 'tipo.spec_por_aprovar': 'SPEC to approve', 'tipo.intent_rascunho': 'draft intent', 'tipo.fundacao_pergunta': 'foundation: question for you to decide', 'tipo.fundacao_aprovacao': 'foundation awaits your approval', 'tipo.team_por_commitar': 'team configuration to commit',
       'tipo.vigia': 'watch could not fix', 'tipo.sugestao': 'review suggestion', 'tipo.pausa': 'pause', 'tipo.rascunho_batedor': 'scout draft', 'tipo.conferir_entrega': 'check delivery', 'tipo.resumo_dia': 'daily summary', 'tipo.outro': 'item',
     },
     es: {
@@ -27,7 +27,7 @@
       ligando: 'Encendiendo el Estudio…', explica: 'Todo lo que te espera, en todos los proyectos. Lo visto sale del contador; el ítem desaparece cuando el problema desaparece.', erroAbrir: 'No se pudo abrir: ',
       'g.alta': 'urgente', 'g.media': 'importante', 'g.baixa': 'cuando puedas',
       'tipo.pedido_navegador': 'pedido en el navegador', 'tipo.bloqueada': 'demanda bloqueada', 'tipo.revisao_teto': 'tope de rondas de revisión', 'tipo.rodadas_serie': 'rondas de ajustes en serie', 'tipo.esgotada': 'intentos agotados', 'tipo.pergunta_agente': 'agente en una pregunta',
-      'tipo.cota_sem_reserva': 'cuota sin motor de reserva', 'tipo.troca_motor': 'motor cambiado por el de reserva', 'tipo.motor_volta': 'motor principal de vuelta', 'tipo.config_fora': 'team.json cambió fuera del panel', 'tipo.entrega_protegida': 'entrega espera tu OK', 'tipo.spec_por_aprovar': 'SPEC por aprobar', 'tipo.intent_rascunho': 'intent en borrador',
+      'tipo.cota_sem_reserva': 'cuota sin motor de reserva', 'tipo.troca_motor': 'motor cambiado por el de reserva', 'tipo.motor_volta': 'motor principal de vuelta', 'tipo.config_fora': 'team.json cambió fuera del panel', 'tipo.entrega_protegida': 'entrega espera tu OK', 'tipo.spec_por_aprovar': 'SPEC por aprobar', 'tipo.intent_rascunho': 'intent en borrador', 'tipo.fundacao_pergunta': 'fundación: pregunta para que decidas', 'tipo.fundacao_aprovacao': 'la fundación espera tu aprobación', 'tipo.team_por_commitar': 'configuración del equipo por commitear',
       'tipo.vigia': 'vigía sin solución', 'tipo.sugestao': 'sugerencia de la revisión', 'tipo.pausa': 'pausa', 'tipo.rascunho_batedor': 'borrador del explorador', 'tipo.conferir_entrega': 'revisar entrega', 'tipo.resumo_dia': 'resumen del día', 'tipo.outro': 'ítem',
     },
   };

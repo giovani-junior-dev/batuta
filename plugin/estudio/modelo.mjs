@@ -11,6 +11,7 @@ import { lerParada, lerPausa } from '../hub/lib/freios.mjs';
 import { lerTrava } from '../hub/lib/ausente.mjs';
 import { agentesDoEstagio, categoriaDe } from '../hub/lib/vagas.mjs';
 import { estadoDaFase, fasesDe } from '../hub/lib/enxame.mjs';
+import { cardsDoTime, fiosDoTime } from './time.mjs';
 
 /** E4: as fases da demanda-mãe como grupos (gerente + devs) para o fluxo: [{ id, estado, estagio, dependeDe, devs, gerente, integrada }]. */
 export function fasesDoEnxame(repo, mae) {
@@ -243,7 +244,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
     const alvo = { runsDir: join(dirF, 'runs'), p: pf };
     // Moldura da fase: o gerente (líder) em cima, os devs em linhas de 3 embaixo. 1000 px entre fases cabe a moldura.
     // Começa abaixo do hub da mãe (que desce uma linha por tarefa dev-N.md da própria mãe).
-    const x0 = 36 + (gi % 3) * 1000; const y0 = Math.max(800, 20 + devs.length * 320 + 150 + 110) + Math.floor(gi / 3) * 920;
+    const x0 = 36 + (gi % 3) * 1000; const y0 = Math.max(1620, 20 + devs.length * 320 + 150 + 110) + Math.floor(gi / 3) * 920;
     // Os devs da fase: os que o hub já marcou no pipeline e os das tarefas da fase (antes de o build começar).
     const nomes = [...new Set([...g.devs.map((d) => d.nome), ...devsDaPasta(join(dirF, 'tarefas'))])].sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
     // Sem sessão ainda: com a fase aberta, o card fica na tela. No build com a mãe rodando, o dev está preparando o
@@ -293,6 +294,7 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
   const hubVisivel = p.historico.length > 0 || nos.some((n) => n.papel === 'dev' && n.run);
   const visiveis = nos.filter((n) => n.id === 'orq' || (n.id === 'hub' ? hubVisivel : temSessao(n)));
   const ids = new Set(visiveis.map((n) => n.id));
+  const time = timeComLayout(repo, team, visiveis, geral, layout);
 
   return {
     slug, estado: p.estado, estagio: p.estagio, estagios: p.estagios, tentativa: p.tentativa_build, motivo: p.motivo || null,
@@ -301,7 +303,14 @@ export function grafoDemanda(repo, slug, agora = Date.now()) {
     temPlano: existsSync(join(repo, 'docs', 'planos', slug, 'plano.html')), ...(p.fase ? { fase: p.fase, fasesFechadas: p.fases_fechadas || [] } : {}),
     ...(grupos.length ? { fases: grupos } : {}),
     nos: visiveis, fios: fios.filter((f) => ids.has(f.de) && ids.has(f.para)),
+    // E6-5: o time sempre visível. Os cards de papel não entram em `nos` (a fábrica e as contagens seguem as sessões).
+    time, fiosTime: fiosDoTime(visiveis),
   };
+}
+
+/** Cards permanentes do time com o arranjo salvo do projeto ('*') e da demanda por cima do padrão. */
+function timeComLayout(repo, team, nos, geral = {}, layout = {}) {
+  return cardsDoTime(repo, team, nos).map((n) => Object.assign(n, geral[n.id] || {}, layout[n.id] || {}));
 }
 
 /** Devs que recebem correção agora ("*" = todos). */
@@ -317,10 +326,13 @@ const comAcaoDoOrq = (repo, n) => Object.defineProperty(n, 'acao', { enumerable:
 export function grafoVazio(repo) {
   let layout = {};
   try { layout = lerJson(join(repo, '.agy-sdlc', 'estudio.json'), {})['*'] || {}; } catch { layout = {}; }
+  let team = {};
+  try { team = lerTeam(repo); } catch { team = {}; }
   return {
     slug: null, estado: 'sem_demanda', estagio: null, estagios: [], tentativa: 0, motivo: null, branch: '—', base: null, rodando: false, historico: [], atualizado: null,
     nos: [comAcaoDoOrq(repo, { id: 'orq', tipo: 'terminal', titulo: 'Orquestrador', sub: 'Claude Code', motor: 'Claude', persona: 'orquestrador', estado: 'monitorando', status: 'pronto para planejar', statusChave: 'pronto', w: 760, h: 520, x: 20, y: 20, linhas: [], ...(layout.orq || {}) })],
     fios: [],
+    time: timeComLayout(repo, team, [], layout), fiosTime: [],
   };
 }
 

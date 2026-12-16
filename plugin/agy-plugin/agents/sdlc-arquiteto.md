@@ -17,7 +17,8 @@ Você é o arquiteto e engenheiro-chefe do time. Existe para que as demandas, um
 ## Artefato
 
 Você é dono de:
-- as seções Princípios e Arquitetura da visão proposta (`docs/fundacao/visao-proposta.md`). `VISION.md` só o dono do projeto grava;
+- as seções Princípios, Arquitetura e Áreas protegidas da visão proposta (`docs/fundacao/visao-proposta.md`). `VISION.md` só o dono do projeto grava;
+- em Áreas protegidas, cada item é um caminho ou glob entre crases (ex.: `src/storage/**`), com a explicação depois, entre parênteses. Regra que não é caminho (rede, dependências, estilo) vai na seção Arquitetura: o hub ignora a linha de Áreas protegidas que não vira caminho e avisa o dono;
 - `docs/arquitetura/arquitetura.json`: módulos, caminhos e dependências permitidas;
 - as ADRs em `docs/adr/`: uma por decisão estrutural, com contexto, decisão e consequência.
 

@@ -23,8 +23,8 @@ const QUALIDADE = { pasta: 'tests/aceite', cmd: 'node --test "tests/aceite/*.tes
 
 // Testes de aceite das duas stories: o 1º nasce verde (não prova nada), os outros falham até o dev implementar.
 const VERDE = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('A1 sempre verde', () => assert.equal(1, 1));\n";
-const S1 = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { soma } from '../../src/soma.mjs';\ntest('A1 soma 2+3', () => assert.equal(soma(2, 3), 5));\n";
-const S2 = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { subtrai } from '../../src/soma.mjs';\ntest('A2 subtrai 5-3', () => assert.equal(subtrai(5, 3), 2));\n";
+const S1 = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('A1 soma 2+3', async () => {\n  const m = await import('../../src/soma.mjs').catch(() => null);\n  assert.equal(typeof m?.soma, 'function', 'src/soma.mjs deve exportar soma');\n  assert.equal(m.soma(2, 3), 5);\n});\n";
+const S2 = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('A2 subtrai 5-3', async () => {\n  const m = await import('../../src/soma.mjs').catch(() => null);\n  assert.equal(typeof m?.subtrai, 'function', 'src/soma.mjs deve exportar subtrai');\n  assert.equal(m.subtrai(5, 3), 2);\n});\n";
 const IMPL1 = 'export const soma = (a, b) => a + b;\n';
 const IMPL2 = `${IMPL1}export const subtrai = (a, b) => a - b;\n`;
 
@@ -313,6 +313,8 @@ test('A5: duas stories ponta a ponta: o build só passa com o aceite da story ve
   const r2 = await aceitar();
   assert.equal(r2.resultado, 'pass', JSON.stringify(r2));
   assert.equal(p.aceite.fase, 2); assert.deepEqual(p.aceite.testes, ['tests/aceite/subtrai.test.mjs']);
+  // W1: o aceite de cada story fica guardado para o verify do dev das stories seguintes.
+  assert.deepEqual(p.aceites_fases, { 1: { arquivos: ['tests/aceite/soma.test.mjs'] }, 2: { arquivos: ['tests/aceite/subtrai.test.mjs'] } });
   assert.match(chamadas.filter((x) => x.papel === 'qualidade').at(-1).prompt, /A2 — subtração/);
   assert.equal(p.estagio, 'build');
   // Sem a subtração o build não fecha (a suíte inclui a story 1, já verde); com ela, tudo verde.
@@ -428,4 +430,58 @@ test('F28/F13: story só com teste de regressão não fecha: falta o que nasce v
   const r = await a.aceite(repo, p, team);
   assert.equal(r.resultado, 'fail'); assert.match(r.motivo, /só há teste de regressão/);
   assert.equal(a.chamadas.filter((x) => x.papel === 'produto').length, 0);
+});
+
+// ---------------------------------------------------------------- E6/W2: falso vermelho
+const IMPORT_QUEBRADO = "import { test } from 'node:test';\nimport { soma } from 'pacote-que-nao-existe-xyz';\ntest('A1 soma 2+3', () => soma(2, 3));\n";
+const eventosDe = (repo, tipo) => lerJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl')).filter((e) => e.tipo === tipo);
+
+test('W2: teste que fica vermelho por import quebrado reprova o estágio e volta à qualidade, sem chamar o produto', async () => {
+  const { repo, p, team } = projeto();
+  const a = estagio(repo, { qualidade: [{ arquivos: { 'tests/aceite/soma.test.mjs': IMPORT_QUEBRADO } }], produto: [{ veredito: 'aprovado' }] });
+  const r = await a.aceite(repo, p, team);
+  assert.equal(r.resultado, 'fail', JSON.stringify(r));
+  assert.match(r.motivo, /motivo errado, não por asserção/);
+  assert.equal(r.gaps[0].dono, 'qualidade');
+  assert.equal(a.chamadas.filter((x) => x.papel === 'produto').length, 0);
+  assert.equal(eventosDe(repo, 'aceite_falso_vermelho').length, 1);
+});
+
+const RODAR = "import { spawnSync } from 'node:child_process'; process.exit(spawnSync(process.execPath, ['--test', ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true }).status);\n";
+function projetoDesconhecido() {
+  const x = projeto({ qualidade: { pasta: 'tests/aceite', cmd: 'node rodar.mjs {arquivos}' } });
+  commitarImpl(caminhos(x.repo, 'todo'), { 'rodar.mjs': RODAR }, 'chore: runner');
+  return x;
+}
+const confirmando = (trecho) => ({ veredito: 'aprovado', resultado: { vermelho_confirmado: [{ arquivo: 'tests/aceite/soma.test.mjs', motivo: 'a asserção de A1 falha na base', trecho }] } });
+
+test('W2: executor desconhecido: o produto recebe o trecho e sem confirmação o aceite não fecha', async () => {
+  const { repo, p, team } = projetoDesconhecido();
+  const a = estagio(repo, { qualidade: [{ arquivos: { 'tests/aceite/soma.test.mjs': S1 } }], produto: [{ veredito: 'aprovado' }] });
+  const r = await a.aceite(repo, p, team);
+  assert.equal(r.resultado, 'fail', JSON.stringify(r));
+  assert.match(r.motivo, /não confirmou o motivo do vermelho/);
+  const pedido = a.chamadas.find((x) => x.papel === 'produto').prompt;
+  assert.match(pedido, /Vermelho a confirmar/);
+  assert.match(pedido, /vermelho_confirmado/);
+  assert.equal(eventosDe(repo, 'aceite_vermelho_a_confirmar').length, 1);
+});
+
+test('W2: executor desconhecido: trecho inventado não confirma; trecho da saída fecha o aceite', async () => {
+  const falso = projetoDesconhecido();
+  const a = estagio(falso.repo, { qualidade: [{ arquivos: { 'tests/aceite/soma.test.mjs': S1 } }], produto: [confirmando('texto que a saída nunca teve')] });
+  assert.equal((await a.aceite(falso.repo, falso.p, falso.team)).resultado, 'fail');
+
+  const ver = projetoDesconhecido();
+  const b = estagio(ver.repo, { qualidade: [{ arquivos: { 'tests/aceite/soma.test.mjs': S1 } }], produto: [{ veredito: 'aprovado' }] });
+  await b.aceite(ver.repo, ver.p, ver.team);
+  const saida = b.chamadas.find((x) => x.papel === 'produto').prompt.split('Saída:\n')[1] || '';
+  const trecho = saida.split(/\r?\n/).find((l) => /A1 soma|ERR_ASSERTION|AssertionError|not ok/.test(l) && l.trim().length >= 12);
+  assert.ok(trecho, 'o pedido traz a saída do vermelho');
+
+  const ok = projetoDesconhecido();
+  const c = estagio(ok.repo, { qualidade: [{ arquivos: { 'tests/aceite/soma.test.mjs': S1 } }], produto: [confirmando(trecho)] });
+  const r = await c.aceite(ok.repo, ok.p, ok.team);
+  assert.equal(r.resultado, 'pass', JSON.stringify(r));
+  assert.equal(eventosDe(ok.repo, 'aceite_vermelho_confirmado')[0].ok, true);
 });

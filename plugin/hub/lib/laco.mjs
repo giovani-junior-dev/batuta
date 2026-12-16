@@ -12,8 +12,10 @@ import { causaDeRetomada, retomarAuto, temRetomada } from './retomada-auto.mjs';
 import { contaPronta } from './e2e-conta.mjs';
 import { retomarDemanda } from './retomar.mjs';
 import { arquivosDaSpec, cruzam, fusoDe, lerParada, lerPausa, limitesAtingidos, sobreposicao, tocados, usoDoDia } from './freios.mjs';
-import { lerTeam } from './pipeline.mjs';
+import { adwDoIntent, lerTeam } from './pipeline.mjs';
+import { conferirFundacao } from './fundacao.mjs';
 import { retomarInfra } from './retomar-infra.mjs';
+import { pendenciaNegacao } from './negacoes.mjs';
 import { ESTAGIOS } from './stages.mjs';
 import { raizWorktrees } from './worktrees.mjs';
 import { gravarJson, lerJson } from './util.mjs';
@@ -116,6 +118,11 @@ export function decidirDemanda(d, ctx) {
     if (!(ctx.auto.retomadas_max > 0)) return null;
     return temRetomada(d, ctx.team) ? { ...base, acao: 'retomar_auto', causa: causa.causa, motor: causa.motor, motivo: causa.causa } : acordar(aoEsgotar);
   };
+  // W3: a mesma negação de política três vezes é pendência do dono: o laço não gira a demanda até alguém retomar.
+  if (['rodando', 'bloqueado', 'esgotado'].includes(d.estado)) {
+    const neg = pendenciaNegacao(ctx.repo, d.slug);
+    if (neg) return nada(`pendência do dono: ${neg.papel} negado 3 vezes (${neg.regra}: ${neg.alvo})`);
+  }
   switch (d.estado) {
     case 'rodando': {
       // Stage preso: a trava passou do teto de idade. Vale antes dos freios (matar o que travou não começa nada novo).
@@ -158,7 +165,7 @@ export function decidirDemanda(d, ctx) {
 /** Ociosidade (fábrica escura): demanda aberta parada há mais de 15 min sem que o laço tenha o que fazer acorda o orquestrador. */
 export const OCIOSO_MIN = 15;
 export const OCIOSO_MAX = 3;
-const NADA_QUE_NAO_E_OCIO = /^freio:|sem vaga|trava viva|resultado ainda não gravado|infra: ainda não é a hora/;
+const NADA_QUE_NAO_E_OCIO = /^freio:|^pendência do dono|sem vaga|trava viva|resultado ainda não gravado|infra: ainda não é a hora/;
 function ocioso(d, a, ctx) {
   if (!ehEscura(ctx.team) || d.revisao_teto || d.estado === 'aguardando_infra' || NADA_QUE_NAO_E_OCIO.test(a.motivo || '')) return null;
   if (ctx.lerTrava(join(ctx.repo, 'specs', d.slug, '.lock'))?.vivo) return null;
@@ -286,6 +293,7 @@ function proximaParaAbrir(repo, team, lista, laco, opts) {
   for (const i of semPipeline(repo)) {
     if (i.spec !== 'approved' || abrindo.includes(i.slug)) continue;
     if (laco.naoAbre[i.slug]?.hash === hashDoPlano(repo, i.slug)) continue;
+    if (!conferirFundacao(repo, team, adwDoIntent(lerBruto(join(repo, 'intent', `${i.slug}.md`)) ?? '')).ok) continue; // W4: fundação por aprovar é do dono; o init recusaria
     const texto = lerTextoSpec(repo, i.slug);
     const meus = texto === null ? [] : arquivosDaSpec(texto);
     if (!meus.length || !tarefasDe(repo, i.slug).length) continue;
@@ -396,7 +404,7 @@ export function matarArvore(pid) {
 }
 
 const arqAbrir = fileURLToPath(new URL('./abrir-demanda.mjs', import.meta.url));
-const PASSAGEIRO = /parada|pausa|dreno/i; // freio passa; o resto (limite do dia, tarefa faltando, SPEC) vale até o plano mudar
+const PASSAGEIRO = /parada|pausa|dreno|fundação não aprovada/i; // freio e fundação por aprovar passam (o dono resolve sem mexer no plano); o resto (limite do dia, tarefa faltando, SPEC) vale até o plano mudar
 
 /**
  * F9: abre uma demanda sem segurar o laço. Reserva a trava do slug (wx, como o iniciarStage; `abrindo: true`) e entrega o

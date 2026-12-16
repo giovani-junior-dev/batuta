@@ -35,7 +35,7 @@ import { recusaDaRubrica, rubricaDaEntrega } from './lib/rubrica-entrega.mjs';
 import { jaNaBase, marcarJaNaBase, registrarEntregaFora, registrarJaNaBase } from './lib/entregue-fora.mjs';
 import { limparWorktrees, prepararWorktree, sujosDoPreparo } from './lib/worktrees.mjs';
 import { exigirDono } from './lib/dono-sessao.mjs';
-import { alertar, listarAlertas } from './lib/alertas.mjs';
+import { alertar, alertarDono, listarAlertas } from './lib/alertas.mjs';
 import { detectarProjeto } from './lib/detectar.mjs';
 import { confiar as confiarProjeto } from './lib/confiados.mjs';
 import { guardarLicoes, origemExterna } from './lib/licoes.mjs';
@@ -169,7 +169,7 @@ const comandos = {
     const { mkdirSync: mk } = await import('node:fs');
     mk(dn(gi), { recursive: true });
     const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
-    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/segredos/', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', 'specs/*/revisao.json', 'specs/*/sessoes.json', 'specs/*/rubrica-revisao.md', '.agy-sdlc/despertadores.json', '.agy-sdlc/batedor/', '.agy-sdlc/resumos/', '.agy-sdlc/intents-aprovados.json', '.agy-sdlc/intents-de-fora.json', '.agy-sdlc/team-origem.json', '.agy-sdlc/autonomia.json', '.agy-sdlc/bloqueios-aviso.json', '.agy-sdlc/gerente/', '.agy-sdlc/fundacao/', '.agy-sdlc/fundacao.json', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md', '/VISION.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
+    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/segredos/', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', 'specs/*/revisao.json', 'specs/*/sessoes.json', 'specs/*/rubrica-revisao.md', '.agy-sdlc/despertadores.json', '.agy-sdlc/batedor/', '.agy-sdlc/resumos/', '.agy-sdlc/intents-aprovados.json', '.agy-sdlc/intents-de-fora.json', '.agy-sdlc/team-origem.json', '.agy-sdlc/autonomia.json', '.agy-sdlc/bloqueios-aviso.json', '.agy-sdlc/negacoes.json','.agy-sdlc/gerente/', '.agy-sdlc/fundacao/', '.agy-sdlc/fundacao.json', '.agy-sdlc/conversas/', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md', '/VISION.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
     if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
     saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, docs_agentes, evidencias: det.evidencias, avisos: det.avisos, lint: det.lint ?? null, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
@@ -1164,13 +1164,27 @@ const comandos = {
     saida({ ok: true, ...estadoFreios(repo, lerTeam(repo)) });
   },
 
+  // Configuração do time (.agy-sdlc/team.json) por commitar. Sem flag só lê (diff, chaves do dono mudadas, validade).
+  //   team --commitar [--mensagem "..."]   DONO: valida e commita só o team.json na branch atual (nunca main/master)
+  async team() {
+    const repo = repoAdotado();
+    const t = await import('./lib/team-commit.mjs');
+    if (flags.commitar) {
+      exigirDono('`team --commitar` (só o dono commita a configuração do time)');
+      const r = t.commitarTeam(repo, { mensagem: typeof flags.mensagem === 'string' ? flags.mensagem : '' });
+      return saida({ ...r, ...(r.chavesDono.length ? { aviso: `chaves do dono mudaram neste commit: ${r.chavesDono.join(', ')}` } : {}) });
+    }
+    const r = t.revisarTeam(repo);
+    saida({ ok: true, ...r, ...(r.pendente ? { proximo: 'o dono commita com `team --commitar` ou pela caixa do Estúdio' } : {}) });
+  },
+
   // Visão do projeto (VISION.md): seções e as áreas protegidas que ela soma aos freios. Só lê.
   async visao() {
     const repo = repoAdotado();
     const { lerVisao } = await import('./lib/visao.mjs');
-    const { areasDaVisao } = await import('./lib/freios.mjs');
+    const { areasDaVisao, areasIgnoradasDaVisao } = await import('./lib/freios.mjs');
     const v = lerVisao(repo);
-    saida({ ok: true, existe: !!v, preenchida: !!v?.preenchida, ...(v ? { titulo: v.titulo, frase: v.frase, secoes: v.secoes, ignoradas: v.ignoradas, areas_protegidas: areasDaVisao(v) } : { aviso: 'sem VISION.md: o dono escreve pelo Estúdio (botão Visão)' }) });
+    saida({ ok: true, existe: !!v, preenchida: !!v?.preenchida, ...(v ? { titulo: v.titulo, frase: v.frase, secoes: v.secoes, ignoradas: v.ignoradas, areas_protegidas: areasDaVisao(v), areas_ignoradas: areasIgnoradasDaVisao(v) } : { aviso: 'sem VISION.md: o dono escreve pelo Estúdio (botão Visão)' }) });
   },
 
   // Batedor nível 1: propõe trabalho como intent em rascunho (nada roda sem o dono aprovar).
@@ -1220,6 +1234,14 @@ const comandos = {
     const slug = pos[0] ? exigirSlug(pos[0]) : null;
     const lista = listarAlertas(repo, { slug, desde: flags.desde });
     saida({ ok: true, total: lista.length, alertas: lista.slice(-Number(flags.n || 20)) });
+  },
+
+  // Aviso do orquestrador ao dono, em qualquer harness (no lugar do PushNotification do Claude Code).
+  //   alerta --tipo escala|pendencia|aviso|<código de alertas> --texto "..." [--slug <slug>]
+  async alerta() {
+    const repo = repoAdotado();
+    const slug = flags.slug ? exigirSlug(String(flags.slug)) : '-';
+    saida(await alertarDono(repo, { tipo: flags.tipo === true ? '' : String(flags.tipo || ''), texto: flags.texto, slug }));
   },
 
   /** Confirma o projeto nesta máquina sem abrir o Estúdio (o hook de sessão passa a subir o Estúdio sozinho). */
