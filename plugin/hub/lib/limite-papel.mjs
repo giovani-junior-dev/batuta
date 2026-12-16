@@ -35,8 +35,9 @@ export function limiteDoPapel(papel) {
 
 const reGlob = new Map();
 /** Glob simples: `**` atravessa pastas, `*` e `?` ficam dentro de um nome. Caminho relativo com `/`, sem diferença de caixa. */
-export function casaGlob(glob, caminho) {
-  let re = reGlob.get(glob);
+export function casaGlob(glob, caminho, semCaixa = true) {
+  const chave = semCaixa ? glob : `=${glob}`;
+  let re = reGlob.get(chave);
   if (!re) {
     let s = '';
     const g = String(glob);
@@ -51,8 +52,8 @@ export function casaGlob(glob, caminho) {
     }
     // `docs/**` casa a pasta `docs` e tudo dentro dela.
     s = s.replace(/\/\.\*$/, '(?:/.*)?');
-    re = new RegExp(`^${s}$`, 'i');
-    reGlob.set(glob, re);
+    re = new RegExp(`^${s}$`, semCaixa ? 'i' : '');
+    reGlob.set(chave, re);
   }
   return re.test(caminho);
 }

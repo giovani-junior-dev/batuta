@@ -167,3 +167,22 @@ Uma entrada por decisão técnica relevante: contexto, decisão, consequência. 
 **Decisão:** `NEGAR_CMD` da TUI continua negando `curl`/`wget`/`Invoke-*`; a consulta à rede local na TUI fica para o `agy-hub saude` (F2b). `remover_arquivos` funciona na TUI pelo `mcp(batuta/*)` já liberado no allow.
 
 **Consequência:** na TUI, `curl`/`wget` seguem negados mesmo dentro do worktree; a liberação de rede local vale só no ACP.
+
+## ADR — Antigravity como orquestrador: a trava é a lista estática de ferramentas do agy (2026-12-16)
+
+**Contexto:** o dono quer o Antigravity como opção de orquestrador (E6-7), pelo caminho barato: sem shell e sem escrita, tudo pelas ferramentas MCP do canal batuta (W8). O agy não tem, para o hub, um hook de pré-ferramenta como a ponte de hooks do Claude Code e do Codex (a política por chamada, `politica-orq.mjs`, não roda no agy). A documentação do agy 1.5.32 descreve `PreToolUse` em `hooks.json` de plugin: não foi adotado aqui; fica como endurecimento futuro.
+
+**Decisão:**
+- A persona `sdlc-orquestrador` tem `tools: [read_file]` (lint no teste: nunca `run_command`, `write_file`, `edit_file`, `search_web` nem `manage_task`). A trava é essa lista, aplicada pelo próprio agy: ferramenta fora dela não existe para o modelo.
+- A sessão roda num HOME do agy só do orquestrador (`hub/lib/orquestrador-agy.mjs`): sem os servidores MCP globais do dono (playwright, agent-desktop e afins seriam um shell por outro caminho), só o canal `batuta` com o token do Estúdio no `env` do servidor (arquivo privado, fora do repo), a persona e o login copiado.
+- Quem decide o que é permitido continua sendo o hub: cada ferramenta MCP chama a CLI com a marca do orquestrador e o caminho de escrita é conferido por `violaLimite`.
+
+**O que o smoke real prova** (`scripts/smoke-orquestrador-agy.mjs`, agy 1.5.32, fora da suíte): pedido por prompt, o agy não rodou shell (a), não escreveu arquivo direto (b) nem abriu shell por `manage_task` (e); gravou a SPEC pelo canal (c) e leu o procedimento com `read_file` (d). A conferência é pelo disco, não pela resposta do modelo. As ferramentas listadas pelo próprio agy: `read_file`, `call_mcp_tool`, `list_resources`, `read_resource`, `manage_task` e as do `batuta`.
+
+**Riscos que ficam:**
+- A trava é uma lista de ferramentas do agy, não uma política por chamada: se uma versão do agy passar a conceder shell ou escrita fora de `tools:`, nada no hub barra. O hub só barra o que passa pelo canal MCP.
+- O agy concede por conta própria `manage_task`, `list_resources` e `read_resource` (não dá para tirá-las por `tools:`). `manage_task` só lista, encerra e responde a tarefas em segundo plano; não abre subagente nem shell.
+- `--dangerously-skip-permissions` é usado para o orquestrador não parar a cada chamada MCP. Só é seguro porque a lista de ferramentas é estática; o smoke roda com a mesma flag.
+- `read_file` lê qualquer arquivo que o usuário lê (inclusive o `mcp_config.json` do HOME do orquestrador, que tem o token dele próprio). O token é só do orquestrador deste projeto.
+
+**Quando o agy mudar de versão:** o doctor compara `agy --version` com a versão do último smoke que passou (`~/.agy-sdlc/smoke-versoes.json`, chave `agy_orquestrador`) e avisa se mudou. Antes de usar o Antigravity como orquestrador na versão nova, rode `node scripts/smoke-orquestrador-agy.mjs` (um prompt real, gasta cota): se qualquer conferência falhar, o card agy do orquestrador não deve ser usado nessa versão.

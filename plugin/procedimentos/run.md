@@ -1,6 +1,6 @@
 # Procedimento: run
 
-Estágio 3, o laço autônomo. Inicia (se preciso) e conduz a demanda pelo time: build em paralelo, review, e2e, document, aprovação do orquestrador. Diagnostica bloqueios e só escala pela lista fechada. Termina pedindo OK só para push/PR. Convenções em `README.md` desta pasta.
+Estágio 3, o laço autônomo. Inicia (se preciso) e conduz a demanda pelo time: build em paralelo, review, e2e, document, aprovação do orquestrador. Diagnostica bloqueios e só escala pela lista fechada. A entrega é sempre `HUB entregar` (o hub faz o merge local ou o push e a PR, com os gates); o orquestrador não roda `git push`, `gh pr create` nem `gh pr merge`: isso é do dono. Convenções em `README.md` desta pasta.
 
 Entrada: `<slug>`. Você é a persona `orquestrador` (`<raiz-do-plugin>/agents/orquestrador.md`). Leia a persona antes de começar e siga-a.
 
@@ -40,7 +40,7 @@ Confira a variável de ambiente `AGY_SDLC_DENTRO_ESTUDIO`.
      - **Código já integrado por fora** (PR do projeto, merge à mão): não repita o `entregar`. Já na base, o hub registra sozinho (`ja_na_base`). Numa branch/PR fora da base: `HUB entregar <slug> --fora <branch|commit|#PR> --motivo "..."` (o hub confere que a ponta está na ref; área protegida, pausa e parada são do dono).
      - **`autonomia: "manual"`:** a entrega é do dono. Peça a ele para usar Estúdio → Freios → **Entregar como dono** (ou rodar `entregar <slug> --confirmado` no terminal dele). A política nega a você `entregar --confirmado` em qualquer modo.
   4. A demanda acabou. Achado novo que não bloqueia vai para `docs/bugs.md` ou `sugestoes.json`: o orquestrador nunca abre demanda nova sozinho com ele. Bloqueante de verdade: no máximo uma demanda de correção (intent com a linha `Corrige: <slug>`), depois o OK do dono. Se o `init` devolver `precisa_do_dono` ("rodadas de ajustes em série"), pare e peça o OK.
-  5. A PR que o hub abre na entrega (`HUB entregar` num remoto GitHub) já leva no corpo da PR a `rubrica-revisao.md`. Se for você quem abre a PR (`gh pr create`), ponha a rubrica no corpo.
+  5. A PR que o hub abre na entrega (`HUB entregar` num remoto GitHub) já leva no corpo da PR a `rubrica-revisao.md`. Você não abre PR nem faz push: nem `gh pr create` nem `git push` (a política do hub nega); a entrega é só `HUB entregar`, que faz o push e a PR com a rubrica no corpo.
   6. Siga para a próxima SPEC aprovada sem pedir licença (`HUB autonomia --status` lista o que falta), uma demanda por vez, respeitando o "Depende de" do intent.
 
 ## Nunca

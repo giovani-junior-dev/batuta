@@ -2,6 +2,22 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.60.0] - 2026-12-16
+
+### Adicionado
+- **Orquestrador em qualquer harness.** No painel Time você escolhe quem orquestra: Claude Code, Codex ou Antigravity, cada um com modelo e esforço. O time continua misto, um motor por papel. Trocar o harness abre uma conversa nova, com aviso.
+- **A mesma trava para o orquestrador e para o time.** O orquestrador agora passa pela política do hub em cada ação, como os agentes. O Claude deixou de subir sem permissão. Ele não escreve código, nem pelo terminal (`echo > src/…`, `cp`, `sed -i`). Não grava a visão, a arquitetura nem as ADRs. Push e PR são do dono: a entrega é sempre pelo `HUB entregar`. Ferramenta que a política não reconhece é negada.
+- **Canal MCP do orquestrador.** Todas as ações do hub e as escritas de planejamento (intent, SPEC, tarefas, orientação, plano) viraram ferramentas MCP com token próprio. O token fica só na config do servidor e nunca chega aos agentes. É o caminho do Antigravity, que trabalha sem terminal e sem escrita direta.
+- **Antigravity como orquestrador (parte do hub).** Persona com só leitura e as ferramentas do hub, provada num teste real no agy 1.5.32. O doctor avisa quando a versão do agy muda.
+- **Capacidades por harness e teste de segurança.** Uma tabela única diz o que cada harness tem (hook, sandbox, MCP, se pode orquestrar). O doctor confere a escolha. O `scripts/smoke-orquestrador.mjs` prova, com o harness real, que as ações proibidas são negadas, e guarda a versão aprovada.
+- **Cota do orquestrador.** O hub decide entre o motor reserva e esperar a cota voltar, agenda o despertar e avisa o dono.
+
+### Corrigido
+- **Pergunta adiada ao dono vira pergunta de verdade.** Ponto que o debate da fundação deixava "para o dono decidir" agora vira pergunta formal com resposta livre, e a resposta chega às ADRs.
+- **Base limpa na entrega.** Os arquivos de execução do hub entram no `.gitignore`, e projetos antigos recebem as entradas novas no próximo `init`. Planejamento editado na base durante a demanda vai junto no merge, em vez de barrar a entrega. Em `main` ou `master` o hub nunca commita sozinho.
+- **Doctor sem exigir plugin de terceiro.** O plugin mattpocock passa a ser opcional e recomendado.
+- **Agente do time não grava na pasta de controle do hub.** Um `team.json` alterado num worktree não chega mais à branch.
+
 ## [0.59.0] - 2026-12-16
 
 ### Adicionado

@@ -41,6 +41,7 @@ import { confiar as confiarProjeto } from './lib/confiados.mjs';
 import { guardarLicoes, origemExterna } from './lib/licoes.mjs';
 import { fecharSessoes, fusoDe, revisarLimites, arquivosDaSpec, barrarInicio, conferirBloqueios, duracao, estadoFreios, gravarParada, lerParada, lerPausa, limitesAtingidos, pausar, protegidosDaBranch, protegidosDe, protegidosTocados, retomarFreios, sobreposicao, usoDoDia, verificarBase } from './lib/freios.mjs';
 
+delete process.env.AGY_SDLC_ORQ_TOKEN; // o hub nunca carrega o token do canal do orquestrador: o que ele abre (agentes, verify) não o herda
 const [cmd, ...resto] = process.argv.slice(2);
 const flags = {};
 const pos = [];
@@ -166,11 +167,8 @@ const comandos = {
     // --ignorar-local: ignora pelo .git/info/exclude (sem mudar nenhum arquivo versionado do projeto).
     const { git: gitCmd } = await import('./lib/git.mjs');
     const gi = flags['ignorar-local'] ? join(gitCmd(repo, ['rev-parse', '--git-common-dir']).replace(/^(?![A-Za-z]:|\/)/, `${repo}/`), 'info', 'exclude') : join(repo, '.gitignore');
-    const { mkdirSync: mk } = await import('node:fs');
-    mk(dn(gi), { recursive: true });
-    const atual = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
-    const linhas = ['.agy-sdlc/wt/', '.agy-sdlc/eventos.jsonl', 'specs/*/runs/', 'specs/*/.lock', '.playwright-mcp/', '.agy-sdlc/estudio.json', '.agy-sdlc/estudio-servidor.json', '.agy-sdlc/segredos/', '.agy-sdlc/estudio.log', '.agy-sdlc/ausente.json', '.agy-sdlc/orquestrador.json', '.agy-sdlc/preparados.json', '.agy-sdlc/imagens/', '.agy-sdlc/alertas.jsonl', '.agy-sdlc/navegador.json', '.agy-sdlc/navegador-porta.json', '.agy-sdlc/navegador-mcp.json', '.agy-sdlc/navegador-pedido.json', '.agy-sdlc/licoes.json', '.agy-sdlc/licoes.json.*', 'specs/*/sugestoes.json', 'specs/*/revisao.json', 'specs/*/sessoes.json', 'specs/*/rubrica-revisao.md', '.agy-sdlc/despertadores.json', '.agy-sdlc/batedor/', '.agy-sdlc/resumos/', '.agy-sdlc/intents-aprovados.json', '.agy-sdlc/intents-de-fora.json', '.agy-sdlc/team-origem.json', '.agy-sdlc/autonomia.json', '.agy-sdlc/bloqueios-aviso.json', '.agy-sdlc/negacoes.json','.agy-sdlc/gerente/', '.agy-sdlc/fundacao/', '.agy-sdlc/fundacao.json', '.agy-sdlc/conversas/', ...(local ? ['.agy-sdlc/', '/intent/TEMPLATE.md', '/VISION.md'] : [])].filter((l) => !atual.split(/\r?\n/).includes(l));
-    if (linhas.length) appendFileSync(gi, `${atual && !atual.endsWith('\n') ? '\n' : ''}# agy-sdlc\n${linhas.join('\n')}\n`);
+    const { acrescentarIgnorados } = await import('./lib/gitignore.mjs');
+    const linhas = acrescentarIgnorados(gi, !!flags['ignorar-local']); // só o que falta: adotar de novo não duplica
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
     saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, docs_agentes, evidencias: det.evidencias, avisos: det.avisos, lint: det.lint ?? null, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
   },
@@ -243,6 +241,9 @@ const comandos = {
     let adw = flags.adw || adwDoIntent(existsSync(intentDoTipo) ? readFileSync(intentDoTipo, 'utf8') : '');
     if (!ADW[adw] || adw === 'fase') throw new Error(`adw inválido: ${adw} (${Object.keys(ADW).filter((k) => k !== 'fase').join(', ')})`);
     if (existsSync(arqPipeline(repo, slug))) return saida({ ok: false, erro: `demanda "${slug}" já iniciada`, pipeline: lerPipeline(repo, slug) }, 1);
+    // LB8: projeto adotado numa versão antiga recebe as linhas novas do .gitignore (arquivo de execução fora do git), sem duplicar.
+    const { atualizarIgnorados, commitarIgnorados } = await import('./lib/gitignore.mjs');
+    const gitignoreAtualizado = atualizarIgnorados(repo);
     const c = caminhos(repo, slug);
     if (!existsSync(c.spec)) throw new Error(`falta a SPEC: ${c.spec}`);
     conferirHashPlano(repo, slug, c.spec);
@@ -285,6 +286,7 @@ const comandos = {
     if (!existeBranch(repo, base)) throw new Error(`branch base "${base}" não existe (pr_base do team.json)`);
     const branch = `feat/${slug}`;
     // F23: o planejamento (intent, SPEC, tarefas, orientação) entra na base antes da branch, senão fica não rastreado nela e o merge da entrega falha.
+    const gitignoreNaBase = gitignoreAtualizado ? commitarIgnorados(repo, base) : { status: 'nada' };
     const planejamentoNaBase = commitarPlanejamentoNaBase(repo, slug, base);
     garantirWorktree(repo, c.integracao, branch, base);
     const prep = await prepararWorktree(repo, c.integracao, team);
@@ -327,6 +329,7 @@ const comandos = {
       ...(seg ? { seguimento_de: seg.de, serie: seg.serie } : {}),
       ...(doDono.length ? { precisa_do_dono: doDono.join('; ') } : {}),
       ...(gateFundacao.aviso ? { aviso_fundacao: gateFundacao.aviso } : {}),
+      ...(gitignoreAtualizado ? { gitignore_atualizado: { arquivo: gitignoreAtualizado.arquivo, linhas: gitignoreAtualizado.linhas.length, commit: gitignoreNaBase.status, ...(gitignoreNaBase.motivo ? { aviso: gitignoreNaBase.motivo } : {}) } } : {}),
       ...(['outra_branch', 'falhou'].includes(planejamentoNaBase.status) ? { aviso_planejamento: `${planejamentoNaBase.motivo}. Commite intent/${slug}.md e specs/${slug}/ na base antes de entregar, ou a entrega falha por arquivo não rastreado` } : {}),
     });
   },
@@ -1256,6 +1259,7 @@ const comandos = {
   //   fundacao --iniciar "<produto>" [--reiniciar]   começa (o dono descreveu o produto ao orquestrador)
   //   fundacao --rodar                        roda os estágios até precisar do dono
   //   fundacao --responder Q1=O2,Q2=O1+O2     DONO: escolhe nas perguntas fechadas (várias opções da mesma pergunta com +)
+  //   fundacao --responder Q3="texto livre"   DONO: resposta livre (pergunta adiada ao dono; em outra pergunta, prefixo "texto: ")
   //   fundacao --aprovar [--arquivo <md>]     DONO: copia a proposta (editada) para VISION.md e aprova
   async fundacao() {
     const repo = repoAdotado();
@@ -1273,7 +1277,7 @@ const comandos = {
     }
     if (flags.responder) {
       exigirDono('`fundacao --responder` (as perguntas da fundação são do dono)');
-      const respostas = Object.fromEntries(String(flags.responder).split(',').map((p) => p.split('=').map((x) => x.trim())).filter((p) => p[0] && p[1]));
+      const respostas = f.lerRespostasCli(flags.responder);
       return saida({ ...f.responderPerguntas(repo, respostas), status: f.statusFundacao(repo, team) });
     }
     if (flags.aprovar) {

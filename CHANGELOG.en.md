@@ -2,6 +2,22 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.60.0] - 2026-12-16
+
+### Added
+- **An orchestrator in any harness.** In the Team panel you pick who orchestrates: Claude Code, Codex or Antigravity, each with its model and effort. The team stays mixed, one engine per role. Switching the harness starts a new conversation, with a notice.
+- **The same lock for the orchestrator and the team.** The orchestrator now goes through the hub's policy on every action, like the agents. Claude no longer starts without permissions. It does not write code, not even from the terminal (`echo > src/…`, `cp`, `sed -i`). It does not write the vision, the architecture or the ADRs. Push and PR belong to the owner: delivery always goes through `HUB entregar`. Any tool the policy does not recognize is denied.
+- **The orchestrator's MCP channel.** Every hub action and every planning write (intent, SPEC, tasks, guidance, plan) became an MCP tool with its own token. The token lives only in the server config and never reaches the agents. This is Antigravity's path: it works with no terminal and no direct writes.
+- **Antigravity as orchestrator (hub side).** A persona with read-only access plus the hub tools, proven in a real test on agy 1.5.32. The doctor warns when the agy version changes.
+- **Per-harness capabilities and a security smoke test.** A single table says what each harness has (hook, sandbox, MCP, whether it can orchestrate). The doctor checks the choice. `scripts/smoke-orquestrador.mjs` proves with the real harness that forbidden actions are denied, and records the approved version.
+- **Orchestrator quota.** The hub decides between the backup engine and waiting for the quota to come back, schedules the wake-up and notifies the owner.
+
+### Fixed
+- **A question left to the owner becomes a real question.** A point the foundation debate left "for the owner to decide" now becomes a formal question with a free-text answer, and the answer reaches the ADRs.
+- **A clean base at delivery.** The hub's runtime files go into `.gitignore`, and older projects get the new entries on the next `init`. Planning edited in the base during the demand is carried into the merge instead of blocking delivery. On `main` or `master` the hub never commits on its own.
+- **The doctor no longer requires a third-party plugin.** The mattpocock plugin is now optional and recommended.
+- **Team agents do not write to the hub's control folder.** A `team.json` changed in a worktree no longer reaches the branch.
+
 ## [0.59.0] - 2026-12-16
 
 ### Added

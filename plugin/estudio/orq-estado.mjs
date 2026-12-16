@@ -12,18 +12,20 @@ const RESPOSTA = /\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[(?:[IO]|M[\s\S]{3}|
 export const ehTecla = (d) => d.replace(RESPOSTA, '') !== '';
 
 /** Evidência de que a tela do Claude abriu (caixa de digitação ou a linha de modo), no que saiu desde o início. */
-export const tuiPronta = (saida) => /❯|bypass permissions on|\? for shortcuts/.test(saida);
+export const tuiPronta = (saida) => /❯|›|bypass permissions on|\? for shortcuts|OpenAI Codex|Ask Codex/.test(saida);
 
 /** O texto colado continua na caixa, esperando o Enter? Colagem longa aparece recolhida em "[Pasted text ...]". */
 export function naCaixa(tela, inicio) {
-  const i = tela.lastIndexOf('❯');
+  const i = Math.max(tela.lastIndexOf('❯'), tela.lastIndexOf('›')); // Claude Code (❯) e Codex (›)
   if (i < 0) return false;
   const caixa = tela.slice(i);
   return !/esc to interrupt/i.test(caixa) && (caixa.replace(/\s+/g, '').includes(inicio) || /\[Pasted text/i.test(caixa));
 }
 
 /** Há um menu de escolha aberto na tela? (o Enter de uma mensagem automática escolheria pelo dono) */
-export const perguntaNaTela = (tela) => /Enter to (?:select|confirm|continue)|Esc to cancel|❯\s*\d+\.\s/i.test(String(tela).slice(-1500));
+// Na TUI do Codex os espaços podem sair como movimento do cursor: o texto sem espaços também vale.
+const PERGUNTA_COMPACTA = /trustthisfolder\?|trustandcontinue|folderaccess|hooksneedreview|allowcommand\?|wouldyouliketo(?:run|make)|backtoagentcommandcenter|couldn'tsetupyoursandbox|usecodexwithnon-adminsandbox|trysettingupadminsandbox|enterselect·?escback/i;
+export const perguntaNaTela = (tela) => PERGUNTA_COMPACTA.test(String(tela).slice(-1500).replace(/\s+/g, '')) || /Enter to (?:select|confirm|continue)|Esc to cancel|❯\s*\d+\.\s|›\s*\d+\.\s|Allow command\?|Would you like to (?:run|make)|Hooks need review|Trust this folder\?|enter select · esc back|Couldn't set up your sandbox/i.test(String(tela).slice(-1500));
 
 /** O Claude está rodando no terminal, ou só sobrou o shell? `cmdline` do processo do terminal (Linux) decide; senão, o prompt na tela. */
 export function claudeNoTerminal({ cmdline = null, tela = '' }) {
@@ -47,7 +49,8 @@ export function criarOrqEstado({ orq, ocupado, lerReg, gravarReg, relogio = Date
   // Só o que esta sessão escreveu: o prompt do shell de uma sessão anterior não conta.
   const limpo = () => (orq.saidaRecente ? orq.saidaRecente().slice(-2000).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?<>=]*[ -\/]*[@-~]/g, '') : orq.tela(600));
   // orq.parando: o parar já foi pedido e o terminal só não saiu ainda; contar como Claude vivo apagaria o "parado pelo dono".
-  const vivo = () => orq.vivo && !orq.parando && claudeNoTerminal({ cmdline: cmdline(), tela: orq.vivo ? limpo() : '' });
+  // orq.direto: o harness é o próprio processo do terminal (sem o shell do orquestrador antigo); vivo é o terminal vivo.
+  const vivo = () => orq.vivo && !orq.parando && (orq.direto === true || claudeNoTerminal({ cmdline: cmdline(), tela: orq.vivo ? limpo() : '' }));
   // Vista uma vez nesta sessão, vale até ela fechar: parado por horas, o Claude só redesenha a linha de estado.
   let tuiDe = null;
   const viuTui = () => { if (tuiDe !== orq.inicio && tuiPronta(orq.saidaRecente?.() ?? '')) tuiDe = orq.inicio; return !!orq.inicio && tuiDe === orq.inicio; };

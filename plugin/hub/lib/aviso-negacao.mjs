@@ -8,6 +8,8 @@ const MOTIVOS = [
   [/^teste-pesado-trava-ocupada/, 'um verify do hub tem a trava de CPU desta máquina'],
   [/^arquitetura-protegida/, 'docs/arquitetura/** é lei do projeto: só o arquiteto altera, com ADR, no estágio dele; peça ao orquestrador'],
   [/^aceite-protegido/, 'a pasta da suíte de aceite (team.json → qualidade.pasta) é do papel qualidade: o dev não altera o teste; se ele está errado, chame reportar_bloqueio (tipo spec, citando aceite) e a correção volta à qualidade'],
+  [/^controle-do-hub-protegido/, 'a pasta de controle do hub (team.json e registros) só o hub e o dono mudam; pedir mudança de configuração vai pelo orquestrador ao dono'],
+  [/^orquestrador-/, 'o que é do hub e do dono (pipeline, VISION.md, freios, chaves do team.json, comandos do dono, tokens) o orquestrador não faz pela ferramenta; use o hub pela linha de comando ou deixe a pendência ao dono'],
   [/^plano-protegido/,'o plano.html e os arquivos de controle do hub só mudam pelo hub'],
   [/^(comando-proibido|comando-indireto|criar-link|docker-desligado)/, 'este comando está na lista de proibidos para os agentes'],
   [/^(tester-|comando-ilegivel)/, 'o shell do tester só aceita leitura simples e gravação na pasta tmp do run'],

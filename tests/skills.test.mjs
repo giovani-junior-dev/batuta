@@ -37,7 +37,7 @@ function claudeFalso(dir, state, argsLog) {
   return launcher;
 }
 
-test('conferirSkills: exige planf3 e mattpocock, instala com fix e confere avisos/imagens', () => {
+test('conferirSkills: exige só planf3; mattpocock é opcional e o fix não o instala; confere avisos/imagens', () => {
   const raizPlugin = mkdtempSync(join(tmpdir(), 'agy-plugin-skills-'));
   const home = mkdtempSync(join(tmpdir(), 'agy-home-skills-'));
   const fakeBin = mkdtempSync(join(tmpdir(), 'agy-fake-claude-'));
@@ -52,7 +52,7 @@ test('conferirSkills: exige planf3 e mattpocock, instala com fix e confere aviso
   assert.deepEqual(item(itens, 'planf3 (skill do plugin)'), {
     nome: 'planf3 (skill do plugin)', ok: false, detalhe: 'ausente', obrigatorio: true, acao: 'reinstale o plugin agy-sdlc',
   });
-  assert.equal(item(itens, 'mattpocock-skills (plugin do Claude Code)').ok, false);
+  assert.equal(item(itens, 'mattpocock-skills (plugin de terceiro, opcional)').obrigatorio, false);
   assert.equal(itens.some((x) => x.nome.startsWith('uv') || x.nome.startsWith('OPENAI_API_KEY')), false);
 
   mkdirSync(join(raizPlugin, 'skills', 'planf3'), { recursive: true });
@@ -61,8 +61,8 @@ test('conferirSkills: exige planf3 e mattpocock, instala com fix e confere aviso
   try {
     itens = conferirSkills({ raizPlugin, home, fix: true, team: { planos: { imagens: true } } });
   } finally { process.env.PATH = oldPath; }
-  assert.equal(item(itens, 'mattpocock-skills (plugin do Claude Code)').ok, true);
-  assert.ok(JSON.parse(readFileSync(log, 'utf8')).some((args) => JSON.stringify(args) === JSON.stringify(['plugin', 'install', 'mattpocock-skills@claude-plugins-official'])));
+  assert.equal(item(itens, 'mattpocock-skills (plugin de terceiro, opcional)').ok, false);
+  assert.equal(JSON.parse(readFileSync(log, 'utf8')).some((args) => args[1] === 'install'), false, 'o fix não instala plugin de terceiro');
   assert.equal(item(itens, 'outra planf3 em ~/.claude/skills').obrigatorio, false);
   assert.equal(item(itens, 'uv (imagens dos planos)').obrigatorio, false);
   const chave = item(itens, 'OPENAI_API_KEY (imagens dos planos)');
@@ -71,7 +71,7 @@ test('conferirSkills: exige planf3 e mattpocock, instala com fix e confere aviso
   assert.equal(chave.detalhe.includes(process.env.OPENAI_API_KEY || '\0'), false);
 });
 
-test('doctor CLI inclui skills obrigatórias no resultado e sai com código 1 quando faltam', () => {
+test('doctor CLI: sem o plugin de terceiro o doctor não reprova por ele e o lista como opcional', () => {
   const fakeBin = mkdtempSync(join(tmpdir(), 'agy-doctor-claude-'));
   const state = join(fakeBin, 'state.json');
   const log = join(fakeBin, 'args.json');
@@ -82,12 +82,11 @@ test('doctor CLI inclui skills obrigatórias no resultado e sai com código 1 qu
     windowsHide: true, cwd: RAIZ, encoding: 'utf8',
     env: { ...process.env, PATH: `${fakeBin}${delimiter}${process.env.PATH || ''}`, AGY_SDLC_ESTUDIO_AUTO: '0', AGY_SDLC_AGY_BIN: 'teste' },
   });
-  assert.equal(resultado.status, 1, resultado.stdout);
   const r = JSON.parse(resultado.stdout.trim().split('\n').pop());
-  assert.equal(r.ok, false);
+  assert.deepEqual(r.itens.filter((i) => i.obrigatorio && !i.ok && /mattpocock/.test(i.nome)), [], 'terceiro nunca reprova o doctor');
   assert.equal(item(r.itens, 'planf3 (skill do plugin)').obrigatorio, true);
-  assert.equal(item(r.itens, 'mattpocock-skills (plugin do Claude Code)').obrigatorio, true);
-  assert.equal(item(r.itens, 'mattpocock-skills (plugin do Claude Code)').ok, false);
+  assert.equal(item(r.itens, 'mattpocock-skills (plugin de terceiro, opcional)').obrigatorio, false);
+  assert.equal(item(r.itens, 'mattpocock-skills (plugin de terceiro, opcional)').ok, false);
 });
 
 test('conferirSkills informa Claude ausente e JSON inválido como erros', () => {
@@ -97,7 +96,7 @@ test('conferirSkills informa Claude ausente e JSON inválido como erros', () => 
   const oldPath = process.env.PATH;
   try {
     process.env.PATH = pathVazio;
-    const ausente = item(conferirSkills({ raizPlugin, home }), 'mattpocock-skills (plugin do Claude Code)');
+    const ausente = item(conferirSkills({ raizPlugin, home }), 'mattpocock-skills (plugin de terceiro, opcional)');
     assert.equal(ausente.ok, false);
     assert.match(ausente.detalhe, /claude indisponível/i);
 
@@ -108,7 +107,7 @@ test('conferirSkills informa Claude ausente e JSON inválido como erros', () => 
     writeFileSync(log, '[]');
     claudeFalso(fakeBin, state, log);
     process.env.PATH = `${fakeBin}${delimiter}${oldPath || ''}`;
-    const invalido = item(conferirSkills({ raizPlugin, home, fix: true }), 'mattpocock-skills (plugin do Claude Code)');
+    const invalido = item(conferirSkills({ raizPlugin, home, fix: true }), 'mattpocock-skills (plugin de terceiro, opcional)');
     assert.equal(invalido.ok, false);
     assert.match(invalido.detalhe, /JSON inválido/);
     assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')), [['plugin', 'list', '--json']]);
@@ -127,7 +126,7 @@ test('conferirSkills --fix não reinstala mattpocock-skills já habilitado', () 
   const oldPath = process.env.PATH;
   try {
     process.env.PATH = `${fakeBin}${delimiter}${oldPath || ''}`;
-    assert.equal(item(conferirSkills({ raizPlugin, home, fix: true }), 'mattpocock-skills (plugin do Claude Code)').ok, true);
+    assert.equal(item(conferirSkills({ raizPlugin, home, fix: true }), 'mattpocock-skills (plugin de terceiro, opcional)').ok, true);
     assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')), [['plugin', 'list', '--json']]);
   } finally { process.env.PATH = oldPath; }
 });

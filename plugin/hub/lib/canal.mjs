@@ -7,6 +7,7 @@ import { mascarar } from './mascarar.mjs';
 import { lerSessaoCanal } from './canal-sessao.mjs';
 import { removerArquivos } from './remover.mjs';
 import { caminhoDoTeste, comandoValido } from './reproducao.mjs';
+import { FERRAMENTAS_ORQUESTRADOR, chamarFerramentaOrquestrador, tokenOrquestradorValido } from './canal-orquestrador.mjs';
 
 const MAX_RESULTADO = 262144;
 
@@ -44,6 +45,7 @@ function isoladoDoRun(runDir) {
 const demandaBug = (ctx) => ctx?.papel === 'dev' && /^bug(-|$)/.test(adwDoRun(ctx.runDir) || '');
 
 export function ferramentasDoPapel(papel, ctx = null) {
+  if (papel === 'orquestrador') return FERRAMENTAS_ORQUESTRADOR; // só chega aqui com o token do Estúdio conferido (sessaoDoCanal)
   const base = papel === 'dev' ? FERRAMENTAS : FERRAMENTAS.filter((f) => f.name !== 'remover_arquivos');
   return ctx && demandaBug({ ...ctx, papel }) ? [...base, FERRAMENTA_REPRODUCAO] : base;
 }
@@ -60,9 +62,19 @@ export function pedidoDeResultado(arquivo) {
 
 export function sessaoDoCanal({ env = process.env, cwd = process.cwd(), home = homedir() } = {}) {
   const keys = ['BATUTA_RUN_DIR', 'BATUTA_PAPEL', 'BATUTA_CWD', 'BATUTA_TOKEN'];
+  // W8: o orquestrador não tem run; o token vem do Estúdio (BATUTA_TOKEN ou AGY_SDLC_ORQ_TOKEN) e é conferido contra o hash que ele gravou.
+  if (env.BATUTA_PAPEL === 'orquestrador') {
+    const token = env.BATUTA_TOKEN || env.AGY_SDLC_ORQ_TOKEN;
+    const dir = env.BATUTA_CWD || cwd;
+    return token && tokenOrquestradorValido({ repo: dir, token, home, dirHub: env.AGY_SDLC_HOME }) ? { ok: true, ctx: { runDir: null, papel: 'orquestrador', cwd: dir, token } } : { ok: false, erro: 'token do orquestrador ausente ou inválido (só o Estúdio o emite)' };
+  }
   if (keys.every((k) => env[k])) return { ok: true, ctx: { runDir: env.BATUTA_RUN_DIR, papel: env.BATUTA_PAPEL, cwd: env.BATUTA_CWD, token: env.BATUTA_TOKEN } };
   const sessoes = lerSessaoCanal({ cwd, home });
-  if (sessoes.length === 1) return { ok: true, ctx: sessoes[0] };
+  if (sessoes.length === 1) {
+    const ctx = sessoes[0];
+    if (ctx.papel === 'orquestrador' && !tokenOrquestradorValido({ repo: ctx.cwd || cwd, token: ctx.token, home, dirHub: env.AGY_SDLC_HOME })) return { ok: false, erro: 'token do orquestrador inválido (só o Estúdio o emite)' };
+    return { ok: true, ctx: ctx.papel === 'orquestrador' ? { ...ctx, cwd: ctx.cwd || cwd } : ctx };
+  }
   return { ok: false, erro: sessoes.length ? 'mais de uma sessão do hub nesta pasta: entregue pelo bloco json' : 'sem sessão do hub nesta pasta' };
 }
 
@@ -96,6 +108,7 @@ function gravarEntrega(ctx, ferramenta, resultado) {
 }
 
 export function chamarFerramenta(ctx, nome, args = {}) {
+  if (ctx.papel === 'orquestrador') return chamarFerramentaOrquestrador(ctx, nome, args);
   if (nome === 'remover_arquivos') {
     if (ctx.papel !== 'dev') return { ok: false, texto: 'remover_arquivos é só do dev' };
     const resultado = removerArquivos({ cwd: ctx.cwd, caminhos: args.caminhos, recursivo: args.recursivo });

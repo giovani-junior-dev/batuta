@@ -75,6 +75,21 @@ export const authDoCodex = () => process.env.AGY_SDLC_CODEX_AUTH || join(homedir
  * novo (login refeito); o do time, que o Codex renova sozinho, não é sobrescrito por um mais velho. Nunca no repo, nunca em log.
  * @returns {{ pasta: string, ok: boolean, motivo?: string }}
  */
+/**
+ * Windows: sem `windows.sandbox` no config, a primeira abertura do Codex para num menu ("Couldn't set up your sandbox with
+ * Administrator permissions"). `unelevated` é a sandbox de token restrito, sem administrador: continua sendo sandbox.
+ * Devolve o texto do config.toml com a seção `[windows]`, sem mexer no que o arquivo já define (`sandbox` existente vale).
+ * Só o CODEX_HOME do orquestrador usa (o do time guarda só o auth.json); os agentes em TUI recebem `-c windows.sandbox` (argsCodex).
+ */
+export function comSandboxWindows(texto) {
+  const t = String(texto || '');
+  const i = t.search(/^\s*\[windows\]/m);
+  if (i >= 0) {
+    if (/^\s*sandbox\s*=/m.test(t.slice(i).split(/\n\s*\[/)[0])) return t;
+    return t.replace(/^(\s*\[windows\][^\n]*\n)/m, '$1sandbox = "unelevated"\n');
+  }
+  return `${t}${t && !t.endsWith('\n') ? '\n' : ''}${t ? '\n' : ''}[windows]\nsandbox = "unelevated"\n`;
+}
 export function prepararCodexHome() {
   const pasta = codexHomeDoTime();
   mkdirSync(pasta, { recursive: true, mode: 0o700 });

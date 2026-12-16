@@ -24,8 +24,8 @@ const globsDaLinha = (corpo, rotulo) => {
   return [...l.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
 };
 
-test('formato: há persona para os dez papéis atuais', () => {
-  assert.equal(personas.length, 10);
+test('formato: há persona para os onze papéis atuais (o orquestrador existe no Claude e no agy)', () => {
+  assert.equal(personas.length, 11);
 });
 
 for (const arq of personas) {
