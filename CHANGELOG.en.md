@@ -2,6 +2,24 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.59.0] - 2026-12-16
+
+### Added
+- **A visible team in the Studio.** Every team role has a fixed card from the moment the project opens, with its state, engine, model, write limits and last delivery. Product and architect gained a **Talk** button: the Studio opens a session for that role with the project's current state, and it closes when you end it. Quality does not talk, because whoever judges arrives without history.
+- **An orchestrator not tied to Claude Code.** Each command's steps now live in `plugin/procedimentos/`, written without any harness's tools. The `/agy-sdlc:*` commands just point to them. A new `HUB alerta` command notifies the owner from any harness. This is the first step towards picking Codex or Antigravity as the orchestrator.
+- **Team config by button.** When the orchestrator fills in `team.json`, the owner's inbox shows the diff and a "Review and commit the team configuration" button. `HUB team --commitar` does the same. Nobody has to type git anymore.
+- **Generated files allowed.** Lockfiles, snapshots and generated code can be written by the building roles, listed in `limites.gerados` in `team.json`, an owner key.
+
+### Fixed
+- **Protected areas that protected nothing.** The vision's "Protected areas" section written by the foundation, with the path in backticks and an explanation next to it, was not read, so no area was protected. That format now works, and anything that does not become a path shows up as a warning on foundation approval, in `HUB freios` and in the doctor.
+- **Per-story tests in any project.** In projects that are not Node (Python, Go, or tests outside `tests/`), the dev's verify could pass without running anything. It now runs the acceptance tests of the story and the previous ones, or the full verify.
+- **Acceptance tests failing for the wrong reason.** A broken import, a syntax error or a collection error no longer count as red. A product module the story is about to create still counts. When the hub cannot read the runner, product confirms with an excerpt of the output.
+- **Configuration errors do not spend the dev's attempts.** An acceptance command that does not run, or a SPEC file missing from the task's list, goes back to the orchestrator without using up build attempts.
+- **A crash is always a gap.** Taking the server down with an outside request, an unhandled exception and leaking a secret can no longer leave review as a suggestion. The hub promotes them to gaps if a lens gets it wrong.
+- **Repeated write denials.** The same write-limit denial three times in a demand becomes an owner item and does not count towards the brake. A denied command (like `git push`) does not stop the demand.
+- **Foundation in away mode.** An unanswered foundation question stays with the owner: the orchestrator does not decide for them and does not spin in place.
+- **Orchestrator reopened by mistake.** Right after the owner closed the orchestrator, the watcher could reopen it, because the terminal that was closing still counted as alive.
+
 ## [0.58.9] - 2026-12-15
 
 ### Fixed

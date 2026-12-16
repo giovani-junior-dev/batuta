@@ -352,7 +352,7 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
   if (/\/api\/(autonomia|conta|e2e|token)\b/i.test(rota)) return 'as rotas de autonomia, da conta de teste e a troca do token do Estúdio são do dono (botões do painel ou o terminal dele). Leia com `HUB autonomia --status` e `HUB conta-e2e --status`.';
   if (/\/api\/(batedor|visao|intent|fundacao)\b/i.test(rota)) return 'as rotas do batedor, da visão, da fundação e dos intents no Estúdio são do dono (botões Batedor, Visão e Fundação). Leia com `HUB batedor --status`, `HUB visao` e `HUB fundacao --status`.';
   // Caixa de entrada: Visto, Retomar e Descartar são botões do dono. O orquestrador retoma com `HUB retomar <slug>`.
-  if (/\/api\/caixa\/(visto|retomar|descartar)\b/i.test(rota)) return 'as ações da caixa de entrada (Visto, Retomar, Descartar) são do dono, pelo Estúdio. Para retomar uma demanda use `HUB retomar <slug>`.';
+  if (/\/api\/caixa\/(visto|retomar|descartar|team\/commitar)\b/i.test(rota)) return 'as ações da caixa de entrada (Visto, Retomar, Descartar, commitar a configuração do time) são do dono, pelo Estúdio. Para retomar uma demanda use `HUB retomar <slug>`.';
   // Cita a pasta fora dos worktrees, ou chega nela pelo cwd, por cd ou por `..`. Com `..` que não dá para seguir
   // (variável, ~), conta se o comando cita a .agy-sdlc, inclusive o worktree: não se sabe onde o `..` termina.
   const porCaminho = tocaPorCaminho(cmd, cwdRel, pastasWt);

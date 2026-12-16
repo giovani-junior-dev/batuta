@@ -11,6 +11,7 @@ import { raizWorktrees } from './worktrees.mjs';
 import { faseAtual, fecharFase, pendenciasDaFase, planoDaDemanda, podeAvancarFase, ultimaFase } from './fases.mjs';
 import { MSG_PLANO_ALTERADO, planoAlteradoForaDoHub } from './plano.mjs';
 import { ehAmbiente } from './verify-falhas.mjs';
+import { maxFalhasConfig } from './falha-config.mjs';
 import { alertarRepo } from './alertas.mjs';
 import { tipoDaFalha } from './ambiente.mjs';
 import { ehEscura } from './autonomia.mjs';
@@ -57,6 +58,9 @@ export const TEAM_PADRAO = {
   // Com várias demandas abertas, max_agentes limita a SOMA dos agentes de todas elas (não é por demanda): é o desejado.
   max_tentativas_build: 3,
   max_tentativas_ambiente: 5,
+  // Erro de configuração do orquestrador (qualidade.cmd que não roda, arquivo da SPEC fora da lista da tarefa) não gasta
+  // tentativa do dev: volta ao orquestrador como falha_de_config; passou deste teto por demanda, é do dono.
+  max_falhas_config: 3,
   // Agente que termina sem resultado (caiu, travou, não gravou o resultado.json) é infra, não código:
   // o hub repete o mesmo estágio até N vezes sem gastar tentativa de build; esgotou → bloqueado (infra).
   max_repeticoes_infra: 2,
@@ -191,7 +195,7 @@ export function transicionar(repo, p, team, r) {
   if (r.resultado === 'pass' && estagio === 'review' && p.tarefas) p.tarefas = Object.fromEntries(Object.entries(p.tarefas).map(([dev, t]) => [dev, { ...t, estado: 'aprovada' }]));
   if (r.resultado === 'pass') { p.tentativas_ambiente = 0; delete p.infra; }
   else if (ehAmbiente(r)) { r.ambiente = true; if (r.resultado !== 'erro') p.tentativas_ambiente = (p.tentativas_ambiente || 0) + 1; } // erro de infra tem o contador próprio (p.infra.tentativas)
-  p.historico.push({ estagio, tentativa: p.tentativa_build, resultado: r.resultado, motivo: r.motivo || '', inicio: r.inicio, fim: r.fim || agora(), run: r.run || null, ...(r.resultado === 'fail' ? { gaps_n: (r.gaps || []).length } : {}), ...(r.ambiente ? { ambiente: true } : {}), ...(r.commit_revisado ? { commit_revisado: r.commit_revisado } : {}), ...(r.motores?.length ? { motores: r.motores } : {}) });
+  p.historico.push({ estagio, tentativa: p.tentativa_build, resultado: r.resultado, motivo: r.motivo || '', inicio: r.inicio, fim: r.fim || agora(), run: r.run || null, ...(r.resultado === 'fail' ? { gaps_n: (r.gaps || []).length } : {}), ...(r.ambiente ? { ambiente: true } : {}), ...(r.falha_config ? { falha_config: true } : {}), ...(r.commit_revisado ? { commit_revisado: r.commit_revisado } : {}), ...(r.motores?.length ? { motores: r.motores } : {}) });
   evento(repo, { slug: p.slug, tipo: 'estagio', estagio, tentativa: p.tentativa_build, resultado: r.resultado, motivo: String(r.motivo || '').slice(0, 400), inicio: r.inicio, fim: r.fim || agora(), ...(r.resultado === 'fail' ? { gaps: (r.gaps || []).slice(0, 10).map((g) => ({ dono: g.dono, ...(g.arquivo ? { arquivo: g.arquivo } : {}), descricao: String(g.descricao || g.texto || '').slice(0, 300) })) } : {}) });
   registrarResultado(repo, p, team, estagio, r);
 
@@ -220,6 +224,23 @@ export function transicionar(repo, p, team, r) {
     p.estado = 'bloqueado';
     // "erro" cobre infra (agy/API/app/verify estourando) e agente bloqueado (SPEC ambígua): o orquestrador resolve.
     p.motivo = /bloqueado:/.test(r.motivo || '') ? `agente bloqueado em ${estagio}: ${r.motivo}` : `erro de infraestrutura em ${estagio}: ${r.motivo}`;
+  } else if (r.falha_config && r.resultado === 'fail') {
+    // W4c (LB6): erro de configuração do orquestrador não é do dev e não gasta tentativa de build (a mesma ideia do M2: só conta
+    // o que é da demanda). O gap vai ao orquestrador (dono "orquestrador", em gaps_config; o dev não o recebe) e a demanda
+    // espera nele: ele corrige a config e roda `retomar`. Passou de max_falhas_config por demanda, é do dono (revisao_teto.config).
+    const max = maxFalhasConfig(team);
+    p.falhas_config = (p.falhas_config || 0) + 1;
+    p.gaps_config = (r.gaps || []).map((g) => ({ ...g, dono: 'orquestrador', origem: 'config' }));
+    p.estado = 'bloqueado';
+    evento(repo, { slug: p.slug, tipo: 'falha_de_config', estagio, n: p.falhas_config, max, motivo: String(r.motivo || '').slice(0, 400), gaps: p.gaps_config.slice(0, 10).map((g) => ({ dono: g.dono, descricao: String(g.descricao || '').slice(0, 300) })) });
+    if (p.falhas_config > max) {
+      p.motivo = `teto de falhas de configuração (${max}) em ${estagio}: ${r.motivo}`;
+      p.revisao_teto = { config: true, rodada: p.falhas_config, max, abertos: 0 };
+      alertarRepo(repo, 'falha_config_teto', p.motivo, p.slug);
+    } else {
+      p.motivo = `falha de configuração (${p.falhas_config}/${max}) em ${estagio}: ${r.motivo}`;
+      alertarRepo(repo, 'falha_config', p.motivo, p.slug);
+    }
   } else if (r.so_ambiente && estagio === 'e2e') {
     p.estagio = 'e2e'; p.estado = 'rodando';
   } else if (r.resultado === 'pass') {

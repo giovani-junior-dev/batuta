@@ -6,6 +6,7 @@ import { decidir } from './policy.mjs';
 import { explicarNegacao } from './aviso-negacao.mjs';
 import { anexarJsonl, lerJson, lerJsonl } from './util.mjs';
 import { mascarar } from './mascarar.mjs';
+import { registrarNegacao } from './negacoes.mjs';
 
 /** Ferramentas internas do harness que não leem arquivo, não escrevem nem rodam comando: passam sem a política. */
 export const INTERNAS = new Set([
@@ -92,7 +93,8 @@ export function executarPonte(textoEntrada, arqPonte) {
     try {
       const d = decidirHook(entrada, ponte.ctx);
       anexarJsonl(ponte.eventosRun, { tipo: 'permissao', ferramenta: d.ferramenta, alvo: d.alvo, decisao: d.decisao, regra: d.regra, via: 'hook' });
-      if (d.decisao !== 'permitir') anexarJsonl(ponte.eventos, { t: Date.now(), ev: 'negado', ferramenta: d.ferramenta, regra: d.regra });
+      if (d.decisao !== 'permitir' && ponte.runDir) registrarNegacao(ponte.runDir, { papel: ponte.ctx.papel, regra: d.regra, alvo: d.alvo }); // W3
+      if (d.decisao !== 'permitir') anexarJsonl(ponte.eventos,{ t: Date.now(), ev: 'negado', ferramenta: d.ferramenta, regra: d.regra });
       return { codigo: 0, saida: saidaDoHook(ponte.harness, d, ponte.ctx), erro: '' };
     } catch (e) { return { codigo: 2, saida: '', erro: `agy-sdlc: erro na política (${e.message}); ferramenta negada` }; }
   }

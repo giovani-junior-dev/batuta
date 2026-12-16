@@ -37,8 +37,38 @@ export const ALERTAS = {
   bloqueios: { nivel: 'atencao', acao: 'várias demandas seguidas bloqueadas ou esgotadas; a fábrica não parou (freios.bloqueios: aviso). Veja o que trava em comum (verify, motor, ambiente) e corrija a causa; a retomada automática cuida do que couber nela' },
   pedido_conta: { nivel: 'atencao', acao: 'o tester não passou do login: falta a conta de teste do projeto. O dono configura no terminal dele com agy-hub conta-e2e --usuario-env E2E_<NOME> --senha-env E2E_<NOME> (só nomes de variável com prefixo E2E_ ou TEST_, nunca o valor) ou pelo painel, e a demanda retoma sozinha' },
   pergunta_dono: { nivel: 'atencao', acao: 'o orquestrador tentou abrir uma pergunta ao dono por AskUserQuestion. O hook nega a ferramenta e manda perguntar no texto da resposta; responda no card Orquestrador. No modo ausente o orquestrador decide sozinho; fora da lista fechada de escala, ele não deveria perguntar' },
+  fundacao_dono: { nivel: 'atencao', acao: 'a fundação parou esperando o dono (pergunta fechada sem resposta ou a aprovação da visão, da arquitetura e das ADRs): é só dele. Não decida a divergência, não responda nem aprove no lugar dele (fundacao --responder e --aprovar são do dono) e não peça a um papel que decida. Avise o dono uma vez e deixe a pendência (ela já está na caixa dele); no modo ausente, siga o resto do trabalho autorizado. Demanda feature ou enxame fica barrada no init até a aprovação, não insista' },
+  negacao_repetida: { nivel: 'atencao', acao: 'a política negou a mesma ação do mesmo papel três vezes na demanda: é limite que só o dono muda (team.json → limites.gerados para lockfile, snapshot ou código gerado; protegidos). Não amplie a permissão você mesmo nem contorne: avise o dono com o papel, a regra e o caminho do alerta e deixe a pendência; a demanda fica parada até o retomar' },
+  falha_config: { nivel: 'atencao', acao: 'o hub achou erro na configuração que você fez (qualidade.cmd que não roda, arquivo da SPEC fora da lista "Arquivos seus" da tarefa), não no código do dev: a tentativa de build NÃO foi gasta e a demanda ficou bloqueada. Leia o gap em gaps_config do pipeline.json (ou no evento falha_de_config), corrija o team.json ou specs/<slug>/tarefas/dev-N.md e rode `HUB retomar <slug>`. Passou de max_falhas_config (3) por demanda, é do dono' },
+  falha_config_teto: { nivel: 'erro', acao: 'a demanda passou do teto de falhas de configuração: é do dono (caixa de entrada do Estúdio → Retomar, ou `retomar <slug> --dono`). Não rode retomar; mande a ele o que está errado na configuração numa mensagem só e deixe a pendência' },
   protegido: { nivel: 'atencao', acao: 'a demanda toca área protegida: só o dono entrega (Estúdio → Freios → Entregar como dono, ou o terminal dele); deixe a pendência e siga' },
+  // Do orquestrador para o dono (`agy-hub alerta`): substitui o PushNotification do Claude Code, em qualquer harness.
+  escala: { nivel: 'atencao', acao: 'o orquestrador parou numa escala da lista fechada (perigo, segredo, cota, acesso, teto de rodadas, escopo novo): leia o texto e responda no card Orquestrador' },
+  pendencia: { nivel: 'atencao', acao: 'o orquestrador deixou uma pendência que só o dono resolve (merge em main, intent novo, entrega em área protegida): leia o texto' },
+  aviso: { nivel: 'info', acao: 'o orquestrador avisa o dono (fim de demanda, parada, retomada): só leitura' },
 };
+
+/**
+ * Do orquestrador para o dono: grava em alertas.jsonl e avisa nos canais do dono (push e webhook do avisos.mjs).
+ * Não entrega no terminal do orquestrador (quem escreve é ele). Nunca lança por falha de canal.
+ * `avisar` só é injetado nos testes.
+ */
+export async function alertarDono(repo, { tipo, texto, slug = '-', avisar = null } = {}) {
+  const def = ALERTAS[tipo];
+  if (!def) throw new Error(`alerta: tipo "${tipo}" desconhecido (use: ${Object.keys(ALERTAS).join(', ')})`);
+  if (!String(texto || '').trim() || texto === true) throw new Error('alerta: falta --texto');
+  const detalhe = String(texto).slice(0, 1200);
+  const a = { slug, run: 'orquestrador', agente: 'orquestrador', codigo: tipo, nivel: def.nivel, detalhe, acao: def.acao };
+  anexarJsonl(join(repo, '.agy-sdlc', 'alertas.jsonl'), a);
+  let avisado = { configurado: false, envios: [] };
+  try {
+    const enviar = avisar || (await import('./avisos.mjs')).avisar;
+    const { nomeDoProjeto } = await import('./projetos.mjs');
+    const r = await enviar({ projeto: nomeDoProjeto(repo), titulo: `Orquestrador: ${tipo}`, texto: detalhe, gravidade: def.nivel });
+    avisado = { configurado: !!r?.configurado, envios: r?.envios || [] };
+  } catch { /* canal é melhor esforço */ }
+  return { ok: true, tipo, nivel: def.nivel, slug, avisado };
+}
 
 /** Descobre projeto, demanda, execução e agente a partir da pasta do run (specs/<slug>/runs/<run>/<agente>). */
 export function doRun(runDir) {

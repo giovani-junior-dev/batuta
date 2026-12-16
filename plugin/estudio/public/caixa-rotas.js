@@ -20,6 +20,7 @@
       case 'bloqueada': case 'revisao_teto': return { modulo: 'item', slug, acoes: ['retomar', 'orientar'] };
       case 'rodadas_serie': return { modulo: 'item', slug, acoes: [] };
       // Esgotada pede mais tentativas ou outro plano: decisão do orquestrador, o dono orienta.
+      case 'team_por_commitar': return { modulo: 'item', slug: null, acoes: ['commitar_team'] };
       case 'esgotada': return { modulo: 'item', slug, acoes: ['orientar'] };
       case 'spec_por_aprovar': return { modulo: 'item', slug, agente: 'orq', acoes: ['orientar'] };
       case 'pergunta_agente': return { modulo: 'demanda', slug, agente: i.titulo || null };

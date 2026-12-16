@@ -5,10 +5,14 @@
 //                                           Parada geral (dreno ou agora): 409 parada, não retoma. Pausa: retoma e
 //                                           devolve `pausa` (nada começa até o dono tirar a pausa nos Freios).
 //   POST /api/caixa/descartar { slug, id }  sugestão da revisão descartada
+//   GET  /api/caixa/team                    diff do team.json, chaves do dono mudadas, validade (W4b)
+//   POST /api/caixa/team/commitar { mensagem? }  commita só o team.json na branch atual (403 fora da página; 409 main/inválido)
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { comVistos, contar, itensDoProjeto, marcarVistoNoRepo } from '../../hub/lib/caixa.mjs';
 import { lerParada, lerPausa } from '../../hub/lib/freios.mjs';
+import { commitarTeam, revisarTeam } from '../../hub/lib/team-commit.mjs';
+import { daPagina } from './freios.mjs';
 import { retomarDemanda } from '../../hub/lib/retomar.mjs';
 import { descartarSugestao } from '../../hub/lib/revisao.mjs';
 import { slugValido } from '../../hub/lib/util.mjs';
@@ -23,7 +27,18 @@ export function rotas({ repo, json, lerCorpo }) {
       json(res, 200, { itens, contador: contar(itens) });
       return true;
     }
+    // Configuração do time: o diff para o dono rever (GET) e o commit só do team.json (POST, só pela página do Estúdio).
+    if (req.method === 'GET' && url.pathname === '/api/caixa/team') { json(res, 200, { ok: true, ...revisarTeam(repo) }); return true; }
     if (req.method !== 'POST') return false;
+    if (url.pathname === '/api/caixa/team/commitar') {
+      if (!daPagina(req)) { json(res, 403, { erro: 'o commit da configuração só sai pela página do Estúdio', codigo: 'origem' }); return true; }
+      const b = await lerCorpo(req);
+      try { json(res, 200, commitarTeam(repo, { mensagem: b?.mensagem })); } catch (e) {
+        if (!e.codigo) throw e;
+        json(res, 409, { erro: e.message, codigo: e.codigo });
+      }
+      return true;
+    }
     if (url.pathname === '/api/caixa/visto') {
       const b = await lerCorpo(req);
       if (marcarVistoNoRepo(repo, b?.id)) json(res, 200, { ok: true }); else json(res, 404, { erro: 'item não encontrado' });

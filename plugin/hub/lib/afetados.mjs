@@ -127,21 +127,32 @@ export function mapaDeTestes(raiz) {
   return mapa;
 }
 
-/** { completo, arquivos, motivo }: o que rodar quando `mudados` mudou. completo: suíte inteira (arquivos = todos os testes). */
-export function testesAfetados(raiz, mudados) {
+/** A raiz é o repositório do próprio Batuta (só ali os gatilhos da suíte dele valem por padrão). */
+export const ehRepoDoBatuta = (raiz) => existsSync(join(raiz, 'plugin', 'hub', 'agy-hub.mjs'));
+
+/**
+ * { completo, arquivos, motivo, entendido }: o que rodar quando `mudados` mudou. completo: suíte inteira (arquivos = todos os testes).
+ * entendido: o projeto tem `tests/*.test.mjs`, o único caso que o mapa conhece. Sem isso (Python, Go, testes em src/**),
+ * `arquivos` vazio não quer dizer "nada a rodar": quem chama usa a suíte da story ou o verify completo.
+ * opts.gatilhos: arquivos que pedem a suíte inteira; padrão GATILHOS_SUITE no repo do Batuta e nenhum nos outros projetos.
+ */
+export function testesAfetados(raiz, mudados, opts = {}) {
   const mud = new Set((mudados || []).map(norm));
   const mapa = mapaDeTestes(raiz);
   const todos = Object.keys(mapa);
-  const gatilho = GATILHOS_SUITE.find((g) => mud.has(g));
-  if (gatilho) return { completo: true, arquivos: todos, motivo: `${gatilho} mudou: suíte completa` };
+  if (!todos.length) return { completo: false, entendido: false, arquivos: [], motivo: 'projeto sem tests/*.test.mjs: o mapa de afetados não se aplica' };
+  const gatilhos = Array.isArray(opts.gatilhos) ? opts.gatilhos.map(norm) : ehRepoDoBatuta(raiz) ? GATILHOS_SUITE : [];
+  const gatilho = gatilhos.find((g) => mud.has(g));
+  if (gatilho) return { completo: true, entendido: true, arquivos: todos, motivo: `${gatilho} mudou: suíte completa` };
   const afeta = (t, f) => t === f || mapa[t].has(f);
   const arquivos = todos.filter((t) => [...mud].some((f) => afeta(t, f)));
   // Arquivo apagado ou renomeado que nenhum teste cita: não dá para provar que está fora de todos, roda tudo.
   const sumido = [...mud].find((f) => !arquivoReal(raiz, f) && !todos.some((t) => afeta(t, f)));
-  if (sumido) return { completo: true, arquivos: todos, motivo: `${sumido} não existe mais e nenhum teste o cita: suíte completa` };
-  if (todos.length && arquivos.length / todos.length > LIMITE_AFETADOS) return { completo: true, arquivos: todos, motivo: `${arquivos.length} de ${todos.length} testes afetados (mais de 60%): suíte completa` };
-  if (!arquivos.length) return { completo: false, arquivos: [], motivo: 'sem testes afetados' };
-  return { completo: false, arquivos, motivo: `${arquivos.length} de ${todos.length} testes afetados` };
+  if (sumido) return { completo: true, entendido: true, arquivos: todos, motivo: `${sumido} não existe mais e nenhum teste o cita: suíte completa` };
+  if (arquivos.length / todos.length > LIMITE_AFETADOS) return { completo: true, entendido: true, arquivos: todos, motivo: `${arquivos.length} de ${todos.length} testes afetados (mais de 60%): suíte completa` };
+  // Vazio só vale como "nada a rodar" no repo do Batuta (o mapa dele é completo); em projeto de outro dono, quem chama roda a suíte da story.
+  if (!arquivos.length) return { completo: false, entendido: ehRepoDoBatuta(raiz), arquivos: [], motivo: 'sem testes afetados' };
+  return { completo: false, entendido: true, arquivos, motivo: `${arquivos.length} de ${todos.length} testes afetados` };
 }
 
 /** Comando do verify por dev: o template `verify.isolado` (padrão `node tests/rodar.mjs {arquivos}` se o projeto tem esse executor, senão `node --test {arquivos}`) com os afetados. */

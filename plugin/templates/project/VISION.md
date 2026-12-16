@@ -27,5 +27,6 @@
 - <o que toda entrega precisa ter: testes, acessibilidade, desempenho>
 
 ## Áreas protegidas
-<!-- Um por linha: um tema (auth, pagamentos, migrações, infraestrutura, licença) ou um glob (ex.: src/billing/**).
+<!-- Um por linha: um tema (auth, pagamentos, migrações, infraestrutura, licença) ou um caminho/glob entre crases, com a explicação depois
+     (ex.: `src/billing/**` (cobrança)). Regra que não é caminho vai em Arquitetura.
      Somam aos protegidos dos freios: só o dono entrega mudança nelas. -->

@@ -11,6 +11,7 @@
 // Gate: team.json → fundacao: "exigir" | "avisar" (padrão avisar). Com exigir, o init de feature/enxame recusa sem aprovação.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { alertarRepo } from './alertas.mjs';
 import { commitar, git } from './git.mjs';
 import { modeloDe } from './motores.mjs';
 import { evento } from './pipeline.mjs';
@@ -18,6 +19,7 @@ import { promptTecnico } from './prompts.mjs';
 import { lerArquitetura } from './arquitetura-schema.mjs';
 import { PAPEIS_TECNICOS } from './papeis.mjs';
 import { limparTexto } from './revisao.mjs';
+import { areasIgnoradasDaVisao, avisoAreasIgnoradas } from './freios.mjs';
 import { mascarar } from './mascarar.mjs';
 import { agora, gravarJson, gravarTexto, lerJson } from './util.mjs';
 import { arqVisao, blocoVisao, lerTextoVisao, MAX_BYTES, SECOES, salvarVisao, TITULOS } from './visao.mjs';
@@ -72,6 +74,22 @@ export function projetoTemCodigo(repo) {
 /** Valor de team.json → fundacao, com padrão "avisar" (projeto adotado antes da etapa 5 não trava). */
 export const modoFundacao = (team) => (MODOS.includes(team?.fundacao) ? team.fundacao : 'avisar');
 export const fundacaoAprovada = (repo) => lerFundacao(repo)?.estado === 'aprovada';
+
+/**
+ * O que da fundação espera o dono agora, ou null: pergunta fechada sem resposta (divergência do debate) ou a aprovação.
+ * É só dele: nenhum papel e nem o orquestrador responde ou aprova (`fundacao --responder/--aprovar` são do dono). O modo
+ * ausente não muda isso: a pendência fica na caixa dele e o laço não cobra o orquestrador por ela.
+ * Devolve { tipo: 'fundacao_pergunta' | 'fundacao_aprovacao', situacao, desde, abertas? }.
+ */
+export function esperaDoDono(repo) {
+  const f = lerFundacao(repo);
+  if (f?.estado === 'aguardando_dono') {
+    const abertas = lista(f.perguntas).filter((q) => !q.resposta).length;
+    return { tipo: 'fundacao_pergunta', abertas, desde: f.atualizada || null, situacao: `${abertas} pergunta(s) fechada(s) da fundação sem resposta do dono` };
+  }
+  if (f?.estado === 'aguardando_aprovacao') return { tipo: 'fundacao_aprovacao', desde: f.atualizada || null, situacao: 'fundação esperando a aprovação do dono (visão, arquitetura e ADRs)' };
+  return null;
+}
 
 /**
  * Gate do init: demanda feature ou enxame precisa da fundação aprovada quando o modo é "exigir"; no modo "avisar" segue
@@ -220,7 +238,7 @@ ${bloco('decisoes', resumoDecisoes(decisoes))}${blocoPendencias(pendencias, pape
 ${falhas?.length ? `\nA tentativa anterior foi recusada:\n${falhas.map((f) => `- ${f}`).join('\n')}\n` : ''}
 Além do campo "arquivos" (use []), acrescente ao JSON do resultado:
 "secoes": { ${chaves.map((k) => `"${k}": "texto em markdown, itens de lista com '- '"`).join(', ')} }
-${papel === 'produto' ? '"frase": "uma frase sobre o produto: o que é e para quem"\n' : ''}- Seção vazia ou genérica ("ser bom") é recusada. Escreva o que decide o trabalho do time.${chaves.includes('protegidas') ? '\n- "protegidas": um tema (auth, pagamentos, migrações) ou um glob por linha.' : ''}`;
+${papel === 'produto' ? '"frase": "uma frase sobre o produto: o que é e para quem"\n' : ''}- Seção vazia ou genérica ("ser bom") é recusada. Escreva o que decide o trabalho do time.${chaves.includes('protegidas') ? '\n- "protegidas": cada item é um caminho ou glob entre crases (ex.: `src/storage/**`), com a explicação depois, entre parênteses ou após " — ", ou um tema (auth, pagamentos, migrações). Regra que não é caminho (rede, dependências, estilo) não entra aqui: vai em "arquitetura".' : ''}`;
 }
 
 function tarefaArquitetura({ descricao, existente, decisoes, proximaAdr, falhas }) {
@@ -478,15 +496,24 @@ export async function rodarEstagio(repo, team, { executar = executarPadrao } = {
   salvar(repo, f);
   try {
     evento(repo, { tipo: 'fundacao_estagio_inicio', estagio: f.estagio });
-    if (f.estagio === 'debate') return await estagioDebate(repo, team, f, executar);
-    if (f.estagio === 'visao' || f.estagio === 'qualidade') return await estagioDeSecoes(repo, team, f, executar, f.estagio);
-    if (f.estagio === 'arquitetura') return await estagioArquitetura(repo, team, f, executar);
-    return { ok: true, estagio: f.estagio, estado: f.estado, aviso: 'estágio é do dono' };
+    let r;
+    if (f.estagio === 'debate') r = await estagioDebate(repo, team, f, executar);
+    else if (f.estagio === 'visao' || f.estagio === 'qualidade') r = await estagioDeSecoes(repo, team, f, executar, f.estagio);
+    else if (f.estagio === 'arquitetura') r = await estagioArquitetura(repo, team, f, executar);
+    else r = { ok: true, estagio: f.estagio, estado: f.estado, aviso: 'estágio é do dono' };
+    await avisarDono(repo);
+    return r;
   } finally {
     const atual = lerFundacao(repo) || f;
     delete atual.em_execucao;
     salvar(repo, atual);
   }
+}
+
+/** A fundação parou esperando o dono: alerta o orquestrador de que é dele (alerta fundacao_dono; nunca lança). */
+async function avisarDono(repo) {
+  const e = esperaDoDono(repo);
+  if (e) await alertarRepo(repo, 'fundacao_dono', e.situacao);
 }
 
 /** Roda os estágios em sequência até precisar do dono (perguntas ou aprovação), falhar, bloquear ou acabar. */
@@ -588,7 +615,9 @@ export function aprovarFundacao(repo, { texto, por = 'dono' } = {}) {
   f.estado = 'aprovada'; f.estagio = 'fim'; f.aprovada = { quando: agora(), por }; f.motivo = null;
   evento(repo, { tipo: 'fundacao_aprovada', por, adrs: (f.adrs || []).length, existente: f.existente });
   salvar(repo, f);
-  return { ok: true, aprovada: f.aprovada, visao: arqVisao(repo), ...commitarFundacao(repo) };
+  // Linha de Áreas protegidas que não vira caminho não protege nada: o orquestrador repassa ao dono.
+  const areas_ignoradas = areasIgnoradasDaVisao(v);
+  return { ok: true, aprovada: f.aprovada, visao: arqVisao(repo), ...commitarFundacao(repo), ...(areas_ignoradas.length ? { areas_ignoradas, aviso: avisoAreasIgnoradas(areas_ignoradas) } : {}) };
 }
 
 /** O que a aprovação commita: a visão, a fundação, a arquitetura e as ADRs. Nada mais (.agy-sdlc/fundacao.json é estado local, fica no .gitignore). */

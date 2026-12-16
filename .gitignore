@@ -15,6 +15,7 @@ specs/*/.lock
 .agy-sdlc/orquestrador.json
 .agy-sdlc/preparados.json
 .agy-sdlc/imagens/
+.agy-sdlc/conversas/
 .agy-sdlc/alertas.jsonl
 .agy-sdlc/navegador.json
 .agy-sdlc/navegador-porta.json

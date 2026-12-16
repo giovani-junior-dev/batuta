@@ -375,7 +375,8 @@ test('E4 hub confere o diff do gerente: arquivo fora da regra é desfeito (corre
 test('E4 gerente: o --repo do comando é o do contexto; outro projeto é negado', () => {
   const g = { mae: 'grande', fase: 'f1', repo: 'C:/proj' };
   assert.equal(sh(`node ${HUBP} gerente grande f1 status --repo C:/proj`, { gerente: g }).decisao, 'permitir');
-  assert.equal(sh(`node ${HUBP} gerente grande f1 status --repo "C:\\proj"`, { gerente: g }).decisao, 'permitir', 'mesma pasta, outra grafia');
+  // Barra invertida só é separador de pasta no Windows; no Linux "C:\\proj" é outro nome e a negação é o certo.
+  if (process.platform === 'win32') assert.equal(sh(`node ${HUBP} gerente grande f1 status --repo "C:\\proj"`, { gerente: g }).decisao, 'permitir', 'mesma pasta, outra grafia');
   assert.equal(sh(`node ${HUBP} gerente grande f1 status`, { gerente: g }).decisao, 'permitir', 'sem --repo vale o cwd da sessão');
   assert.equal(sh(`node ${HUBP} gerente grande f1 cutucar dev-1 --repo C:/outro`, { gerente: g }).decisao, 'negar');
   assert.equal(sh(`node ${HUBP} gerente grande f1 status --repo C:/proj/../outro`, { gerente: g }).decisao, 'negar');

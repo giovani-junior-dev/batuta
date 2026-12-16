@@ -22,14 +22,16 @@ import { execucaoDe, familiaDaFalha, limparForaDoAr, loteDoPapel, marcarForaDoAr
 import { alertar } from './alertas.mjs';
 import { arqPipeline, evento, lerTeam, marcarTarefas } from './pipeline.mjs';
 import { abrirTroca, avisarTroca, avisarVolta, esforcoAjustado } from './troca-motor.mjs';
-import { protegidosDaBranch } from './freios.mjs';
+import { arquivosDaSpec, cruzam, protegidosDaBranch } from './freios.mjs';
+import { resultadoDeConfig } from './falha-config.mjs';
 import { descricaoGapVerify, envSemEstudio, extrairFalhas, falhaDeCarga, falhasDoLog, falhouPorTimeout, reverificarIsolado } from './verify-falhas.mjs';
 import { lerVisao } from './visao.mjs';
 import { empacotarEvidencias } from './evidencias.mjs';
 import { comandoDev, pularLentosPara, testesAfetados } from './afetados.mjs';
+import { combinarVerifys, suiteDaStory } from './verify-story.mjs';
 import { aplicarPassagem, marcarInicio, runsInterrompidos } from './passagem.mjs';
 import { guardarLicoes, licoesDaDemanda } from './licoes.mjs';
-import { consolidar, deveEnxamear, escolhaAutomatica, falhasDe, gapsDe, gravarSugestoes, itensDe, lentesDoEnxame, limparTexto, mascararGap, MAX_SUGESTOES, motorDaLente, motorDoReviewer, motoresDisponiveis, motoresDoBuild, motorUsado, tamanhoDoDiff } from './revisao.mjs';
+import { consolidar, deveEnxamear, escolhaAutomatica, falhasDe, gapsDe, gravarSugestoes, itensDe, lentesDoEnxame, limparTexto, mascararGap, MAX_SUGESTOES, promoverCrashes, motorDaLente, motorDoReviewer, motoresDisponiveis, motoresDoBuild, motorUsado, tamanhoDoDiff } from './revisao.mjs';
 import { anexarGaps, conferirRodada, deltaDe, gapGenerico, gravarRevisao, gravarRubrica, itemDoGap, lerRevisao, rubricaDe } from './rodadas.mjs';
 import { reprovacoesSeguidas, refazerIntegracao } from './convergencia.mjs';
 import { baseDoDiff } from './base-remota.mjs';
@@ -46,6 +48,7 @@ import { execucoesDoTester, MOTIVO_SEM_EXECUCAO } from './evidencia-e2e.mjs';
 import { ARQUIVO_ARQUITETURA, atribuirDonos, checarDiff, contextoDoArquiteto, eventoLeiPulada, lerArquitetura } from './arquitetura-lei.mjs';
 import { conferirTdd, suiteDeAceite } from './tdd-build.mjs';
 import { estagiosDoEnxame } from './enxame-estagios.mjs';
+import { geradosDe } from './limite-papel.mjs';
 import { gapsDaMae, lerFases } from './enxame.mjs';
 import { barraDoAceite, contestaAceite, devolverAoAceite, estagiosDoAceite, qualidadeDoTeam } from './aceite.mjs';
 
@@ -216,21 +219,28 @@ export async function rodarVerifyAsync(cwd, verify, log, opts) {
 }
 
 /**
- * Verify do dev: só os testes afetados pelo que ele mudou (team.verify.afetados !== false). Sem testes afetados passa e
- * registra; a integração roda a suíte inteira. Suíte completa quando os afetados passam de 60% ou um gatilho mudou.
+ * Verify do dev (team.verify.afetados !== false): os testes afetados pelo que ele mudou (mapa de tests/*.test.mjs) e a suíte da
+ * story (o aceite dela e os das anteriores). Projeto que o mapa não entende roda a suíte da story, ou o verify.cmd completo se
+ * não há aceite: nunca passa sem rodar nada. Só o repo do Batuta passa sem rodar, quando o mapa prova que nada é afetado. Suíte
+ * completa quando os afetados passam de 60% ou um gatilho mudou. A suíte central inteira roda na integração, não por story.
  */
-async function verifyDoDev(wt, p, team, log) {
+export async function verifyDoDev(wt, p, team, log) {
   if (!team.verify?.cmd || team.verify.afetados === false) return rodarVerifyAsync(wt, team.verify, log);
   let mudados;
   try { mudados = (git(wt, ['diff', '--name-only', '--no-renames', `${p.branch}...HEAD`]) || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean); } catch { return rodarVerifyAsync(wt, team.verify, log); }
-  const a = testesAfetados(wt, mudados);
+  const a = testesAfetados(wt, mudados, { gatilhos: team.verify.gatilhos });
   if (a.completo) return rodarVerifyAsync(wt, team.verify, log);
-  if (!a.arquivos.length) {
-    const saida = `verify afetados: ${a.motivo} (mudados: ${mudados.join(', ') || 'nenhum'}); a integração roda a suíte completa`;
-    try { mkdirSync(dirname(log), { recursive: true }); writeFileSync(log, saida); } catch { /* sem log, segue */ }
-    return { status: 'pass', saida, duracao_s: 0 };
-  }
-  return rodarVerifyAsync(wt, team.verify, log, { arquivos: a.arquivos, pularLentos: pularLentosPara(mudados) });
+  // W1: a suíte da story (aceite dela e das anteriores) roda em qualquer projeto, junto dos afetados quando o mapa os conhece.
+  const story = suiteDaStory(wt, p, team);
+  const logStory = a.arquivos.length ? log.replace(/\.log$/, '-story.log') : log;
+  const partes = [];
+  if (a.arquivos.length) partes.push(await rodarVerifyAsync(wt, team.verify, log, { arquivos: a.arquivos, pularLentos: pularLentosPara(mudados) }));
+  if (story) partes.push(await rodarVerifyAsync(wt, team.verify, logStory, { cmd: story.cmd, aviso: `verify da story: ${story.arquivos.length} teste(s) de aceite (a story e as anteriores): ${story.arquivos.join(', ')}` }));
+  if (partes.length) return combinarVerifys(partes);
+  if (!a.entendido) return rodarVerifyAsync(wt, team.verify, log, { aviso: `verify completo: ${a.motivo}; sem aceite da story para rodar no lugar` });
+  const saida = `verify afetados: ${a.motivo} (mudados: ${mudados.join(', ') || 'nenhum'}); a integração roda a suíte completa`;
+  try { mkdirSync(dirname(log), { recursive: true }); writeFileSync(log, saida); } catch { /* sem log, segue */ }
+  return { status: 'pass', saida, duracao_s: 0 };
 }
 
 /**
@@ -392,7 +402,7 @@ async function executarNoMotor(repo, team, o) {
   return rodarAgente(o);
 }
 // qualidadePasta (E5/T7): a política nega escrita nela a quem não é o papel qualidade; o caminho vem do team.json do projeto.
-const permBase = (repo, team) => ({ leitura: [repo], rede: team.rede_permitida, docker: team.docker === true, ...(qualidadeDoTeam(team) ? { qualidadePasta: qualidadeDoTeam(team).pasta } : {}) });
+const permBase = (repo, team) => ({ leitura: [repo], rede: team.rede_permitida, docker: team.docker === true, gerados: geradosDe(team), ...(qualidadeDoTeam(team) ? { qualidadePasta: qualidadeDoTeam(team).pasta } : {}) });
 
 // Falhas de infraestrutura que valem repetir o mesmo agente numa sessão nova: ele terminou sem resultado.json
 // válido, caiu além do teto, travou, não retomou ou nem abriu. Fora daqui: api do modelo (já tem reserva e
@@ -566,6 +576,14 @@ async function construir(repo, p, team, estadoTarefas) {
   });
 
   const gapsNovos = [];
+  const gapsConfig = [];
+  // W4c: o dono previsto do arquivo é este dev? Vale o plano (donosDoArquivo) e a tabela "Arquivos e donos" da SPEC.
+  let arquivosDaSpecDemanda = null;
+  const previstoParaODev = (f, n) => {
+    if (plano && donosDoArquivo(plano, f).includes(`dev-${n}`)) return true;
+    if (arquivosDaSpecDemanda === null) { try { arquivosDaSpecDemanda = arquivosDaSpec(readFileSync(c.spec, 'utf8')); } catch { arquivosDaSpecDemanda = []; } }
+    return arquivosDaSpecDemanda.some((a) => cruzam(f, a));
+  };
   // E4: na fase, dev bloqueado não para o build: o que os outros entregaram integra, e o bloqueio vai ao gerente (destravar).
   const bloqueados = [];
   for (const r of res) {
@@ -600,12 +618,21 @@ async function construir(repo, p, team, estadoTarefas) {
     detalhes.push({ dev: `dev-${r.n}`, commit: cm.hash, arquivos: cm.arquivos, barrados: cm.barrados, verify: v.status });
     const adiados = team.barrar_adiamentos === false ? [] : adiamentos(wt, p.branch);
     if (adiados.length) gapsNovos.push({ dono: `dev-${r.n}`, descricao: `comentário de adiamento no código novo (faça agora o que ele adia, ou remova se não for preciso; não deixe para depois):\n${adiados.slice(0, 10).map((a) => `- ${a.arquivo}:${a.linha}  ${a.texto}`).join('\n')}` });
-    if (cm.alheios?.length) gapsNovos.push({ dono: `dev-${r.n}`, descricao: `arquivo de outro dono: peça ao orquestrador. Fora da lista da sua tarefa (specs/${p.slug}/tarefas/dev-${r.n}.md), não foram commitados: ${cm.alheios.slice(0, 20).join(', ')} — remova-os da pasta` });
+    if (cm.alheios?.length) {
+      // W4c: o arquivo que a SPEC ou o plano da demanda dão a este dev, mas que falta na lista da tarefa, é erro de configuração
+      // do orquestrador (a tarefa ficou curta): não gasta a tentativa do dev. O resto continua sendo gap do dev.
+      const previstos = cm.alheios.filter((f) => previstoParaODev(f, r.n));
+      const dele = cm.alheios.filter((f) => !previstos.includes(f));
+      if (previstos.length) gapsConfig.push({ descricao: `a tarefa dev-${r.n} (specs/${p.slug}/tarefas/dev-${r.n}.md) não lista, em "Arquivos seus", ${previstos.slice(0, 20).join(', ')}, que a SPEC/o plano dão a ele. O dev os escreveu e o hub não os commitou. Acrescente-os à lista da tarefa e rode retomar. Não é culpa do dev.`, arquivo: previstos[0] });
+      if (dele.length) gapsNovos.push({ dono: `dev-${r.n}`, descricao: `arquivo de outro dono: peça ao orquestrador. Fora da lista da sua tarefa (specs/${p.slug}/tarefas/dev-${r.n}.md), não foram commitados: ${dele.slice(0, 20).join(', ')} — remova-os da pasta` });
+    }
     if (cm.barrados.length) gapsNovos.push({ dono: `dev-${r.n}`, descricao: `arquivos proibidos no commit (segredo/dependência): ${cm.barrados.join(', ')} — remova-os da pasta` });
     if (v.status === 'timeout') return { resultado: 'erro', motivo: `verify estourou ${team.verify.timeout_s}s no dev-${r.n}`, inicio, run, detalhes };
     // Verify isolado é só indício: os testes de um dev podem depender dos arquivos de outro. Quem decide é o verify da integração.
     if (v.status === 'fail') suspeitos.push(`dev-${r.n}`);
   }
+  // W4c: configuração errada primeiro: volta ao orquestrador sem gastar a tentativa; os gaps de código voltam a aparecer na repetição.
+  if (gapsConfig.length) return resultadoDeConfig({ motivo: `a tarefa do dev não lista arquivo que a SPEC/o plano pedem (${gapsConfig.map((g) => g.arquivo).join(', ')})`, gaps: gapsConfig, inicio, run, detalhes });
   if (gapsNovos.length) return comBloqueio({ resultado: 'fail', motivo: `${gapsNovos.length} problema(s) no build`, gaps: gapsNovos, inicio, run, detalhes });
 
   for (const tar of tarefas) {
@@ -881,14 +908,18 @@ export async function review(repo, p, team) {
   if (lentes.length) {
     const cons = consolidar(res.map((x) => (x.lente === 'conformidade' ? { lente: x.lente, resultado: conf } : { lente: x.lente, resultado: x.r })), devs);
     const quem = res.map((x) => x.lente).join(', ');
+    eventosDePromovidas(repo, p.slug, rodada, a.run, cons.promovidas);
     sugestoes = [...cons.sugestoes, ...(reRevisao ? sugestoesDe(conf).slice(MAX_SUGESTOES) : [])];
     gaps = cons.gaps;
     resultado = cons.aprovado ? 'pass' : 'fail';
     motivo = cons.aprovado ? `revisão aprovada (${itens} itens; lentes: ${quem})` : `revisão reprovada: ${gaps.length} gap(s)${cons.cortados ? ` e mais ${cons.cortados} além do limite, fora da lista` : ''} (lentes: ${quem})`;
   } else {
-    sugestoes = sugestoesDe(conf);
+    // W4d (LB7): sugestão que descreve crash é promovida a gap pelo hub (o reviewer único também).
+    const pr = promoverCrashes(sugestoesDe(conf));
+    eventosDePromovidas(repo, p.slug, rodada, a.run, pr.gaps);
+    sugestoes = pr.sugestoes;
     const falhas = falhasDe(conf);
-    const meus = gapsDe(conf);
+    const meus = [...gapsDe(conf), ...pr.gaps];
     if (conf.veredito === 'aprovado' && !falhas && !meus.length) { resultado = 'pass'; motivo = `revisão aprovada (${itens} itens)`; }
     else {
       gaps = (meus.length ? meus : [gapGenerico(conf)]).map((g) => mascararGap(g, devs));
@@ -919,6 +950,11 @@ export async function review(repo, p, team) {
     return { ...fecho, resultado: 'fail', gaps, teto: { rodada, max, abertos: abertos.length }, motivo: `teto de rodadas de revisão (${max}): ${abertos.length} item(ns) aberto(s) na checklist (${abertos.slice(0, 8).map((k) => k.id).join(', ')}); a decisão é do dono` };
   }
   return { ...fecho, resultado, motivo: `${motivo}${rodadaTxt}`, gaps };
+}
+
+/** W4d: um evento por gap que o hub promoveu de sugestão (crash por entrada externa). */
+function eventosDePromovidas(repo, slug, rodada, run, promovidas) {
+  for (const g of promovidas || []) evento(repo, { slug, tipo: 'gap_promovido', estagio: 'review', rodada, run, lente: g.lente, motivo: 'crash', texto: g.descricao.slice(0, 300), evidencia: g.evidencia });
 }
 
 /** Sugestões de um resultado (texto ou objeto), limpas. */

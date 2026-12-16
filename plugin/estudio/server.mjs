@@ -20,6 +20,8 @@ import { criarConexoes, criarLimiteTroca, gerarToken, regravarToken } from '../h
 import { configReason, estadoReason, instrucoes as instrucoesReason } from '../hub/lib/reason-network.mjs';
 import { agyBin } from '../hub/lib/acp.mjs';
 import { lerTeam } from '../hub/lib/pipeline.mjs';
+import { CONVERSAVEIS } from './time.mjs';
+import { idDaConversa, prepararConversa } from './conversa.mjs';
 import { retomarInfra } from '../hub/lib/retomar-infra.mjs';
 import { registrarJaNaBase } from '../hub/lib/entregue-fora.mjs';
 import { criarLaco } from './laco-casca.mjs';
@@ -875,6 +877,15 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     terminais.set(id, term);
     term.iniciar();
   };
+  // E6-5: a conversa aberta com produto/arquiteto aparece como terminal no card permanente do papel (com ou sem demanda).
+  const comConversas = (g) => {
+    for (const n of g.time || []) {
+      const conv = CONVERSAVEIS.includes(n.papel) ? terminais.get(idDaConversa(n.papel)) : null;
+      if (conv?.vivo) Object.assign(n, { pty: conv.id, conversando: true, estado: 'ativo', status: 'conversando', statusChave: 'conversando' });
+      else n.pty = null;
+    }
+    return g;
+  };
   const comTerminais = (g) => {
     const o = g.nos.find((x) => x.id === 'orq');
     if (o) {
@@ -885,6 +896,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       else if (orqOcupado() || ocupado(orq)) { o.estado = 'ativo'; o.statusChave = 'ativo'; o.status = 'trabalhando'; }
       else if (o.statusChave === 'ok') { o.estado = 'monitorando'; o.statusChave = 'monitorando'; o.status = 'monitorando'; } // terminal aberto e quieto: esperando
     }
+    comConversas(g);
     for (const n of g.nos) {
       if (n.tipo !== 'agente' || !n.run) continue;
       const id = `${g.slug}.${n.run}.${n.id}`;
@@ -1074,7 +1086,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
             const lista = demandas(repo);
             // Slug pedido que não existe neste projeto (ex.: lembrado de outro) → a demanda mais recente, ou nenhuma.
             const slug = lista.some((d) => d.slug === slugSse) ? slugSse : lista[0]?.slug;
-            s = JSON.stringify({ versao: VERSAO_ESTUDIO, repo, demandas: lista, ausente: lerAusente(repo), vez: vezAgora(), alertas: alertasRecentes.slice(-10), orq: { vivo: orq.vivo, ocupado: orqOcupado(), atividade: orq.vivo ? (atividadeClaude(lerJson(regOrq, {}).sessionId)?.texto || null) : null }, nav: navSse(), freios: freiosDaTela(repo, lista), grafo: slug ? comTerminais(grafoDemanda(repo, slug)) : grafoVazio(repo) });
+            s = JSON.stringify({ versao: VERSAO_ESTUDIO, repo, demandas: lista, ausente: lerAusente(repo), vez: vezAgora(), alertas: alertasRecentes.slice(-10), orq: { vivo: orq.vivo, ocupado: orqOcupado(), atividade: orq.vivo ? (atividadeClaude(lerJson(regOrq, {}).sessionId)?.texto || null) : null }, nav: navSse(), freios: freiosDaTela(repo, lista), grafo: slug ? comTerminais(grafoDemanda(repo, slug)) : comConversas(grafoVazio(repo)) });
           } catch (e) { s = JSON.stringify({ erro: e.message }); }
           if (s !== ultimo) { ultimo = s; res.write(`data: ${s}\n\n`); }
         };
@@ -1323,6 +1335,30 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         const b = await lerCorpo(req);
         const term = terminais.get(b.id);
         if (!term || b.id === 'orq') return json(res, 404, { erro: 'terminal não existe' });
+        term.parar();
+        return json(res, 200, { ok: true });
+      }
+      // ---- conversa sob demanda com produto e arquiteto (E6-5) ----
+      if (req.method === 'POST' && url.pathname === '/api/papel/conversar') {
+        const b = await lerCorpo(req);
+        const papel = String(b.papel || '');
+        const id = idDaConversa(papel);
+        const atual = terminais.get(id);
+        if (CONVERSAVEIS.includes(papel) && atual?.vivo) return json(res, 200, { ok: true, id, jaAberta: true });
+        const r = prepararConversa(repo, lerTeam(repo), papel);
+        if (!r.ok) return json(res, r.codigo === 'agy' || r.codigo === 'motor' ? 409 : 400, { erro: r.erro, codigo: r.codigo });
+        if (!argsSeguros(r.motor, r.args)) return json(res, 400, { erro: 'args recusados: abririam o harness sem a política do hub', codigo: 'args' });
+        const [hExe, ...hPre] = binDoHarness(r.motor);
+        const term = new Terminal(id, { rotulo: r.rotulo, cmd: hExe, args: [...hPre, ...r.args], cwd: r.cwd, env: envPtyHarness(r.motor, r.env), sobDemanda: false });
+        if (atual) term.buffer = atual.buffer + '\r\n\x1b[33m─── nova conversa ───\x1b[0m\r\n';
+        terminais.set(id, term);
+        term.iniciar();
+        return json(res, 200, { ok: true, id, motor: r.motor });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/papel/conversar/fechar') {
+        const b = await lerCorpo(req);
+        const term = CONVERSAVEIS.includes(String(b.papel || '')) ? terminais.get(idDaConversa(b.papel)) : null;
+        if (!term) return json(res, 404, { erro: 'não há conversa aberta com este papel' });
         term.parar();
         return json(res, 200, { ok: true });
       }

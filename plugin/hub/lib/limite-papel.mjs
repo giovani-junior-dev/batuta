@@ -66,16 +66,30 @@ export function relativoNaRaiz(p, raiz) {
   return a.toLowerCase().startsWith(`${r.toLowerCase()}/`) ? a.slice(r.length + 1) : null;
 }
 
+/** Arquivos gerados que quem constrói mexe sem que seja defeito: lockfiles, snapshots e saída de gerador. team.json → limites.gerados soma. */
+export const GERADOS_PADRAO = ['package-lock.json', '**/package-lock.json', 'yarn.lock', '**/yarn.lock', 'pnpm-lock.yaml', '**/pnpm-lock.yaml', 'poetry.lock', '**/poetry.lock', 'Cargo.lock', '**/Cargo.lock', 'go.sum', '**/go.sum', 'Gemfile.lock', '**/Gemfile.lock', 'composer.lock', '**/composer.lock', '**/__snapshots__/**', '**/*.snap', '**/generated/**', '**/*.generated.*'];
+/** Papéis que constroem e podem receber a exceção de arquivo gerado. */
+export const PAPEIS_QUE_CONSTROEM = ['dev', 'qualidade'];
+/** Nunca entram na exceção, mesmo que o dono liste: visão, estado do hub, pipeline e suíte de aceite. */
+const SEMPRE_NEGADOS = ['VISION.md', '**/VISION.md', '.agy-sdlc/**', '**/.agy-sdlc/**', '**/pipeline.json', 'tests/aceite/**'];
+
+/** Globs de arquivo gerado de um team.json: o padrão mais `limites.gerados` (só texto). */
+export function geradosDe(team) {
+  const extra = Array.isArray(team?.limites?.gerados) ? team.limites.gerados.filter((g) => typeof g === 'string' && g.trim()).map((g) => g.trim()) : [];
+  return [...new Set([...GERADOS_PADRAO, ...extra])];
+}
+
 /**
  * Julga um caminho de escrita contra o limite do papel. `null` = dentro do limite (ou fora da pasta de trabalho, onde vale
  * só a área do papel); senão `{ motivo, rel }`.
  */
-export function violaLimite(papel, caminho, cwd, extraEscreve = []) {
+export function violaLimite(papel, caminho, cwd, extraEscreve = [], gerados = []) {
   const lim = limiteDoPapel(papel);
   if (!lim || !cwd) return null;
   const rel = relativoNaRaiz(caminho, cwd);
   if (rel === null || rel === '') return null;
   if (lim.nunca.some((g) => casaGlob(g, rel))) return { motivo: 'nunca', rel };
-  if (![...lim.escreve, ...extraEscreve].some((g) => casaGlob(g, rel))) return { motivo: 'fora-do-escreve', rel };
+  const geradoLiberado = PAPEIS_QUE_CONSTROEM.includes(papel) && !SEMPRE_NEGADOS.some((g) => casaGlob(g, rel)) && gerados.some((g) => casaGlob(g, rel));
+  if (![...lim.escreve, ...extraEscreve].some((g) => casaGlob(g, rel)) && !geradoLiberado) return { motivo: 'fora-do-escreve', rel };
   return null;
 }

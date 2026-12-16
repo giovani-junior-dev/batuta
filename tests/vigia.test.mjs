@@ -878,3 +878,14 @@ test('G3: aguardando_infra conta como demanda em andamento no dreno e na ociosid
     assert.equal(o.ocioso, false); assert.equal(o.motivo, 'demanda em andamento');
   } finally { e.fechar(); delete process.env.AGY_SDLC_ESTUDIO_REGISTRAR; }
 });
+
+test('terminal em encerramento não conta como Claude vivo: o parar do dono segue valendo para o vigia', () => {
+  let reg = { paradoPeloDono: '2026-01-01T00:00:00.000Z' };
+  // Sem ler o cmdline (outro sistema) o orq-estado cai na tela: um shell que ainda tem texto parece "Claude". O parar já pediu o fim.
+  const orq = { vivo: true, parando: true, proc: null, inicio: 'i1', ultimaSaida: T0, tela: () => 'sobrou texto no shell', saidaRecente: () => 'sobrou texto no shell' };
+  const e = orqEstadoMod.criarOrqEstado({ orq, ocupado: () => false, lerReg: () => reg, gravarReg: (x) => { reg = { ...reg, ...x }; } });
+  assert.equal(e.vivo(), false, 'parando: já não é o Claude');
+  assert.equal(e.estado().paradoPeloDono, '2026-01-01T00:00:00.000Z', 'o dono fechou: o vigia não reabre');
+  orq.parando = false;
+  assert.equal(e.vivo(), true, 'sessão normal segue como antes');
+});

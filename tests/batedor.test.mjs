@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { areasDaVisao, estadoFreios, gravarParada, pausar, protegidosDaBranch, protegidosDe, SEMPRE_PROTEGIDOS, TEMAS } from '../plugin/hub/lib/freios.mjs';
+import { areasDaVisao, areasIgnoradasDaVisao, estadoFreios, gravarParada, pausar, protegidosDaBranch, protegidosDe, protegidosTocados, SEMPRE_PROTEGIDOS, TEMAS } from '../plugin/hub/lib/freios.mjs';
 import { lerTextoVisao, lerVisao, modeloVisao, salvarVisao } from '../plugin/hub/lib/visao.mjs';
 import { promptLente } from '../plugin/hub/lib/prompts.mjs';
 import { decidir } from '../plugin/hub/lib/policy.mjs';
@@ -109,6 +109,42 @@ test('freios: as áreas protegidas da visão somam aos protegidos; tema conhecid
   assert.ok(SEMPRE_PROTEGIDOS.every((x) => p.includes(x)) && p.includes('**/segredo/**') && p.includes('src/financeiro/**'));
   assert.deepEqual(protegidosDe({}), SEMPRE_PROTEGIDOS, 'sem repo, como antes');
   assert.ok(estadoFreios(dir, lerTeam(dir), DIA).protegidos.visao.includes('**/auth/**'));
+});
+
+const VISAO_REAL = `# Projeto
+
+## Objetivos
+- guardar tarefas
+
+## Áreas protegidas
+- \`src/storage/**\` (escrita atômica em JSON e serialização de concorrência)
+- \`package.json\` (proibição de \`dependencies\` e \`devDependencies\`)
+- Exposição de rede (\`HOST\` / bind além de \`127.0.0.1\` só com nova decisão do dono)
+`;
+
+test('freios: áreas protegidas com crases e explicação valem; a linha de rede sai como ignorada, com o motivo', () => {
+  const dir = pasta({}, VISAO_REAL);
+  const v = lerVisao(dir);
+  assert.deepEqual(areasDaVisao(v), ['src/storage/**', 'package.json']);
+  const ign = areasIgnoradasDaVisao(v);
+  assert.equal(ign.length, 1);
+  assert.match(ign[0].linha, /^Exposição de rede/);
+  assert.equal(ign[0].motivo, 'não é caminho de arquivo; vale como regra da arquitetura, conferida na revisão');
+  const p = protegidosDe(lerTeam(dir), dir);
+  assert.ok(p.includes('src/storage/**') && p.includes('package.json'));
+  assert.deepEqual(protegidosTocados(['src/storage/x.js', 'src/app.js'], p), ['src/storage/x.js'], 'protege src/storage/x.js');
+  assert.deepEqual(estadoFreios(dir, lerTeam(dir), DIA).protegidos.visao_ignoradas, ign);
+});
+
+test('freios: variações do formato: vários caminhos por linha, explicação após " - ", ":" e " #", tema e formato antigo', () => {
+  const t = (linhas) => lerTextoVisao(`## Objetivos\n- x\n\n## Áreas protegidas\n${linhas}\n`);
+  assert.deepEqual(areasDaVisao(t('- `src/a/**` e `src/b/*.js` (duas pastas)')), ['src/a/**', 'src/b/*.js']);
+  assert.deepEqual(areasDaVisao(t('- src/c/** - explicação\n- src/d/**: explicação\n- src/e/** # nota\n- src/f/** — nota\n- src/g/** (nota)')), ['src/c/**', 'src/d/**', 'src/e/**', 'src/f/**', 'src/g/**']);
+  assert.deepEqual(areasDaVisao(t('- auth\n- `pagamentos` (cobrança)')), [...TEMAS.auth, ...TEMAS.pagamentos]);
+  const so = t('- `127.0.0.1` só local\n- tema que não existe');
+  assert.deepEqual(areasDaVisao(so), []);
+  assert.equal(areasIgnoradasDaVisao(so).length, 2, 'IP e texto solto também voltam como ignorados');
+  assert.deepEqual(areasIgnoradasDaVisao(t('- src/**')), []);
 });
 
 test('freios: entrega que toca área da visão vira do dono; a branch não afrouxa a regra mudando o VISION.md', () => {

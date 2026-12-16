@@ -54,7 +54,7 @@ test('A2: mudar lib/b.mjs afeta o teste A; mudar lib/c.mjs não afeta o A', () =
   const teste = testesAfetados(r, ['tests/e.test.mjs']);
   assert.deepEqual(teste.arquivos, ['tests/e.test.mjs'], 'o teste mudado entra');
   const nada = testesAfetados(r, ['README.md']);
-  assert.deepEqual(nada, { completo: false, arquivos: [], motivo: 'sem testes afetados' });
+  assert.deepEqual(nada, { completo: false, entendido: true, arquivos: [], motivo: 'sem testes afetados' });
 });
 
 test('A3: gatilhos da suíte pedem a suíte completa; acima de 60% dos testes também', () => {
@@ -92,7 +92,10 @@ test('A4: o verify do dev roda só os afetados e a integração roda o verify.cm
   const logDev1 = lerTexto(t.run('build-1', 'dev-1', 'verify.log'));
   assert.match(logDev1, /AFETADOS[^\n]*tests\/a\.test\.mjs/);
   assert.doesNotMatch(logDev1, /tests\/b\.test\.mjs/);
-  assert.match(lerTexto(t.run('build-1', 'dev-2', 'verify.log')), /sem testes afetados/);
+  // W1: projeto de outro dono sem testes afetados não passa vazio: roda o verify completo no lugar.
+  const logDev2 = lerTexto(t.run('build-1', 'dev-2', 'verify.log'));
+  assert.match(logDev2, /SUITE-COMPLETA/);
+  assert.match(logDev2, /verify completo: sem testes afetados; sem aceite da story/);
   assert.match(lerTexto(t.run('build-1', 'integracao', 'verify.log')), /SUITE-COMPLETA/);
   const ev = t.eventos().filter((e) => e.tipo === 'verify');
   assert.ok(ev.length >= 3 && ev.every((e) => e.estagio === 'build' && typeof e.duracao_s === 'number'));

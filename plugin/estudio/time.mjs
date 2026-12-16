@@ -1,0 +1,112 @@
+// Time visível (E6-5): um card permanente por papel do team.json desde a abertura do projeto, com estado, identidade
+// (motor, modelo, esforço e o limite escreve/nunca da persona) e a última entrega. Só leitura dos arquivos do projeto.
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { lerJson } from '../hub/lib/util.mjs';
+import { PAPEIS, PERSONA } from '../hub/lib/papeis.mjs';
+import { INFO_MOTORES, modeloDe } from '../hub/lib/motores.mjs';
+import { HARNESS_TUI } from '../hub/lib/harness-tui.mjs';
+import { limiteDoPapel } from '../hub/lib/limite-papel.mjs';
+
+/** Papéis que o dono chama sob demanda. A qualidade fica de fora: quem julga chega sem história. */
+export const CONVERSAVEIS = ['produto', 'arquiteto'];
+
+const subdirs = (d) => { try { return readdirSync(d).filter((f) => statSync(join(d, f)).isDirectory()); } catch { return []; } };
+
+/** Papel dono de uma pasta de agente dentro de um run (dev-N, reviewer, reviewer-<lente>, tester...), ou null. */
+export function papelDoAgente(nome) {
+  if (/^dev-\d+$/.test(nome)) return 'dev';
+  if (/^reviewer-[a-z]+$/.test(nome)) return 'reviewer';
+  return PAPEIS.includes(nome) ? nome : null;
+}
+
+const resultadoDe = (r) => String(r?.veredito || r?.status || '').slice(0, 40) || null;
+
+/**
+ * Última entrega de cada papel, lida dos resultado.json dos runs (specs/<demanda>/runs/<run>/<agente> e fundação).
+ * → { <papel>: { demanda, run, quando (ISO), resultado } }. Sem cache aqui; `ultimasEntregas` cuida disso.
+ */
+export function varrerEntregas(repo) {
+  const out = {};
+  const ms = {};
+  const ver = (papel, arq, demanda, run) => {
+    let st; try { st = statSync(arq); } catch { return; }
+    if (ms[papel] >= st.mtimeMs) return;
+    const r = lerJson(arq, null);
+    ms[papel] = st.mtimeMs;
+    out[papel] = { demanda, run, quando: new Date(st.mtimeMs).toISOString(), resultado: resultadoDe(r) };
+  };
+  const specs = join(repo, 'specs');
+  for (const slug of subdirs(specs)) {
+    const runs = join(specs, slug, 'runs');
+    for (const run of subdirs(runs)) {
+      for (const ag of subdirs(join(runs, run))) { const p = papelDoAgente(ag); if (p) ver(p, join(runs, run, ag, 'resultado.json'), slug, run); }
+    }
+  }
+  // Fundação: .agy-sdlc/fundacao/runs/<NNN>-<etapa>-<papel>/resultado.json
+  const fund = join(repo, '.agy-sdlc', 'fundacao', 'runs');
+  for (const run of subdirs(fund)) { const p = PAPEIS.find((x) => run.endsWith(`-${x}`)); if (p) ver(p, join(fund, run, 'resultado.json'), 'fundação', run); }
+  return out;
+}
+
+const cache = new Map();
+/** `varrerEntregas` com cache curto: o grafo é montado a cada tique do SSE e a varredura anda por todos os runs. */
+export function ultimasEntregas(repo, { cache: usar = true, agora = Date.now() } = {}) {
+  if (!usar) return varrerEntregas(repo);
+  const c = cache.get(repo);
+  if (c && agora - c.em < 4000) return c.dados;
+  const dados = varrerEntregas(repo);
+  cache.set(repo, { em: agora, dados });
+  return dados;
+}
+
+/** Resumo do limite da persona: { escreve: [globs], nunca: [globs] } (listas vazias sem persona). */
+export function identidadeDoPapel(papel) {
+  const l = limiteDoPapel(papel);
+  return { escreve: l?.escreve || [], nunca: l?.nunca || [] };
+}
+
+/** Por que a conversa não abre agora (motor sem TUI pela ponte), ou null quando abre. */
+export function motivoSemConversa(motor) {
+  if (motor === 'agy') return 'agy';
+  return HARNESS_TUI.includes(motor) ? null : 'motor';
+}
+
+const ESTADO_DO_PAPEL = { ativo: 'ativo', preparando: 'ativo', erro: 'erro', bloqueado: 'bloqueado' };
+const STATUS = { ativo: 'trabalhando', erro: 'erro', bloqueado: 'bloqueado', fila: 'parado' };
+
+/** Estado do papel pelos cards de run dele: trabalhando > erro > bloqueado > parado. */
+function estadoDoPapel(nos, papel) {
+  const estados = nos.filter((n) => n.tipo === 'agente' && n.papel === papel).map((n) => ESTADO_DO_PAPEL[n.estado] || null).filter(Boolean);
+  return ['ativo', 'erro', 'bloqueado'].find((e) => estados.includes(e)) || 'fila';
+}
+
+/** Posição padrão: duas colunas embaixo do orquestrador (o dono arrasta e o Estúdio guarda em estudio.json). */
+export const posicaoDoTime = (i) => ({ x: 20 + (i % 2) * 290, y: 560 + Math.floor(i / 2) * 250 });
+export const TIME_W = 270;
+export const TIME_H = 230;
+
+/**
+ * Cards permanentes do time: um por papel de PAPEIS. `nos`: os cards de run da demanda (para o estado do papel).
+ * Cada um: { id: 'time-<papel>', tipo: 'papel', papel, estado, motor, modelo, esforco, identidade, ultimaEntrega, conversa }.
+ * `conversa`: null (papel sem conversa) | { possivel, motivo: null|'agy'|'motor' }.
+ */
+export function cardsDoTime(repo, team, nos = [], { cache: usarCache = true } = {}) {
+  const entregas = existsSync(repo) ? ultimasEntregas(repo, { cache: usarCache }) : {};
+  return PAPEIS.map((papel, i) => {
+    const m = modeloDe(team, papel);
+    const estado = estadoDoPapel(nos, papel);
+    const motivo = CONVERSAVEIS.includes(papel) ? motivoSemConversa(m.motor) : undefined;
+    return {
+      id: `time-${papel}`, tipo: 'papel', papel, titulo: papel, sub: '', persona: PERSONA[papel],
+      motor: INFO_MOTORES[m.motor].rotulo, modelo: m.modelo || null, esforco: m.esforco,
+      estado, status: STATUS[estado], statusChave: estado === 'fila' ? 'parado' : estado,
+      identidade: identidadeDoPapel(papel), ultimaEntrega: entregas[papel] || null,
+      conversa: motivo === undefined ? null : { possivel: motivo === null, motivo },
+      w: TIME_W, h: TIME_H, ...posicaoDoTime(i), linhas: [],
+    };
+  });
+}
+
+/** Fios do card permanente de cada papel até os cards de run dele (sem duplicar: o run continua sendo o card de trabalho). */
+export const fiosDoTime = (nos) => nos.filter((n) => n.tipo === 'agente' && n.papel).map((n) => ({ de: `time-${n.papel}`, para: n.id, ativo: false, rotulo: '', papel: true }));

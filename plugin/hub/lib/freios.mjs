@@ -17,7 +17,7 @@ import { limparWorktrees, prepararWorktreeSync, raizWorktrees } from './worktree
 import { evento, lerTeam } from './pipeline.mjs';
 import { extrairFalhas, falhaDeCarga } from './verify-falhas.mjs';
 import { TRAVA_PRESA_MS, comTrava, gravarJson, lerJson, lerJsonl } from './util.mjs';
-import { itensDaSecao, lerVisao } from './visao.mjs';
+import { lerVisao } from './visao.mjs';
 
 /** Sempre protegidos: a configuração do time, as regras dos agentes (em qualquer pasta: subprojeto também tem) e a licença. */
 export const SEMPRE_PROTEGIDOS = ['.agy-sdlc/**', '**/.claude/**', '**/CLAUDE.md', '**/AGENTS.md', 'LICENSE*', 'COPYING*', 'NOTICE*', 'VISION.md', 'docs/planos/**/plano.html', 'docs/arquitetura/**'];
@@ -95,19 +95,50 @@ const temaDe = (t) => {
   return Object.keys(APELIDOS).find((k) => APELIDOS[k].includes(n)) || null;
 };
 
-/**
- * Globs das "Áreas protegidas" da visão: tema conhecido vira os globs dele; linha com cara de caminho (/, *, ., {)
- * vale como glob; o resto (tema desconhecido, texto solto, glob inválido) fica de fora.
- */
-export function areasDaVisao(visao) {
-  const out = [];
-  for (const item of itensDaSecao(visao?.secoes?.protegidas)) {
-    const tema = temaDe(item);
-    if (tema) { out.push(...TEMAS[tema]); continue; }
-    const g = item.split(/\s+[—–-]\s+|\s+#/)[0].trim();
-    if (/[/*.{]/.test(g) && !/\s/.test(g) && g.length <= 300 && !erroDoGlob(g)) out.push(g);
+const MOTIVO_NAO_CAMINHO = 'não é caminho de arquivo; vale como regra da arquitetura, conferida na revisão';
+const pareceCaminho = (g) => /[/*{]|\.[A-Za-z_]/.test(g) && !/^[\d.]+(?::\d+)?$/.test(g) && !/\s/.test(g) && g.length <= 300;
+
+/** Cada linha da seção vira globs (tema conhecido, caminho entre crases, ou o primeiro token antes da explicação) ou sai como ignorada, com o motivo. */
+function analisarAreas(visao) {
+  const areas = [];
+  const ignoradas = [];
+  for (const bruta of String(visao?.secoes?.protegidas || '').split('\n')) {
+    const linha = bruta.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim();
+    if (!linha) continue;
+    const tema = temaDe(linha.replace(/`/g, ''));
+    if (tema) { areas.push(...TEMAS[tema]); continue; }
+    const crases = [...linha.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim());
+    // Sem crase, o primeiro token antes da explicação (" — ", " - ", ":", " #", " (").
+    const cands = crases.length ? crases : [linha.split(/\s+[—–-]\s+|\s+#|:(?:\s|$)|\s+\(/)[0].trim()];
+    let achou = false;
+    let motivo = MOTIVO_NAO_CAMINHO;
+    for (const c of cands) {
+      const t = temaDe(c);
+      if (t) { areas.push(...TEMAS[t]); achou = true; continue; }
+      if (!pareceCaminho(c)) continue;
+      const erro = erroDoGlob(c);
+      if (erro) { motivo = `glob inválido (${c}): ${erro}`; continue; }
+      areas.push(c); achou = true;
+    }
+    if (!achou) ignoradas.push({ linha: linha.slice(0, 200), motivo });
   }
-  return [...new Set(out)];
+  return { areas: [...new Set(areas)], ignoradas };
+}
+
+/**
+ * Globs das "Áreas protegidas" da visão. Por linha: tema conhecido vira os globs dele; caminhos entre crases (vários por
+ * linha) valem como glob; sem crase, vale o primeiro token antes da explicação. O que não vira glob nem tema fica de fora
+ * (veja `areasIgnoradasDaVisao`).
+ */
+export const areasDaVisao = (visao) => analisarAreas(visao).areas;
+
+/** Linhas da seção Áreas protegidas que não viraram glob nem tema, com o motivo: o dono precisa saber que não protegem nada. */
+export const areasIgnoradasDaVisao = (visao) => analisarAreas(visao).ignoradas;
+
+/** Aviso em texto para o dono quando há linhas ignoradas; null quando todas valem. */
+export function avisoAreasIgnoradas(ignoradas) {
+  if (!ignoradas?.length) return null;
+  return `${ignoradas.length} linha(s) de Áreas protegidas não protegem nada (não viraram caminho): ${ignoradas.map((i) => `"${i.linha}" (${i.motivo})`).join('; ')}`;
 }
 
 /** Padrões que valem no projeto: os sempre protegidos, os do team.json (texto não vazio) e, com `repo`, os da visão. */
@@ -473,6 +504,14 @@ export function bloqueioDeInfra(e) {
   return /^(erro de infraestrutura|infra esgotada|ambiente:)/i.test(m) || /\b(cota|quota|infra_esgotad[ao]|nao_retomou|sem_resultado)\b/i.test(m);
 }
 
+/**
+ * W3: bloqueio que veio de negação da política (o motivo cita a última negação, ou `negacao: true` no evento). É limite de
+ * escrita do papel, não defeito da demanda: não entra no freio; a repetição vira pendência do dono (negacoes.mjs).
+ */
+export function bloqueioDeNegacao(e) {
+  return e?.negacao === true || /\(última negação: /i.test(String(e?.motivo || ''));
+}
+
 /** Quantas demandas seguidas bloqueadas disparam o freio: team.json → freios.bloqueios_seguidos (padrão BLOQUEIOS_PAUSA). */
 export function limiteBloqueios(team) {
   const n = Number(team?.freios?.bloqueios_seguidos);
@@ -489,7 +528,7 @@ export function slugsBloqueados(repo) {
   const ultimo = new Map(); // slug → ruim?
   for (const e of ev.slice(desde)) {
     if (!e.slug) continue;
-    if (e.tipo === 'estado' && ['bloqueado', 'esgotado'].includes(e.estado)) { ultimo.delete(e.slug); if (!bloqueioDeInfra(e)) ultimo.set(e.slug, !e.pedido_conta); } else if (e.tipo === 'retomado' || e.tipo === 'estagio_inicio') { ultimo.delete(e.slug); } else if (e.tipo === 'entregue' || (e.tipo === 'estado' && e.estado === 'concluido') || (e.tipo === 'estagio' && e.estagio === 'aprovar' && e.resultado === 'pass')) { ultimo.delete(e.slug); ultimo.set(e.slug, false); }
+    if (e.tipo === 'estado' && ['bloqueado', 'esgotado'].includes(e.estado)) { ultimo.delete(e.slug); if (!bloqueioDeInfra(e) && !bloqueioDeNegacao(e)) ultimo.set(e.slug, !e.pedido_conta); } else if (e.tipo === 'retomado' || e.tipo === 'estagio_inicio') { ultimo.delete(e.slug); } else if (e.tipo === 'entregue' || (e.tipo === 'estado' && e.estado === 'concluido') || (e.tipo === 'estagio' && e.estagio === 'aprovar' && e.resultado === 'pass')) { ultimo.delete(e.slug); ultimo.set(e.slug, false); }
   }
   const lista = [];
   for (const [slug, ruim] of [...ultimo.entries()].reverse()) { if (!ruim) break; lista.unshift(slug); }
@@ -685,7 +724,7 @@ export function estadoFreios(repo, team, agora = Date.now()) {
   revisarLimites(repo, team, agora);
   const uso = usoDoDia(repo, agora, fusoDe(team));
   return {
-    protegidos: { sempre: SEMPRE_PROTEGIDOS, projeto: protegidosDe(team).filter((x) => !SEMPRE_PROTEGIDOS.includes(x)), visao: areasDaVisao(lerVisao(repo)) },
+    protegidos: { sempre: SEMPRE_PROTEGIDOS, projeto: protegidosDe(team).filter((x) => !SEMPRE_PROTEGIDOS.includes(x)), visao: areasDaVisao(lerVisao(repo)), visao_ignoradas: areasIgnoradasDaVisao(lerVisao(repo)) },
     limites: limitesDe(team), uso, pausa: lerPausa(repo, agora), parada: lerParada(repo), andamento: emAndamento(repo),
   };
 }

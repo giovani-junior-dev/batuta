@@ -41,11 +41,13 @@ export function criarOrqEstado({ orq, ocupado, lerReg, gravarReg, relogio = Date
   let ultimaOcupada = 0; let vivoAntes = false; let mudouEm = nasceu;
   const cmdline = () => {
     if (process.platform !== 'linux' || !orq.proc?.pid) return null;
-    try { return readFileSync(`/proc/${orq.proc.pid}/cmdline`, 'utf8'); } catch { return null; }
+    // Processo que já saiu (o kill do parar está pendente) não tem cmdline: não é Claude. Null cairia na tela, que ainda tem texto.
+    try { return readFileSync(`/proc/${orq.proc.pid}/cmdline`, 'utf8'); } catch { return ''; }
   };
   // Só o que esta sessão escreveu: o prompt do shell de uma sessão anterior não conta.
   const limpo = () => (orq.saidaRecente ? orq.saidaRecente().slice(-2000).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?<>=]*[ -\/]*[@-~]/g, '') : orq.tela(600));
-  const vivo = () => orq.vivo && claudeNoTerminal({ cmdline: cmdline(), tela: orq.vivo ? limpo() : '' });
+  // orq.parando: o parar já foi pedido e o terminal só não saiu ainda; contar como Claude vivo apagaria o "parado pelo dono".
+  const vivo = () => orq.vivo && !orq.parando && claudeNoTerminal({ cmdline: cmdline(), tela: orq.vivo ? limpo() : '' });
   // Vista uma vez nesta sessão, vale até ela fechar: parado por horas, o Claude só redesenha a linha de estado.
   let tuiDe = null;
   const viuTui = () => { if (tuiDe !== orq.inicio && tuiPronta(orq.saidaRecente?.() ?? '')) tuiDe = orq.inicio; return !!orq.inicio && tuiDe === orq.inicio; };

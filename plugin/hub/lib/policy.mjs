@@ -352,7 +352,7 @@ export function decidir(req, ctx) {
     const cwdLimite = typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : null;
     // E5/T7: a pasta da suíte de aceite vem do team.json (ctx.qualidadePasta): o papel qualidade escreve nela mesmo que difira do padrão da persona.
     const extra = ctx.papel === 'qualidade' && ctx.qualidadePasta ? [`${String(ctx.qualidadePasta).replace(/\/+$/, '')}/**`] : [];
-    if (ps.some((p) => violaLimite(ctx.papel, p, cwdLimite, extra))) { decisao = 'negar'; regra = 'limite-do-papel'; }
+    if (ps.some((p) => violaLimite(ctx.papel, p, cwdLimite, extra, Array.isArray(ctx.gerados) ? ctx.gerados : []))) { decisao = 'negar'; regra = 'limite-do-papel'; }
   }
 
   // E5/T7: a pasta da suíte de aceite (team.json → qualidade.pasta) só o papel qualidade escreve; o dev nunca (por ferramenta de arquivo ou por shell

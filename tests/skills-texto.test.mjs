@@ -72,8 +72,8 @@ test('persona do orquestrador cobre decisões e gatilhos sem ultrapassar 140 lin
 });
 
 test('comandos intent/plan apontam para as skills adequadas', () => {
-  assert.ok(ler('plugin/commands/intent.md').includes('grilling'));
-  assert.ok(ler('plugin/commands/plan.md').includes('agy-sdlc:planf3'));
+  assert.ok(ler('plugin/procedimentos/intent.md').includes('grilling'));
+  assert.ok(ler('plugin/procedimentos/plan.md').includes('agy-sdlc:planf3'));
 });
 
 test('skills agy têm os créditos e regras adicionais da SPEC', () => {

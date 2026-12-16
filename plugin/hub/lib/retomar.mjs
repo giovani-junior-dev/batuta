@@ -11,6 +11,7 @@ import { exigirDono } from './dono-sessao.mjs';
 import { foraDaBranch, git, head } from './git.mjs';
 import { raizWorktrees } from './worktrees.mjs';
 import { fasesDe } from './enxame.mjs';
+import { limparNegacoes } from './negacoes.mjs';
 import { gravarRevisao, lerRevisao } from './rodadas.mjs';
 
 const erro = (codigo, msg, extra = {}) => Object.assign(new Error(msg), { codigo, ...extra });
@@ -86,12 +87,15 @@ export function retomarDemanda(repo, slug, { maisTentativas = 0, motivo = '', do
   if (dono) exigirDono('liberar o teto de rodadas de revisão (retomar --dono)');
   const p = lerPipeline(repo, slug);
   if (!['bloqueado', 'esgotado'].includes(p.estado)) throw erro('estado', `"${slug}" está ${p.estado}, não precisa retomar`);
-  if (p.revisao_teto && auto) throw erro('teto', `"${slug}" parou no teto de rodadas de revisão: a retomada automática não libera (é do dono)`);
-  if (p.revisao_teto && !dono) throw erro('teto', `"${slug}" parou no teto de rodadas de revisão: liberar mais uma rodada é do dono (caixa de entrada do Estúdio → Retomar, ou "retomar ${slug} --dono" no terminal dele)`);
+  const tetoDe = p.revisao_teto?.config ? 'falhas de configuração' : 'rodadas de revisão';
+  if (p.revisao_teto && auto) throw erro('teto', `"${slug}" parou no teto de ${tetoDe}: a retomada automática não libera (é do dono)`);
+  if (p.revisao_teto && !dono) throw erro('teto', `"${slug}" parou no teto de ${tetoDe}: liberar é do dono (caixa de entrada do Estúdio → Retomar, ou "retomar ${slug} --dono" no terminal dele)`);
   if (p.estado === 'esgotado' && !maisTentativas) throw erro('tentativas', 'demanda esgotada: passe --mais-tentativas N para liberar mais tentativas');
   const anterior = p.estado;
   if (anterior === 'esgotado') { p.estagio = 'build'; p.tentativa_build++; }
   // Teto de rodadas de revisão: o OK do dono libera mais uma rodada; os devs corrigem a checklist aberta antes.
+  // Teto de falhas de configuração (W4c): o dono corrigiu a config; zera o contador e a demanda repete o estágio, sem mexer nas tentativas do dev.
+  if (p.revisao_teto?.config) { p.falhas_config = 0; delete p.gaps_config; delete p.revisao_teto; }
   if (p.revisao_teto) {
     p.rodadas_extra = (p.rodadas_extra || 0) + 1;
     p.estagio = 'build'; p.tentativa_build++; p.tentativa_extra = (p.tentativa_extra || 0) + 1;
@@ -118,6 +122,7 @@ export function retomarDemanda(repo, slug, { maisTentativas = 0, motivo = '', do
   p.atualizado = agora();
   writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n');
   if (!vivo) fecharSessoes(repo, slug); // órfãs não contam horas
+  limparNegacoes(repo, slug); // W3: retomar fecha a pendência de negação repetida e zera a contagem
   evento(repo, { slug, tipo: 'retomado', de: anterior, estagio: p.estagio, motivo: motivo || '', ...(auto ? { auto: true, retomadas_auto: p.retomadas_auto } : {}) });
   return { slug, estado: p.estado, estagio: p.estagio, ...(absorvida ? { base_absorvida: absorvida } : {}) };
 }

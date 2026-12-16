@@ -97,7 +97,7 @@ test('persona, skill aprovar e run.md: gate pela rubrica, sem code-review extra,
   const ler = (...p) => readFileSync(join(PLUGIN, ...p), 'utf8');
   const orq = ler('agents', 'orquestrador.md');
   const apr = ler('skills', 'aprovar', 'SKILL.md');
-  const run = ler('commands', 'run.md');
+  const run = ler('procedimentos', 'run.md');
   for (const [nome, txt] of [['orquestrador', orq], ['aprovar', apr], ['run', run]]) {
     assert.match(txt, /rubrica-revisao\.md/, nome);
     assert.match(txt, /nunca abre demanda nova/i, nome);
