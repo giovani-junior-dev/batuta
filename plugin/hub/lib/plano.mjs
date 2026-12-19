@@ -42,7 +42,8 @@ function itensDaFase(conteudo, erros) {
     const id = at['data-id'] ? normalizarId(at['data-id']) : '';
     const tipo = at['data-tipo'] || '';
     const dono = at['data-dono'] || '';
-    const arquivos = String(at['data-arquivos'] || '').trim().split(/\s+/).filter(Boolean);
+    // Caminhos separados por espaço, quebra de linha, vírgula ou ponto e vírgula, sem vazio nem repetido.
+    const arquivos = [...new Set(String(at['data-arquivos'] || '').split(/[\s,;]+/).filter(Boolean))];
     // E5/T8: tarefa sem teste, com motivo (`data-sem-teste="motivo"`). Marca vazia ou sem valor é recusada.
     const semTeste = String(at['data-sem-teste'] || '').trim();
     if (tipo === 'tarefa' && !semTeste && /\bdata-sem-teste\b/i.test(m[1])) erros.push(`tarefa ${id || '(sem id)'} com data-sem-teste sem motivo`);
@@ -310,9 +311,12 @@ const mesmoDev = (g, dono) => g.dono === '*' || g.dono === dono;
 /** Commit(s) do dono que tocaram os arquivos da tarefa: { hash, arquivos } ou null. */
 function commitDoDono(repo, p, dono, arquivos) {
   const wt = integracaoDe(repo, p.slug);
-  const desde = p.commit_fase || p.commit_inicial || p.base;
+  const arquiteto = dono === 'arquiteto';
+  // Arquiteto: commit do estágio arquitetura (antes do build), buscado desde o início da demanda.
+  const desde = arquiteto ? (p.commit_inicial || p.base) : (p.commit_fase || p.commit_inicial || p.base);
   if (!desde || !arquivos.length) return null;
-  const saida = git(wt, ['--literal-pathspecs', 'log', '--no-merges', '--fixed-strings', `--grep=: ${dono} tentativa`, '--name-only', '--format=%x01%h', `${desde}..HEAD`, '--', ...arquivos], { permitirFalha: true });
+  const busca = arquiteto ? `docs(${p.slug}): ADR e arquitetura` : `: ${dono} tentativa`;
+  const saida = git(wt, ['--literal-pathspecs', 'log', '--no-merges', '--fixed-strings', `--grep=${busca}`, '--name-only', '--format=%x01%h', `${desde}..HEAD`, '--', ...arquivos], { permitirFalha: true });
   if (!saida) return null;
   const blocos = saida.split('\x01').map((b) => b.trim()).filter(Boolean);
   if (!blocos.length) return null;
@@ -358,6 +362,7 @@ export function marcasDoReview(repo, p, { plano, fase = null, resultado, itens =
       if (estaOk(t)) continue;
       const c = commitDoDono(repo, p, t.dono, t.arquivos);
       if (c) marcas.push([t.id, { status: '[x]', por: 'hub', evidencia: `${c.hash} · ${c.arquivos.slice(0, 6).join(', ')} · verify ok`, run, commit: c.hash }]);
+      else anexarJsonl(join(repo, '.agy-sdlc', 'eventos.jsonl'), { slug: p.slug, tipo: 'marca_erro', id: t.id, motivo: `nenhum commit de ${t.dono} tocou ${t.arquivos.join(', ')}: confira data-arquivos no plano` });
     }
   }
   return aplicar(repo, p, marcas);

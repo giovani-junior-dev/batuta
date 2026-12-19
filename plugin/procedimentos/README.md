@@ -14,6 +14,24 @@ Passo a passo de cada comando do agy-sdlc, escrito sem ferramenta de nenhum harn
 | `adopt.md` / `setup.md` | adotar o projeto / preparar a máquina |
 | `estudio.md` / `painel.md` | abrir o Estúdio / o painel |
 
+## Antigravity (só ferramentas MCP)
+
+O orquestrador no Antigravity não tem shell nem escrita direta (persona `sdlc-orquestrador`, `tools: [read_file]`): tudo passa pelo canal MCP `batuta`. Onde o procedimento diz uma coisa, ele faz a outra (a tabela completa `HUB <cmd>` → ferramenta está na persona):
+
+| O procedimento diz | No Antigravity |
+|---|---|
+| `HUB <cmd> ...` | a ferramenta `hub_<cmd>` (`hub_status`, `hub_init`, `hub_stage`, `hub_approve`, `hub_reject`, `hub_retomar`, `hub_entregar`, `hub_despertar`, `hub_alerta`...) |
+| `HUB approve --rubrica specs/<slug>/aprovacao.md` | `escrever_aprovacao`, depois `hub_approve` com `rubrica: true` |
+| `HUB reject --gaps <arquivo>` | `hub_reject` com a lista de gaps no argumento |
+| gravar `intent/<slug>.md`, `SPEC.md`, `tarefas/dev-N.md`, `orientacao.md`, plano | `escrever_intent`, `escrever_spec`, `escrever_tarefa`, `escrever_orientacao`, `escrever_plano` |
+| `git -C W diff --stat <base>...HEAD` e `git diff` | `diff_demanda` (`estatistica: true`, ou `caminho` para um arquivo) |
+| `git log`, eventos, logs de estágio | `log_demanda` |
+| resultado do verify | `ler_verify` |
+| ler um arquivo (`cat`, `Read`) | `read_file` ou `ler_arquivo` |
+| esperar o estágio | `hub_stage` volta na hora; `hub_despertar` e encerre o turno |
+
+`adopt`, `setup`, `estudio` e `painel` mexem na máquina por shell: são do dono (ou de um orquestrador Claude/Codex), não do Antigravity. O que o hub nega pelo canal é definitivo.
+
 ## Convenções (valem em todos)
 
 - `HUB` = `node "<raiz-do-plugin>/hub/agy-hub.mjs"`. `<raiz-do-plugin>` é a pasta `plugin/` do agy-sdlc (no Claude Code, `${CLAUDE_PLUGIN_ROOT}`). Uma linha JSON por saída.

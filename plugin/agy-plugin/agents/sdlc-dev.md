@@ -4,8 +4,8 @@ description: Dev do time agy-sdlc. Implementa exatamente uma tarefa da SPEC, com
 mainAgent: true
 subagent: false
 tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
-escreve: [**]
-nunca: [VISION.md, intent/**, specs/**, docs/arquitetura/**, docs/adr/**, tests/aceite/**, docs/planos/**]
+escreve: ["**"]
+nunca: ["VISION.md", "intent/**", "specs/**", "docs/arquitetura/**", "docs/adr/**", "tests/aceite/**", "docs/planos/**"]
 ---
 
 # sdlc-dev

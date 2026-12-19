@@ -163,6 +163,13 @@ const comandos = {
       team.fundacao = det.andamento || projetoTemCodigo(repo) ? 'avisar' : 'exigir';
       writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify(team, null, 2) + '\n');
     }
+    // W4f (LB10): team.json que já existia sem o bloco `qualidade` (adoção antiga ou à mão) ganha só ele; o resto não é tocado.
+    let qualidadeAcrescentada = false;
+    if (!criados.includes(join('.agy-sdlc', 'team.json')) && team.qualidade === undefined && det.sugestao.qualidade) {
+      team.qualidade = det.sugestao.qualidade;
+      writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify(team, null, 2) + '\n');
+      qualidadeAcrescentada = true;
+    }
     const docs_agentes = prepararDocsAgentes(repo, { local });
     // --ignorar-local: ignora pelo .git/info/exclude (sem mudar nenhum arquivo versionado do projeto).
     const { git: gitCmd } = await import('./lib/git.mjs');
@@ -170,7 +177,7 @@ const comandos = {
     const { acrescentarIgnorados } = await import('./lib/gitignore.mjs');
     const linhas = acrescentarIgnorados(gi, !!flags['ignorar-local']); // só o que falta: adotar de novo não duplica
     confiarProjeto(repo, 'adopt'); // adotar aqui é a decisão do dono: o hook passa a subir o Estúdio sozinho
-    saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, docs_agentes, evidencias: det.evidencias, avisos: det.avisos, lint: det.lint ?? null, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)'].filter(Boolean) });
+    saida({ ok: true, repo, andamento: det.andamento, criados, ja_existiam: pular, ignorados_em: gi, gitignore: linhas, pr_base: team.pr_base, team, docs_agentes, evidencias: det.evidencias, avisos: det.avisos, lint: det.lint ?? null, sugestao_nao_aplicada: criados.includes(join('.agy-sdlc', 'team.json')) ? null : det.sugestao, falta: [!team.verify?.cmd && 'verify.cmd', !team.run?.cmd && 'run.cmd (e2e)', !String(team.qualidade?.cmd ?? '').trim() && 'qualidade.cmd (aceite executável)'].filter(Boolean), ...(qualidadeAcrescentada ? { qualidade_acrescentada: true } : {}) });
   },
 
   async plano() {
@@ -224,7 +231,11 @@ const comandos = {
         arquivos.push(`specs/${slug}/tarefas/${dev}.md`);
       }
       registrarHashDoPlano(repo, slug); // o dono aceitou o conteúdo atual: as marcas seguintes partem dele
-      return saida({ ok: true, slug, hash, arquivos });
+      // W4f (LB10): aviso cedo; quem recusa é o init (antes do build). Mesmo ADW que o init usa: --adw, senão o Tipo: do intent.
+      const intentArq = join(repo, 'intent', `${slug}.md`);
+      const { faltaQualidadeParaAceite } = await import('./lib/aceite.mjs');
+      const avisoConfig = faltaQualidadeParaAceite(plano, flags.adw || adwDoIntent(existsSync(intentArq) ? readFileSync(intentArq, 'utf8') : ''), lerTeam(repo));
+      return saida({ ok: true, slug, hash, arquivos, ...(avisoConfig ? { aviso_config: avisoConfig } : {}) });
     }
     const caminho = caminhoPlano(slug);
     saida({ ok: true, slug, caminho, absoluto: join(repo, ...caminho.split('/')) });
@@ -275,6 +286,10 @@ const comandos = {
       const planoStories = planoDaDemanda(repo, slug);
       const errosStories = planoStories ? errosDeStories({ ...planoStories, tipoDemanda: adw }) : [];
       if (errosStories.length) return saida({ ok: false, slug, erro: `plano sem stories completas (${adw}): ${errosStories.join('; ')}. O produto escreve as stories (plano stories ${slug}) e o plano é gerado de novo` }, 1);
+      // W4f (LB10): plano que depende do aceite executável sem qualidade.cmd é configuração faltando do orquestrador: recusa antes do build.
+      const { faltaQualidadeParaAceite } = await import('./lib/aceite.mjs');
+      const semQualidade = faltaQualidadeParaAceite(planoStories, adw, team);
+      if (semQualidade) { evento(repo, { slug, tipo: 'config_faltando', chave: 'qualidade.cmd', motivo: semQualidade.slice(0, 400) }); return saida({ ok: false, slug, config: true, erro: semQualidade }, 1); }
     }
     // Freios: parada geral, pausa e limites do dia barram demanda nova.
     const barra = barrarInicio(repo, team, 'init');
@@ -541,12 +556,29 @@ const comandos = {
   async status() {
     const repo = repoAdotado();
     registrarJaNaBase(repo);
-    if (pos[0]) return saida({ ok: true, pipeline: lerPipeline(repo, exigirSlug(pos[0])) });
+    const { estagioRodando } = await import('./lib/ausente.mjs');
+    let laco = 'orquestrador';
+    try { laco = lerTeam(repo).laco; } catch { /* team.json ilegível: segue o laço padrão */ }
+    const proximoDe = (p, slug, viva) => {
+      if (p.estado !== 'rodando' || viva) return {};
+      return {
+        proximo: laco === 'hub'
+          ? `nenhum estágio está rodando: o hub inicia o estágio ${p.estagio}`
+          : `nenhum estágio está rodando: o estágio ${p.estagio} só começa com hub_stage (ou HUB stage ${slug})`,
+      };
+    };
+    if (pos[0]) {
+      const slug = exigirSlug(pos[0]);
+      const p = lerPipeline(repo, slug);
+      const viva = estagioRodando(repo, slug);
+      return saida({ ok: true, pipeline: p, estagio_rodando: viva, ...proximoDe(p, slug, viva) });
+    }
     const { readdirSync } = await import('node:fs');
     const dir = join(repo, 'specs');
     const lista = existsSync(dir) ? readdirSync(dir).filter((s) => existsSync(arqPipeline(repo, s))).map((s) => {
       const p = lerPipeline(repo, s);
-      return { slug: s, estado: p.estado, estagio: p.estagio, tentativa_build: p.tentativa_build, atualizado: p.atualizado, motivo: p.motivo || null };
+      const viva = estagioRodando(repo, s);
+      return { slug: s, estado: p.estado, estagio: p.estagio, tentativa_build: p.tentativa_build, atualizado: p.atualizado, motivo: p.motivo || null, estagio_rodando: viva, ...proximoDe(p, s, viva) };
     }) : [];
     saida({ ok: true, repo, branch: branchAtual(repo), demandas: lista });
   },
@@ -731,6 +763,7 @@ const comandos = {
   //   ausente --status                                       mostra o estado
   async ausente() {
     const repo = repoAdotado();
+    if (pos.length) throw new Error(`ausente não aceita argumento posicional ("${pos.join(' ')}"): use ausente --status, ausente --parar --motivo "..." ou ausente para ligar`);
     registrarJaNaBase(repo);
     const atual = lerAusente(repo);
     if (flags.status) return saida({ ok: true, ausente: atual, pendencias: atual ? pendencias(repo, atual) : [] });
@@ -758,6 +791,7 @@ const comandos = {
   //   autonomia --modo plano|manual          grava no team.json
   async autonomia() {
     const repo = repoAdotado();
+    if (pos.length) throw new Error(`autonomia não aceita argumento posicional ("${pos.join(' ')}"): use autonomia --status, autonomia --parar --motivo "..." ou autonomia --modo plano|manual`);
     const arqTeam = join(repo, '.agy-sdlc', 'team.json');
     const team = lerJson(arqTeam);
     if (flags.modo) {
@@ -779,6 +813,7 @@ const comandos = {
   // Volta do dono: desliga o modo ausente e devolve o resumo do que aconteceu desde então.
   async presente() {
     const repo = repoAdotado();
+    if (pos.length) throw new Error(`presente não aceita argumento posicional ("${pos.join(' ')}"): use presente, sem argumentos`);
     const a = lerAusente(repo);
     if (!a) return saida({ ok: true, aviso: 'o modo ausente não estava ligado', eventos: [] });
     apagarAusente(repo);

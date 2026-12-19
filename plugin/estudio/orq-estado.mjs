@@ -7,16 +7,17 @@ const RASCUNHO_MS = 30 * 60000; // texto começado e não enviado
 const SAIDA_MS = 60000; // o Claude trabalhando redesenha a tela o tempo todo; sem saída há 1 min, "esc to interrupt" é resto
 
 // Respostas automáticas do terminal: OSC e DCS, foco, mouse, atributos, estado, posição do cursor, tamanho da janela.
-const RESPOSTA = /\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[(?:[IO]|M[\s\S]{3}|<[\d;]*[Mm]|[?>=][\d;$]*[A-Za-z]|\d+;\d+R|[\d;]+[nt])/g;
+const RESPOSTA = /\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[(?:[IO]|M[\s\S]{3}|<[\d;]*[Mm]|[?>=][\d;$]*[A-Za-z]|\d+;\d+\$y|\d+;\d+R|[\d;]+[nt])/g;
 /** Sobrou algo além de resposta do terminal? Então é o dono digitando. */
 export const ehTecla = (d) => d.replace(RESPOSTA, '') !== '';
 
 /** Evidência de que a tela do Claude abriu (caixa de digitação ou a linha de modo), no que saiu desde o início. */
+// Antigravity: a caixa é a linha `>` entre duas réguas e o rodapé traz `? for shortcuts` quando está parado (`esc to cancel` e `Generating` quando trabalha).
 export const tuiPronta = (saida) => /❯|›|bypass permissions on|\? for shortcuts|OpenAI Codex|Ask Codex/.test(saida);
 
 /** O texto colado continua na caixa, esperando o Enter? Colagem longa aparece recolhida em "[Pasted text ...]". */
 export function naCaixa(tela, inicio) {
-  const i = Math.max(tela.lastIndexOf('❯'), tela.lastIndexOf('›')); // Claude Code (❯) e Codex (›)
+  const i = Math.max(tela.lastIndexOf('❯'), tela.lastIndexOf('›'), tela.lastIndexOf('\n>')); // Claude Code (❯), Codex (›) e Antigravity (> no começo da linha)
   if (i < 0) return false;
   const caixa = tela.slice(i);
   return !/esc to interrupt/i.test(caixa) && (caixa.replace(/\s+/g, '').includes(inicio) || /\[Pasted text/i.test(caixa));
@@ -25,7 +26,27 @@ export function naCaixa(tela, inicio) {
 /** Há um menu de escolha aberto na tela? (o Enter de uma mensagem automática escolheria pelo dono) */
 // Na TUI do Codex os espaços podem sair como movimento do cursor: o texto sem espaços também vale.
 const PERGUNTA_COMPACTA = /trustthisfolder\?|trustandcontinue|folderaccess|hooksneedreview|allowcommand\?|wouldyouliketo(?:run|make)|backtoagentcommandcenter|couldn'tsetupyoursandbox|usecodexwithnon-adminsandbox|trysettingupadminsandbox|enterselect·?escback/i;
-export const perguntaNaTela = (tela) => PERGUNTA_COMPACTA.test(String(tela).slice(-1500).replace(/\s+/g, '')) || /Enter to (?:select|confirm|continue)|Esc to cancel|❯\s*\d+\.\s|›\s*\d+\.\s|Allow command\?|Would you like to (?:run|make)|Hooks need review|Trust this folder\?|enter select · esc back|Couldn't set up your sandbox/i.test(String(tela).slice(-1500));
+// Antigravity: o rodapé de trabalho tem `esc to cancel`, que NÃO é pergunta; as dele são a permissão de ferramenta e de arquivo.
+const PERGUNTA_AGY = /Allow (?:calling this tool|access to this file)\?|Do you want to (?:proceed|allow)|Trust this folder\?|Always allow/i;
+export const perguntaNaTela = (tela, harness = null) => harness === 'agy' ? PERGUNTA_AGY.test(String(tela).slice(-1500)) : PERGUNTA_COMPACTA.test(String(tela).slice(-1500).replace(/\s+/g, '')) || /Enter to (?:select|confirm|continue)|Esc to cancel|❯\s*\d+\.\s|›\s*\d+\.\s|Allow command\?|Would you like to (?:run|make)|Hooks need review|Trust this folder\?|enter select · esc back|Couldn't set up your sandbox/i.test(String(tela).slice(-1500));
+
+// Login do Codex vencido/sem sessão: a tela de login inteira do CLI ou o erro de refresh token com o pedido de logar de
+// novo. Frases soltas não bastam (uma conversa comum pode citá-las). A TUI redesenha com cursor: vale sem espaços. Só no
+// Codex. Login feito na própria TUI redesenha a tela pronta depois: a tela pronta depois da última frase de login vence,
+// mas o erro de token no histórico continua valendo com a tela pronta embaixo.
+export const loginNaTela = (tela, harness = null) => {
+  if (harness !== 'codex') return false;
+  const s = String(tela).replace(/\s+/g, '').toLowerCase().slice(-1500);
+  const tem = (x) => s.includes(x);
+  const erro = tem('accesstokencouldnotberefreshed') && tem('logoutandsigninagain');
+  if (erro) return true;
+  const telaLogin = tem('signinwithchatgpt') && tem('signinwithdevicecode')
+    && (tem('choosehowyouwanttousecodex') || tem('pressentertocontinue'));
+  if (!telaLogin) return false;
+  const marcadores = ['signinwithchatgpt', 'signinwithdevicecode', 'signinanotherway', 'choosehowyouwanttousecodex', 'pressentertocontinue'];
+  const ultimoLogin = Math.max(...marcadores.map((m) => s.lastIndexOf(m)));
+  return s.lastIndexOf('askcodextodoanything') < ultimoLogin;
+};
 
 /** O Claude está rodando no terminal, ou só sobrou o shell? `cmdline` do processo do terminal (Linux) decide; senão, o prompt na tela. */
 export function claudeNoTerminal({ cmdline = null, tela = '' }) {
@@ -81,12 +102,13 @@ export function criarOrqEstado({ orq, ocupado, lerReg, gravarReg, relogio = Date
       else if (c === '\x15' || c === '\x1b') linha = '';
       else linha = (linha + c).slice(-200);
     }
-    rascunho = !/[\r\n\x03\x15]$/.test(d) && d !== '\x1b';
+    // O rascunho olha o texto sem as respostas automáticas: Enter seguido de foco não deixa rascunho preso.
+    rascunho = !/[\r\n\x03\x15]$/.test(s) && s !== '\x1b';
   };
   const r = {
     vivo,
     /** Pode colar e dar Enter? Claude vivo, tela dele já aberta e nenhuma pergunta nela. */
-    pronto: () => vivo() && viuTui() && !perguntaNaTela(orq.tela(3000)),
+    pronto: () => vivo() && viuTui() && !perguntaNaTela(orq.tela(3000), orq.harness),
     digitando: () => orq.vivo && (relogio() - ultimaTecla < DIGITANDO_MS || (rascunho && relogio() - ultimaTecla < RASCUNHO_MS)),
     /** Uma amostra do terminal (a cada 5 s): última vez trabalhando, e quem fechou o Claude. */
     amostrar() {
@@ -105,7 +127,7 @@ export function criarOrqEstado({ orq, ocupado, lerReg, gravarReg, relogio = Date
       const v = vivoAntes;
       const desde = Math.max(mudouEm, ultimaOcupada, v ? Date.parse(orq.inicio) || 0 : 0);
       return {
-        vivo: v, ocupado: trabalhando(), pergunta: v && perguntaNaTela(orq.tela(3000)), digitando: r.digitando(),
+        vivo: v, ocupado: trabalhando(), pergunta: v && perguntaNaTela(orq.tela(3000), orq.harness), digitando: r.digitando(),
         paradoHaMin: Math.max(0, relogio() - desde) / 60000, paradoPeloDono: v ? null : (lerReg().paradoPeloDono || null),
       };
     },

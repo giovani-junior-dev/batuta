@@ -66,7 +66,7 @@ export function decidirHook(entrada, ctx) {
   const p = pedidoDoHook(entrada);
   if (p.interna) return { decisao: 'permitir', regra: 'ferramenta-interna', ferramenta: p.nome, alvo: '' };
   const d = decidir(p.req, { ...ctx, cwd: ctx.cwd || entrada?.cwd });
-  return { decisao: d.decisao, regra: d.regra, ferramenta: String(entrada?.tool_name || d.ferramenta), alvo: d.alvo };
+  return { decisao: d.decisao, regra: d.regra, ferramenta: String(entrada?.tool_name || d.ferramenta), alvo: d.alvo, ...(d.motivo ? { motivo: d.motivo } : {}) };
 }
 
 /** Saída do hook para a decisão: JSON no stdout (os dois harnesses leem hookSpecificOutput). O Codex só precisa da negação. */

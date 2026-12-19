@@ -7,18 +7,20 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, st
 import { dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lerJson } from '../hub/lib/util.mjs';
-import { comSandboxWindows, prepararCodexHome } from '../hub/lib/adaptadores.mjs';
+import { comSandboxWindows, ligarAuth, prepararCodexHome } from '../hub/lib/adaptadores.mjs';
 import { ajustarEsforco, normalizarModelos } from '../hub/lib/motores.mjs';
 import { NIVEIS_HARNESS, binDoHarness, prepararHarness, raizTui, toml } from '../hub/lib/harness-tui.mjs';
 import { raizWorktrees } from '../hub/lib/worktrees.mjs';
+import { sondarSandboxCodex } from '../hub/lib/sandbox-codex.mjs';
 import { MOTORES_ORQ_SUPORTADOS, NOME_HARNESS, configOrq } from './orq-config.mjs';
+import { comandoOrquestradorAgy, conversaAgyOrqExiste } from '../hub/lib/orquestrador-agy.mjs';
 
 const PLUGIN = fileURLToPath(new URL('..', import.meta.url));
 const hash16 = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 16);
 
 /** Pasta do run do orquestrador (fora do projeto: eventos da ponte e config do harness). */
 export const runDoOrq = (repo) => join(raizTui(), `orquestrador-${hash16(repo)}`);
-/** CODEX_HOME só do orquestrador (login copiado do time, AGENTS.md, skills do plugin e config.toml com o canal MCP). */
+/** CODEX_HOME só do orquestrador (auth.json ligado ao real do time, AGENTS.md, skills do plugin e config.toml com o canal MCP). */
 export const homeCodexOrq = (repo) => join(dirname(raizTui()), 'codex-orquestrador', hash16(repo));
 
 /**
@@ -43,7 +45,17 @@ const chaveLiteral = (k) => (k.includes("'") ? JSON.stringify(k) : `'${k}'`);
  * `cmd.exe` voltam EPERM (medido no Codex 0.178), e o hub inteiro depende de git. Lá o orquestrador usa danger-full-access e a
  * contenção é a ponte de hooks (a política do papel orquestrador em todo PreToolUse), que não depende da sandbox.
  */
-export const sandboxDoOrq = (plataforma = process.platform) => (plataforma === 'win32' ? 'danger-full-access' : 'workspace-write');
+export const sandboxDoOrq = (plataforma = process.platform, sondaLinux = null) => (plataforma === 'win32' || (plataforma === 'linux' && sondaLinux?.ok === false) ? 'danger-full-access' : 'workspace-write');
+
+/**
+ * Linux (W9b): o Codex isola com bubblewrap (namespace sem privilégio) e o Ubuntu 24.04 o bloqueia por padrão
+ * (kernel.apparmor_restrict_unprivileged_userns=1): em workspace-write o orquestrador nem lê o repositório. A sondagem (sandbox-codex.mjs,
+ * com cache por versão e kernel) diz se a sandbox funciona; se não, o mesmo caminho do Windows: danger-full-access com a ponte como trava.
+ */
+export function avisoSemSandbox(plataforma, sonda) {
+  if (plataforma === 'win32') return 'Codex sem sandbox do sistema (a do Windows sem administrador não deixa o comando criar processo, e o hub depende de git): a trava é a política do hub.';
+  return `Codex sem sandbox do sistema (${sonda?.motivo || 'o bubblewrap não abre o namespace'}): a trava é a política do hub. O doctor mostra o perfil AppArmor que o dono pode aplicar para ter a sandbox.`;
+}
 
 /**
  * Code mode do Codex desligado: com ele o modelo roda JS (`tools.exec_command({cmd})`) numa ferramenta `exec` que o PreToolUse não vê,
@@ -99,6 +111,8 @@ function tomlDosMcps(arquivos) {
       if (def.command) out.push(`command = ${toml(def.command)}`);
       if (def.args?.length) out.push(`args = ${toml(def.args)}`);
       if (def.env && Object.keys(def.env).length) out.push(`env = ${toml(def.env)}`);
+      // Aprovação das ferramentas MCP do servidor: em workspace-write o approval_policy=never do Codex recusa ferramenta sem readOnlyHint.
+      out.push('default_tools_approval_mode = "approve"');
       out.push('');
     }
   }
@@ -106,7 +120,7 @@ function tomlDosMcps(arquivos) {
 }
 
 /**
- * Prepara o CODEX_HOME do orquestrador: login do time, AGENTS.md (persona + regras do plugin, no lugar dos hooks de sessão
+ * Prepara o CODEX_HOME do orquestrador: auth.json ligado ao caminho real do time, AGENTS.md (persona + regras do plugin, no lugar dos hooks de sessão
  * do Claude), skills do plugin (aprovar, planejar-spec...) e o config.toml com os servidores MCP. Devolve a pasta.
  */
 export function prepararHomeCodexOrq({ repo, mcpArquivos = [], plataforma = process.platform, pluginDir = PLUGIN, hub = join(PLUGIN, 'hub', 'agy-hub.mjs') }) {
@@ -116,7 +130,7 @@ export function prepararHomeCodexOrq({ repo, mcpArquivos = [], plataforma = proc
   const origem = join(time.pasta, 'auth.json');
   const destino = join(pasta, 'auth.json');
   try {
-    if (existsSync(origem) && (!existsSync(destino) || statSync(origem).mtimeMs > statSync(destino).mtimeMs)) writeFileSync(destino, readFileSync(origem), { mode: 0o600 });
+    if (existsSync(origem)) ligarAuth(origem, destino); // caminho real do time: sem link apontando para link
   } catch { /* sem login do time: o Codex pede no terminal */ }
   let persona = ''; let regras = '';
   try { persona = semFrontmatter(readFileSync(join(pluginDir, 'agents', 'orquestrador.md'), 'utf8')); } catch { /* sem persona */ }
@@ -159,22 +173,50 @@ export function prepararHomeCodexOrq({ repo, mcpArquivos = [], plataforma = proc
 }
 
 /**
+ * Antigravity como orquestrador (E6-7): TUI do agy num HOME próprio, só com o canal MCP do orquestrador (sem shell e sem escrita
+ * direta: a trava é a lista `tools:` da persona sdlc-orquestrador). Não há ponte de hooks no agy: a política por chamada não vale
+ * aqui, só o canal. A conversa retoma por --conversation <id> (o id nasce com a sessão e o Estúdio o guarda em orquestrador.json).
+ */
+function montarComandoOrqAgy(o) {
+  const { repo, reg = {}, nova = false, nomeProj = 'projeto', pluginDir = PLUGIN, c, tokenCanal = '', home = process.env.HOME || process.env.USERPROFILE || '' } = o;
+  if (!tokenCanal) return { ok: false, codigo: 'canal', erro: 'o Antigravity como orquestrador precisa do canal MCP do Estúdio (token do orquestrador não emitido)' };
+  const harnessAntes = reg.sessionId || reg.harness ? (reg.harness || 'claude') : null;
+  const trocou = !!harnessAntes && harnessAntes !== 'agy' && !!reg.sessionId;
+  const existe = o.conversaAgyExiste || ((id) => conversaAgyOrqExiste(repo, id));
+  const retomar = !nova && !trocou && !!reg.sessionId && existe(reg.sessionId);
+  const aviso = trocou ? `o orquestrador agora é ${NOME_HARNESS.agy} (era ${NOME_HARNESS[harnessAntes] || harnessAntes}): a conversa anterior não segue, esta é nova`
+    : (!nova && reg.sessionId && reg.harness === 'agy' && !retomar ? 'a conversa anterior do Antigravity não existe mais: esta é nova' : null);
+  const r = comandoOrquestradorAgy({ repo, token: tokenCanal, modelo: c.modelo || null, esforco: c.esforco || null, homeReal: home, pluginDir, bin: o.agyBin, retomar: retomar ? reg.sessionId : null });
+  if (!r.ok) return r;
+  const nome = `orquestrador-${nomeProj}`;
+  return {
+    ok: true, motor: 'agy', cmd: r.cmd, args: r.args, env: r.env, retomar, sessionId: retomar ? reg.sessionId : null, aviso, rotulo: `${NOME_HARNESS.agy}${c.modelo ? ` · ${c.modelo}` : ''}`,
+    eventos: null, cfg: null, codexHome: null, homeAgy: r.home,
+    reg: { harness: 'agy', sessionId: retomar ? reg.sessionId : null, nome, ...(retomar ? {} : { criada: new Date().toISOString() }), ...(reg.sessionId && !retomar ? { anterior: reg.sessionId } : {}) },
+  };
+}
+
+/**
  * Comando de abertura do orquestrador.
  * @param {object} o { repo, team, reg (orquestrador.json), nova, nomeProj, pluginInstalado, pluginDir, mcpArquivos (configs MCP: canal e navegador),
- *   modeloPadrao (Claude sem modelo no painel), semModelo (perfil de outro provedor), home (do usuário), aviso (texto) }
+ *   modeloPadrao (Claude sem modelo no painel), semModelo (perfil de outro provedor), home (do usuário), aviso (texto),
+ *   sondaSandbox ({ ok, motivo }: o resultado da sondagem da sandbox do Codex no Linux; sem ele, sondarSandboxCodex) }
  * @returns {{ ok:false, codigo, erro } | { ok:true, motor, cmd, args, env, rotulo, retomar, sessionId, reg, aviso, eventos, cfg }}
  */
 export function montarComandoOrq(o) {
   const { repo, team = {}, reg = {}, nova = false, nomeProj = 'projeto', pluginInstalado = true, pluginDir = PLUGIN, mcpArquivos = [], home = process.env.HOME || process.env.USERPROFILE || '', plataforma = process.platform } = o;
   const c = configOrq(team);
-  if (c.motor === 'agy') return { ok: false, codigo: 'agy', erro: 'o Antigravity ainda não é suportado como orquestrador (E6-7): escolha Claude Code ou Codex no painel Time' };
-  if (!MOTORES_ORQ_SUPORTADOS.includes(c.motor)) return { ok: false, codigo: 'motor', erro: `o motor ${c.motor} não pode ser o orquestrador: escolha Claude Code ou Codex no painel Time` };
+  if (!MOTORES_ORQ_SUPORTADOS.includes(c.motor)) return { ok: false, codigo: 'motor', erro: `o motor ${c.motor} não pode ser o orquestrador: escolha Claude Code, Codex ou Antigravity no painel Time` };
   const motor = c.motor;
+  if (motor === 'agy') return montarComandoOrqAgy({ ...o, c });
   // Harness mudou desde a última sessão: a conversa é nova (o id de um harness não vale no outro), com aviso.
   const harnessAntes = reg.sessionId ? (reg.harness || 'claude') : null;
   const trocou = !!harnessAntes && harnessAntes !== motor;
   const aviso = trocou ? `o orquestrador agora é ${NOME_HARNESS[motor]} (era ${NOME_HARNESS[harnessAntes] || harnessAntes}): a conversa anterior não segue, esta é nova` : null;
   const codexHome = motor === 'codex' ? homeCodexOrq(repo) : null;
+  const sonda = motor === 'codex' && plataforma === 'linux' ? (o.sondaSandbox ?? sondarSandboxCodex({ plataforma })) : null;
+  const sandbox = motor === 'codex' ? sandboxDoOrq(plataforma, sonda) : null;
+  const semSandbox = sandbox === 'danger-full-access';
   const sessaoExiste = (id) => (motor === 'claude' ? (o.sessaoClaudeExiste || ((x) => sessaoClaudeExiste(x, home)))(id) : (o.sessaoCodexExiste || ((x) => sessaoCodexExiste(codexHome, x)))(id));
   const retomar = !nova && !trocou && !!reg.sessionId && sessaoExiste(reg.sessionId);
   const sessionId = motor === 'claude' ? (retomar ? reg.sessionId : randomUUID()) : (retomar ? reg.sessionId : null);
@@ -197,16 +239,18 @@ export function montarComandoOrq(o) {
   } else {
     prepararHomeCodexOrq({ repo, mcpArquivos, pluginDir, plataforma });
     // Abrir o Estúdio é a confiança do dono no projeto: a pasta entra como trusted, sem a tela "Trust this folder?" que travava a conversa.
-    h = prepararHarness({ motor, ptyId: 'orq', runDir, cwd: repo, papel: 'orquestrador', permissoes, mcps: [], modelo, esforco, nome, semMcp: true, confianca: 'trusted', plataforma, projetos: chavesDeProjeto(repo, plataforma), excluirTmp: true, sandbox: sandboxDoOrq(plataforma), argsExtra: SEM_CODE_MODE });
+    h = prepararHarness({ motor, ptyId: 'orq', runDir, cwd: repo, papel: 'orquestrador', permissoes, mcps: [], modelo, esforco, nome, semMcp: true, confianca: 'trusted', plataforma, projetos: chavesDeProjeto(repo, plataforma), excluirTmp: true, sandbox, argsExtra: SEM_CODE_MODE });
   }
   const [exe, ...pre] = binDoHarness(motor);
   // Codex: a pasta temporária do orquestrador fica dentro do run (já gravável) e a do sistema fica de fora da sandbox (ver excluirTmp).
   const tmp = join(runDir, 'tmp');
-  if (codexHome) mkdirSync(tmp, { recursive: true });
-  const env = { BATUTA_PONTE: h.env.BATUTA_PONTE, ...(codexHome ? { CODEX_HOME: codexHome, TEMP: tmp, TMP: tmp, TMPDIR: tmp } : {}) }; // npm_config_yes é dos agentes: o orquestrador do dono não herda
+  const npmCache = join(runDir, 'npm-cache');
+  if (codexHome) { mkdirSync(tmp, { recursive: true }); mkdirSync(npmCache, { recursive: true }); }
+  const env = { BATUTA_PONTE: h.env.BATUTA_PONTE, ...(codexHome ? { CODEX_HOME: codexHome, TEMP: tmp, TMP: tmp, TMPDIR: tmp, npm_config_cache: npmCache } : {}) }; // npm_config_yes é dos agentes: o orquestrador do dono não herda
   return {
     ok: true, motor, cmd: exe, args: [...pre, ...h.args(retomar, sessionId)], env, retomar, sessionId, aviso,
-    rotulo: `${NOME_HARNESS[motor]}${modelo ? ` · ${modelo}` : ''}`, eventos: h.eventos, cfg: h.cfg, codexHome,
+    rotulo: `${NOME_HARNESS[motor]}${modelo ? ` · ${modelo}` : ''}${semSandbox ? ' · sem sandbox (política do hub)' : ''}`, eventos: h.eventos, cfg: h.cfg, codexHome,
+    sandbox, semSandbox, avisoSandbox: semSandbox ? avisoSemSandbox(plataforma, sonda) : null,
     // O que o Estúdio grava em orquestrador.json (id da conversa e o harness dela).
     reg: { harness: motor, ...(sessionId ? { sessionId } : { sessionId: null }), nome, ...(retomar ? {} : { criada: new Date().toISOString() }), ...(reg.sessionId && !retomar ? { anterior: reg.sessionId } : {}) },
   };

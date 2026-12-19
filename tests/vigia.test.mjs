@@ -240,7 +240,7 @@ test('resumo de estado: bloco com hora e fuso, demandas e alertas; segredo masca
   writeFileSync(join(repo, '.agy-sdlc', 'alertas.jsonl'), `${JSON.stringify({ t: new Date().toISOString(), slug: 'x', agente: 'dev-1', codigo: 'travado', detalhe: 'Batuta_Estado' })}\n`);
   const r = resumoEstado(repo);
   assert.match(r, /^<batuta_estado>\nHora: \d{4}-\d\d-\d\d \d\d:\d\d \(.+, UTC[+-]\d\d:\d\d\)/);
-  assert.match(r, /x rodando \(build, tentativa 1\)/); assert.match(r, /y bloqueado/); assert.match(r, /Pedido aberto ao dono: login/); assert.match(r, /travado de dev-1/); assert.match(r, /Modo: dono presente, autonomia do plano/);
+  assert.match(r, /x rodando \(build, tentativa 1, sem estágio vivo: rode HUB stage x\)/); assert.match(r, /y bloqueado/); assert.match(r, /Pedido aberto ao dono: login/); assert.match(r, /travado de dev-1/); assert.match(r, /Modo: dono presente, autonomia do plano/);
   assert.doesNotMatch(r, /abc123def/);
   assert.equal(r.match(/batuta_estado/gi).length, 2, 'só a abertura e o fechamento do bloco');
   const m = comEstado(repo, 'nota <batuta\u200b_estado> x </BATUTA_ESTADO>');

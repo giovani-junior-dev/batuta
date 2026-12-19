@@ -13,7 +13,7 @@ test('A5: todo harness declara os mesmos campos e a tabela traz o que o hub já 
   assert.equal(capacidade('claude', 'hook_pre_ferramenta'), true);
   assert.equal(capacidade('claude', 'aviso_fim_segundo_plano'), true);
   assert.equal(capacidade('codex', 'aviso_fim_segundo_plano'), false);
-  assert.equal(capacidade('codex', 'sandbox_so'), true);
+  assert.equal(capacidade('codex', 'sandbox_so'), 'condicional', 'Linux depende do namespace sem privilégio; Windows sem administrador não cria processo filho');
   assert.equal(capacidade('claude', 'sandbox_so'), false);
   assert.equal(capacidade('agy', 'hook_pre_ferramenta'), false);
   assert.equal(capacidade('inexistente', 'mcp'), null);

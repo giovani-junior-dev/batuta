@@ -3,6 +3,7 @@
 
 import { textoDeTestePesado } from './teste-pesado.mjs';
 import { limiteDoPapel } from './limite-papel.mjs';
+import { mascarar } from './mascarar.mjs';
 
 const MOTIVOS = [
   [/^teste-pesado-trava-ocupada/, 'um verify do hub tem a trava de CPU desta máquina'],
@@ -42,12 +43,15 @@ export function permitidoDoPapel(ctx) {
 
 /** Texto para o agente. extra.resultado: caminho do resultado do run. */
 export function explicarNegacao(d, ctx, extra = {}) {
-  if (d.regra === 'teste-pesado-trava-ocupada') return `Negado pela política do hub: regra "${d.regra}"; pedido: ${String(d.alvo || '').replace(/\s+/g, ' ').slice(0, 160)}. ${textoDeTestePesado()}`;
-  const motivo = (MOTIVOS.find(([re]) => re.test(d.regra)) || [])[1] || 'a política do hub não libera esta ação para o papel';
+  if (d.regra === 'teste-pesado-trava-ocupada') return mascarar(`Negado pela política do hub: regra "${d.regra}"; pedido: ${String(d.alvo || '').replace(/\s+/g, ' ').slice(0, 160)}. ${textoDeTestePesado()}`);
+  const generico = (MOTIVOS.find(([re]) => re.test(d.regra)) || [])[1] || 'a política do hub não libera esta ação para o papel';
+  // O motivo específico da regra (ex.: shellDoOrquestrador) vem primeiro; o texto genérico pode continuar depois.
+  const especifico = d.motivo ? String(d.motivo).replace(/\s+/g, ' ').trim() : '';
+  const motivo = especifico ? `${especifico} ${generico}` : generico;
   const alvo = String(d.alvo || d.ferramenta || '').replace(/\s+/g, ' ').slice(0, 160);
   const permitido = permitidoDoPapel(ctx);
   const resultado = extra.resultado ? `Grave o resultado em ${extra.resultado} (ferramenta entregar_resultado ou o arquivo).` : 'Entregue o resultado pela ferramenta entregar_resultado.';
-  return `Negado pela política do hub: regra "${d.regra}" (${motivo})${alvo ? `; pedido: ${alvo}` : ''}. ${permitido.length ? `Permitido para ${ctx?.papel || 'o papel'}: ${permitido.join('; ')}.` : ''} Não tente contornar: siga por um caminho permitido e, se não houver nenhum, reporte o bloqueio com esta regra. ${resultado}`.replace(/\s+/g, ' ').trim();
+  return mascarar(`Negado pela política do hub: regra "${d.regra}" (${motivo})${alvo ? `; pedido: ${alvo}` : ''}. ${permitido.length ? `Permitido para ${ctx?.papel || 'o papel'}: ${permitido.join('; ')}.` : ''} Não tente contornar: siga por um caminho permitido e, se não houver nenhum, reporte o bloqueio com esta regra. ${resultado}`.replace(/\s+/g, ' ').trim());
 }
 
 /** Uma explicação por regra por execução: devolve o texto na primeira vez, null nas seguintes. */

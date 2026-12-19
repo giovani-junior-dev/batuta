@@ -7,7 +7,8 @@ import { motivoDeNegar } from './gerente-escrita.mjs';
 import { regraDeTestePesado } from './teste-pesado.mjs';
 import { casaLiteral, casaSemAspas, indirecaoDeAgente } from './shell-literal.mjs';
 import { DESTINO_NULO, SEPARADOR, lexar } from './shell-lexar.mjs';
-import { violaLimite } from './limite-papel.mjs';
+import { violaLimite, ehNomeDoResultadoDoRun, ehResultadoDoProprioRun, temTravessia } from './limite-papel.mjs';
+import { analisarNomeDiretoAgy, nomeDiretoDoPedido, ehCanalBatutaDireto } from './nome-mcp.mjs';
 import { escritaDoOrquestrador, shellDoOrquestrador } from './politica-orq.mjs';
 import { raizAdotada } from '../../hooks/comum.mjs';
 
@@ -35,15 +36,19 @@ const NEGAR_COMANDO = [
   /\b(ssh|scp|sftp)\s/i,
 ];
 
-// Caminho relativo (o OpenCode manda rawInput.filePath relativo à pasta da sessão) resolve contra `cwd`, a pasta de
-// trabalho do agente; sem ela fica como veio. Absoluto não muda. Repetidos (mesmo arquivo em locations e rawInput) saem.
-function caminhos(tc, cwd) {
+const CHAVES_CAMINHO = ['Path', 'path', 'TargetFile', 'AbsolutePath', 'File', 'file_path', 'filePath', 'filepath', 'parentDir', 'DirectoryPath', 'SearchPath'];
+function caminhosCrus(tc) {
   const out = [];
   for (const l of tc.locations || []) if (l?.path) out.push(l.path);
   const a = tc.rawInput || tc.args || {};
-  for (const k of ['Path', 'path', 'TargetFile', 'AbsolutePath', 'File', 'file_path', 'filePath', 'filepath', 'parentDir', 'DirectoryPath', 'SearchPath']) {
-    if (typeof a[k] === 'string') out.push(a[k]);
-  }
+  for (const k of CHAVES_CAMINHO) if (typeof a[k] === 'string') out.push(a[k]);
+  return out;
+}
+
+// Caminho relativo (o OpenCode manda rawInput.filePath relativo à pasta da sessão) resolve contra `cwd`, a pasta de
+// trabalho do agente; sem ela fica como veio. Absoluto não muda. Repetidos (mesmo arquivo em locations e rawInput) saem.
+function caminhos(tc, cwd) {
+  const out = caminhosCrus(tc);
   const absoluto = (p) => isAbsolute(p) || /^[a-zA-Z]:[\\/]/.test(p);
   const vistos = new Map();
   for (const p of out) {
@@ -52,6 +57,13 @@ function caminhos(tc, cwd) {
     if (!vistos.has(k)) vistos.set(k, r);
   }
   return [...vistos.values()];
+}
+
+/** A escrita é exatamente o `resultado.json` do próprio run (sem `..` no pedido)? */
+function ehResultadoProprio(ctx, ps, crus) {
+  if (!ctx?.runDir || !ps?.length) return false;
+  const travessia = crus.some(temTravessia);
+  return ps.every((p) => ehResultadoDoProprioRun(p, ctx.runDir, { travessia }));
 }
 
 // Arquivos com segredo que nenhum papel lê: token do Estúdio e do portal, chave dos avisos, senha do servidor do OpenCode.
@@ -202,6 +214,10 @@ function comando(tc) {
 // Ferramentas do Claude Code e do Codex sem efeito em arquivo nem processo que o orquestrador usa (além de leitura, shell, escrita e MCP, tratados à parte).
 const FERRAMENTA_CONHECIDA_ORQ = /^(Skill|SlashCommand|AskUserQuestion|Cron(Create|Delete|List)|ScheduleWakeup|Monitor|PushNotification|EnterWorktree|ExitWorktree|Task(Create|Get|List|Update|Output|Stop)?|SendMessage|ListAgents|TodoWrite|WebSearch|WebFetch|search_web|write_stdin|view_image|ToolSearch|NotebookRead|ListMcpResources|ReadMcpResource|Read|Glob|Grep|LS)$/i;
 const CANAL_BATUTA = /^(?:mcp__)?(?:batuta(?:__|[_/:.]))?(entregar_resultado|reportar_bloqueio|remover_arquivos|reportar_reproducao)$/i;
+// O título sozinho em nome direto do agy só vale fora de escrita/shell; `name` com prefixo mcp_/mcp: segue o caminho MCP de sempre.
+const ESCRITA_OU_SHELL = new Set(['edit', 'move', 'delete', 'execute']);
+const textoDoPedidoDireto = (nome, titulo) => (analisarNomeDiretoAgy(nome) ? nome : titulo);
+const podeExcecaoResultado = (kind, nome) => !(kind === 'move' || kind === 'delete' || FERRAMENTA_DE_PASTA.test(nome)) && (!nome || /write|edit|create|replace|patch/i.test(nome));
 
 /**
  * W7: o papel orquestrador tem a MESMA política dos hooks do Claude (guard-orquestrador e guard-bash), em qualquer harness. Não
@@ -211,21 +227,25 @@ const CANAL_BATUTA = /^(?:mcp__)?(?:batuta(?:__|[_/:.]))?(entregar_resultado|rep
 function decidirOrquestrador(req, ctx, { tc, nome, titulo, kind, ps }) {
   const cwd = typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : null;
   const raiz = ctx.raiz || (cwd ? raizAdotada(cwd) : null);
-  const saida = (decisao, regra, alvo) => {
+  const saida = (decisao, regra, alvo, motivo = null) => {
     const opts = req.options || [];
     const quer = decisao === 'permitir' ? /allow_once/ : /reject_once/;
     const opt = opts.find((o) => quer.test(o.kind || '')) || opts.find((o) => (decisao === 'permitir' ? /allow/ : /reject|deny/).test(`${o.kind} ${o.optionId}`));
-    return { decisao, regra, ferramenta: nome || titulo || kind, alvo, optionId: opt?.optionId ?? null };
+    return { decisao, regra, ferramenta: nome || titulo || kind, alvo, optionId: opt?.optionId ?? null, ...(motivo ? { motivo } : {}) };
   };
+  const pedidoDireto = nomeDiretoDoPedido(nome, titulo);
+  if (pedidoDireto.conflito) return saida('negar', 'mcp-nome-conflitante', nome || titulo);
+  const direto = pedidoDireto.nome;
   if (CANAL_BATUTA.test(titulo.replace(/^MCP Tool\s*/i, '')) || CANAL_BATUTA.test(nome)) return saida('permitir', 'canal-batuta', nome);
+  if (direto && !ESCRITA_OU_SHELL.has(kind) && ehCanalBatutaDireto(textoDoPedidoDireto(nome, titulo))) return saida('permitir', 'canal-batuta', nome);
   if (ps.some((p) => SEGREDO.test(p))) return saida('negar', 'arquivo-com-segredo', ps.join(', '));
   if (kind === 'execute' || /run_command|execute|shell/i.test(nome)) {
     const cmd = comando(tc);
     const motivo = !cmd.trim() ? 'comando ilegível' : !raiz ? null : shellDoOrquestrador({ cmd, raiz, cwd: cwd || raiz, sempre: true });
-    return saida(motivo ? 'negar' : 'permitir', motivo ? 'orquestrador-shell' : 'orquestrador-liberado', cmd.slice(0, 300));
+    return saida(motivo ? 'negar' : 'permitir', motivo ? 'orquestrador-shell' : 'orquestrador-liberado', cmd.slice(0, 300), motivo);
   }
   // Ferramenta de servidor MCP (o canal batuta confere cada caminho no hub; o navegador): vale o que o config do orquestrador liberou.
-  if (/^MCP Tool\b/i.test(titulo) || /^mcp[_:]/i.test(nome) || /^mcp__/i.test(titulo)) return saida('permitir', 'orquestrador-mcp', nome || titulo);
+  if (/^MCP Tool\b/i.test(titulo) || /^mcp[_:]/i.test(nome) || /^mcp__/i.test(titulo) || (!ESCRITA_OU_SHELL.has(kind) && !!direto)) return saida('permitir', 'orquestrador-mcp', nome || titulo);
   // Escrita: ferramenta de arquivo (kind) ou nome de ferramenta que escreve COM caminho; sem caminho (CronCreate...) não é escrita de arquivo.
   const escreve = kind === 'edit' || kind === 'move' || kind === 'delete' || (ps.length > 0 && FERRAMENTA_QUE_ESCREVE.test(nome));
   if (escreve) {
@@ -260,21 +280,33 @@ export function decidir(req, ctx) {
   const nome = String(tc.name || '');
   const titulo = String(tc.title || '');
   const kind = String(tc.kind || '');
+  const crus = caminhosCrus(tc);
   const ps = caminhos(tc, typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : null);
   if (ctx.papel === 'orquestrador') return decidirOrquestrador(req, ctx, { tc, nome, titulo, kind, ps });
+  const pedidoDireto = nomeDiretoDoPedido(nome, titulo);
+  if (pedidoDireto.conflito) {
+    const opcoes = req.options || [];
+    const opt = opcoes.find((o) => /reject_once/.test(o.kind || '')) || opcoes.find((o) => /reject|deny/.test(`${o.kind} ${o.optionId}`));
+    return { decisao: 'negar', regra: 'mcp-nome-conflitante', ferramenta: nome || titulo || kind, alvo: nome || titulo, optionId: opt?.optionId ?? null };
+  }
   let decisao = 'negar';
   let regra = 'padrao-negar';
   let alvo = ps.join(', ');
+  const proprioRun = podeExcecaoResultado(kind, nome) && ehResultadoProprio(ctx, ps, crus);
 
   const regexCanal = /^(?:mcp__)?(?:batuta(?:__|[_/:.]))?(entregar_resultado|reportar_bloqueio|remover_arquivos|reportar_reproducao)$/i;
   const tituloCanal = titulo.replace(/^MCP Tool\s*/i, '');
-  if (regexCanal.test(tituloCanal) || regexCanal.test(nome)) {
-    decisao = 'permitir'; regra = 'canal-batuta'; alvo = regexCanal.test(tituloCanal) ? tituloCanal : nome;
+  const canalAntigo = regexCanal.test(tituloCanal) || regexCanal.test(nome);
+  const direto = pedidoDireto.nome;
+  const canalDireto = !ESCRITA_OU_SHELL.has(kind) && !!direto && ehCanalBatutaDireto(textoDoPedidoDireto(nome, titulo));
+  if (canalAntigo || canalDireto) {
+    decisao = 'permitir'; regra = 'canal-batuta';
+    alvo = canalAntigo ? (regexCanal.test(tituloCanal) ? tituloCanal : nome) : textoDoPedidoDireto(nome, titulo);
   }
 
   // agy/OpenCode: título "MCP Tool ..." ou nome mcp_/mcp:. Claude Code: título "mcp__<servidor>__<ferramenta>" (sem name).
   const mcpClaude = /^mcp__((?:[^_]|_(?!_))+)__/i.exec(titulo) || /^mcp__((?:[^_]|_(?!_))+)__/i.exec(nome);
-  const ehMcp = /^MCP Tool\b/i.test(titulo) || /^mcp[_:]/i.test(nome) || !!mcpClaude;
+  const ehMcp = /^MCP Tool\b/i.test(titulo) || /^mcp[_:]/i.test(nome) || !!mcpClaude || (!ESCRITA_OU_SHELL.has(kind) && !!direto);
   if (regra === 'canal-batuta') {
     // As ferramentas do canal são necessárias para qualquer papel, mesmo sem MCPs configurados.
   } else if (ehMcp) {
@@ -282,6 +314,7 @@ export function decidir(req, ctx) {
     alvo = ferramenta;
     const norm1 = (s) => String(s).toLowerCase().replace(/[-_\s]+/g, '');
     if (!ctx.mcp?.length) { regra = 'mcp-nao-liberado-para-papel'; }
+    else if (direto && !ctx.mcp.some((m) => norm1(m) === norm1(direto.servidor))) { regra = 'mcp-nao-liberado-para-papel'; }
     else if (mcpClaude && !ctx.mcp.some((m) => norm1(m) === norm1(mcpClaude[1]))) { regra = 'mcp-nao-liberado-para-papel'; }
     else {
       const a = tc.rawInput || tc.args || {};
@@ -323,7 +356,11 @@ export function decidir(req, ctx) {
     else if (!ps.length) { decisao = 'permitir'; regra = 'leitura-sem-caminho'; }
     else regra = 'leitura-fora-do-projeto';
   } else if (kind === 'edit' || kind === 'move' || /write|edit|create|replace/i.test(nome)) {
-    if (ps.length && ps.every((p) => (ctx.escrita || []).some((r) => dentro(p, r)))) { decisao = 'permitir'; regra = 'escrita-na-area-do-papel'; }
+    // O resultado.json do próprio run passa mesmo fora do limite da persona; link simbólico ou `..` nele continua negado.
+    const resultadoSuspeito = !!ctx.runDir && ps.some((p) => ehNomeDoResultadoDoRun(p, ctx.runDir)
+      && (crus.some(temTravessia) || !ehResultadoDoProprioRun(p, ctx.runDir, { travessia: temTravessia(p) })));
+    if (resultadoSuspeito) regra = 'escrita-fora-da-area-do-papel';
+    else if (ps.length && (ps.every((p) => (ctx.escrita || []).some((r) => dentro(p, r))) || proprioRun)) { decisao = 'permitir'; regra = 'escrita-na-area-do-papel'; }
     else regra = 'escrita-fora-da-area-do-papel';
     // E4: o gerente que edita a integração da fase não toca SPEC, tarefas nem teste alheio, e no conflito só os arquivos em conflito.
     const g = ctx.papel === 'gerente' && decisao === 'permitir' ? ctx.gerente : null;
@@ -368,7 +405,7 @@ export function decidir(req, ctx) {
     const cwdLimite = typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : null;
     // E5/T7: a pasta da suíte de aceite vem do team.json (ctx.qualidadePasta): o papel qualidade escreve nela mesmo que difira do padrão da persona.
     const extra = ctx.papel === 'qualidade' && ctx.qualidadePasta ? [`${String(ctx.qualidadePasta).replace(/\/+$/, '')}/**`] : [];
-    if (ps.some((p) => violaLimite(ctx.papel, p, cwdLimite, extra, Array.isArray(ctx.gerados) ? ctx.gerados : []))) { decisao = 'negar'; regra = 'limite-do-papel'; }
+    if (!proprioRun && ps.some((p) => violaLimite(ctx.papel, p, cwdLimite, extra, Array.isArray(ctx.gerados) ? ctx.gerados : []))) { decisao = 'negar'; regra = 'limite-do-papel'; }
   }
 
   // E5/T7: a pasta da suíte de aceite (team.json → qualidade.pasta) só o papel qualidade escreve; o dev nunca (por ferramenta de arquivo ou por shell

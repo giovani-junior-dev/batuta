@@ -2,6 +2,30 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.60.1] - 2026-12-18
+
+### Adicionado
+- **Antigravity como orquestrador no Estúdio.** O card abre o Antigravity com a persona do orquestrador, só com leitura e as ferramentas do hub, e retoma a conversa depois de reiniciar.
+- **Adoção de projeto existente mais completa.** O `adopt` reconhece node:test, Jest, Vitest, Mocha e pytest e já preenche o comando dos testes de aceite. Em projeto node:test sem `package.json`, sugere também o `verify`.
+
+### Corrigido
+- **O time agy entrega quando o orquestrador é o Codex com sandbox.** Dentro da sandbox, o agy chama as ferramentas por outro nome, e o hub recusava a entrega com `sem_resultado`. O hub agora aceita os dois nomes, e cada agente pode gravar o próprio arquivo de resultado. O agy do time também não se atualiza mais sozinho no meio do trabalho.
+- **O tester tem navegador com o Codex em sandbox.** O cache do npm ficava só leitura, e o Playwright nem abria. O Codex agora usa um cache próprio do projeto, separado do seu.
+- **O despertador acorda o Codex.** Com o Estúdio aberto no navegador, uma resposta automática do terminal contava como alguém digitando e segurava os avisos por até 30 minutos. A demanda ficava parada entre um estágio e outro.
+- **O status diz se há um estágio rodando de verdade.** `rodando` é o estado da demanda, e o orquestrador podia esperar um estágio que ninguém tinha iniciado. O `status` agora mostra `estagio_rodando` e o próximo passo.
+- **Teste de aceite sem espera por tempo fixo.** Com a máquina ocupada, um teste que esperava um tempo fixo reprovava o build de um código certo. O papel qualidade agora escreve testes que esperam pela condição.
+- **Plano com arquivos separados por vírgula.** O hub lia a lista inteira como um arquivo só, não marcava a tarefa como feita e barrava a demanda na aprovação final. Agora aceita espaço ou vírgula, e avisa já na revisão quando uma tarefa não casa com nenhum commit.
+- **Demanda com decisão de arquitetura.** A tarefa do arquiteto nunca era marcada como feita, e a aprovação final barrava toda demanda com ADR. O hub agora reconhece o commit do arquiteto.
+- **Personas do agy com YAML válido.** Cinco personas tinham `[**]` sem aspas, e o agy podia recusar o dev com `unknown agent`. O doctor agora confere a cópia instalada, e o `doctor --fix` a atualiza mesmo sem mudança de versão.
+- **Plano com teste de aceite e sem comando configurado.** O `init` recusa antes do build e diz o que preencher. Antes, o aceite era pulado e o dev ficava sem saída.
+- **Teste de aceite que já existia.** Só o teste novo ou alterado precisa falhar antes do código. Os que não mudaram precisam continuar passando. Mover um teste inteiro para outro arquivo não conta mais como teste apagado.
+- **Codex como orquestrador no Ubuntu 24.04.** O sistema bloqueia por padrão a sandbox do Codex, e ele não conseguia nem ler o projeto. O hub detecta o caso, usa a própria política como trava e avisa no card. O doctor mostra o perfil AppArmor para quem quiser a sandbox do sistema.
+- **Login do Codex compartilhado.** O hub guardava cópias separadas do login para o time e para o orquestrador, e a renovação de uma derrubava as outras. Agora todas usam o mesmo arquivo. Quando o login vence, o Estúdio avisa e diz como refazer.
+- **Codex não para mais no aviso de atualização.** O menu "Update available" travava o orquestrador na abertura. O hub agora o desliga, como já fazia nos outros harnesses.
+- **Codex com sandbox usa as ferramentas do hub.** O Codex pedia aprovação para cada ferramenta e a recusava em seguida, então nem o intent era gravado. Quem decide agora é só a política do hub.
+- **`ausente status` não liga mais o modo ausente.** Sem os traços, o comando ignorava a palavra e ligava o modo com merge automático. `ausente`, `presente` e `autonomia` agora recusam argumento solto e mostram a forma certa.
+- **A recusa da política diz o motivo.** O agente recebia um texto genérico e podia desistir de algo permitido. Agora o motivo específico vem primeiro.
+
 ## [0.60.0] - 2026-12-16
 
 ### Adicionado

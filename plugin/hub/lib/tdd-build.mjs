@@ -57,7 +57,10 @@ export function conferirTdd(wt, base, slug, team, itensPlano) {
   }
   const donoDe = (arquivo) => Object.entries(porDev).find(([, a]) => a.includes(norm(arquivo)))?.[0] || '*';
   const diff = git(wt, ['diff', '-U0', '--no-color', '--no-renames', `${base}...HEAD`], { permitirFalha: true }) || '';
-  gaps.push(...checarTestes(diff, { ...cfg, dono: donoDe }));
+  // W1c: os fontes na base e na branch deixam o test-guard reconhecer teste movido (inteiro, por nome e hash do corpo).
+  const raizComum = git(wt, ['merge-base', base, 'HEAD'], { permitirFalha: true }) || base;
+  const ler = (ref) => (arquivo) => git(wt, ['show', `${ref}:${norm(arquivo)}`], { permitirFalha: true });
+  gaps.push(...checarTestes(diff, { ...cfg, dono: donoDe, lerBase: ler(raizComum), lerBranch: ler('HEAD') }));
   return { estado: gaps.length ? 'violacoes' : 'ok', gaps, isentos };
 }
 

@@ -138,6 +138,8 @@ function rodarCli(repo, args) {
 const dormir = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const vivo = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
+export const AVISO_ESTAGIO_INICIADO = 'só este estágio foi iniciado; o seguinte precisa de outro hub_stage. Marque hub_despertar e confira hub_status.';
+
 /** Estágio destacado: o filho segue sozinho, a chamada volta em ~1,5 s. Falha de partida (plano alterado, freio, trava) aparece no retorno. */
 function iniciarEstagio(repo, slug) {
   const arqPipeline = join(repo, 'specs', slug, 'pipeline.json');
@@ -160,7 +162,7 @@ function iniciarEstagio(repo, slug) {
     let json = null; try { json = JSON.parse(ultima); } catch { /* texto solto */ }
     return { ok: json ? json.ok !== false : false, texto: mascarar(ultima || 'o estágio terminou sem saída') };
   }
-  return ok({ ok: true, slug, iniciado: true, em_segundo_plano: true, pid: filho.pid, estagio: p.estagio, aviso: 'o estágio roda sozinho; o fim chega por hub_despertar ou evento. Consulte hub_status.' });
+  return ok({ ok: true, slug, iniciado: true, em_segundo_plano: true, pid: filho.pid, estagio: p.estagio, aviso: AVISO_ESTAGIO_INICIADO });
 }
 
 const ligar = (args, flag, valor) => { if (valor !== undefined && valor !== null && valor !== '') args.push(`--${flag}`, String(valor)); };

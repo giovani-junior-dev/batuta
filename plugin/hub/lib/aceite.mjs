@@ -60,6 +60,20 @@ export function estagiosAntesDoBuild(adw, comAdr, team) {
   return { antes: [...(comAdr ? ['arquitetura'] : []), ...(comAceite ? ['aceite'] : [])], comAceite, pulado: ADW_COM_ACEITE.includes(adw) && !comAceite };
 }
 
+/**
+ * W4f (LB10): o plano depende do aceite executável (feature/enxame com critério de prova "teste") e o team.json não tem
+ * `qualidade.cmd`? Sem ele o estágio aceite é pulado, o dev é proibido de escrever na pasta de aceite e ninguém escreve o teste:
+ * falta de configuração do orquestrador, que o init recusa e o `plano gerar` avisa antes do build. Devolve o motivo, ou null.
+ */
+export function faltaQualidadeParaAceite(plano, adw, team) {
+  if (!ADW_COM_ACEITE.includes(adw) || qualidadeDoTeam(team)) return null;
+  const ids = (plano?.fases || []).flatMap((f) => (f.itens || []).filter((i) => i.tipo === 'aceite' && provaDoAceite(i) === 'teste').map((i) => i.id || '?'));
+  if (!ids.length) return null;
+  const q = team?.qualidade;
+  const falta = !q || typeof q !== 'object' ? 'sem o bloco `qualidade`' : !String(q.cmd ?? '').trim() ? '`qualidade.cmd` vazio' : '`qualidade.pasta` inválida';
+  return `o plano tem ${ids.length} critério(s) de aceite com prova "teste" (${ids.slice(0, 6).join(', ')}) e o team.json não tem qualidade.cmd configurado (${falta}). Sem isso o aceite antes do build é pulado, o dev não pode escrever em tests/aceite e ninguém escreve o teste. Configure team.json → qualidade: { "pasta": "tests/aceite", "cmd": "<comando do executor de testes com {arquivos}>" } (ex.: "node --test {arquivos}", "npx jest {arquivos}", "python -m pytest -q {arquivos}") e rode init de novo`;
+}
+
 /** Comando da suíte para os arquivos da story: `{arquivos}` no `qualidade.cmd` vira a lista; sem ela, roda o comando como está. */
 export function comandoDeAceite(q, arquivos) {
   return q.cmd.includes('{arquivos}') ? q.cmd.split('{arquivos}').join(arquivos.join(' ')) : q.cmd;
@@ -162,9 +176,11 @@ export function provarVermelho({ repo, base, wt, arquivos, testes = arquivos, re
       const prep = preparar(dir);
       if (prep && prep.ok === false) return { ok: false, saida: '', comando, motivo: `infra: ${prep.erro || 'preparo do worktree falhou'}` };
     }
+    const textoNaBase = {}; // W1c: arquivo de aceite que já existia na base (a story o alterou): o texto de antes de ser sobrescrito
     for (const a of arquivos) {
       const origem = join(wt, a);
       if (!existsSync(origem)) return { ok: false, saida: '', comando, motivo: `o arquivo ${a} não existe na pasta de integração` };
+      if (existsSync(join(dir, a))) { try { textoNaBase[a] = readFileSync(join(dir, a), 'utf8'); } catch { /* ilegível: tratado como novo */ } }
       mkdirSync(dirname(join(dir, a)), { recursive: true });
       copyFileSync(origem, join(dir, a));
     }
@@ -186,9 +202,12 @@ export function provarVermelho({ repo, base, wt, arquivos, testes = arquivos, re
     }
     // F36: com node:test, cada teste novo (não o arquivo inteiro) precisa falhar na base; teste que já passa não se esconde atrás do que falha.
     if (!res) {
-      const porTeste = conferirVermelhoPorTeste({ q, arquivos: testes, comandoDeAceite, rodar: (cmd) => rodarShell(dir, cmd, q.timeout_s) });
+      const porTeste = conferirVermelhoPorTeste({ q, arquivos: testes, comandoDeAceite, rodar: (cmd) => rodarShell(dir, cmd, q.timeout_s), base: textoNaBase, textoDe: (a) => readFileSync(join(dir, a), 'utf8') });
       if (porTeste.modo === 'arquivo') porArquivo = porTeste.motivo;
-      else if (porTeste.verdes.length) {
+      else if (porTeste.quebrados.length) {
+        const lista = porTeste.quebrados.slice(0, 8).map((v) => `"${v.nome}" (${v.arquivo})`).join(', ');
+        res = { ok: false, saida, comando, motivo: `na base, o teste que a story não mudou falhou: ${lista}. Teste inalterado de arquivo de aceite que já existia é regressão e tem que passar na base: o critério de preservação está errado (o que já existe tem que passar)` };
+      } else if (porTeste.verdes.length) {
         const lista = porTeste.verdes.slice(0, 8).map((v) => `"${v.nome}" (${v.arquivo})`).join(', ');
         res = { ok: false, saida, comando, motivo: `na base, ${porTeste.verdes.length} de ${porTeste.total} teste(s) novo(s) já passa(m): ${lista}. Todo teste novo precisa falhar sem a implementação (teste que já nasce verde não prova o critério)` };
       } else saidasPorArquivo = porTeste.saidas;

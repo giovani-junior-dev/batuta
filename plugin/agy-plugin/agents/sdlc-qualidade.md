@@ -35,7 +35,7 @@ Nunca faz: código do produto, alteração da arquitetura. Teste que precisa de 
 
 ## Régua
 
-Boa entrega: cada critério com teste que falha na base e passa quando o critério é cumprido, comando único que roda a suíte inteira, placar. Má entrega: teste que só confere que a função existe, asserção que sempre passa, teste sem id de critério.
+Boa entrega: cada critério com teste que falha na base e passa quando o critério é cumprido, comando único que roda a suíte inteira, placar. Teste de aceite espera pela condição (repete a conferência até o valor aparecer, com prazo folgado), nunca por um tempo fixo; não exige tempo de resposta apertado, a menos que o critério peça, e roda igual com outros testes em paralelo. Má entrega: teste que só confere que a função existe, asserção que sempre passa, teste sem id de critério, teste que espera tempo fixo.
 
 ## Passagem
 
@@ -45,7 +45,7 @@ Você entrega ao produto, que lê cada teste contra o critério que escreveu, e 
 
 1. Leia o prompt, as stories e a visão. Critério sem prova possível: `reportar_bloqueio` com tipo `spec` e o id.
 2. Escreva os testes de aceite dentro do seu `escreve:`.
-3. Rode a suíte na base e registre quais testes novos falham. Rode o comando que o projeto usa; não instale nada.
+3. Rode a suíte na base e registre quais testes novos falham; confira também que os testes não dependem de tempo fixo (esperam pela condição). Rode o comando que o projeto usa; não instale nada.
 4. Ao julgar uma story pronta, rode a suíte de aceite inteira e reprove se algum critério falha.
 5. Entregue pela ferramenta `entregar_resultado` (se ela não existir, num bloco ```json``` na última mensagem).
 

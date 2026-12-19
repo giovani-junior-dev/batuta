@@ -1,6 +1,6 @@
 // Limite de escrita por papel (etapa 5, T1). A persona declara no frontmatter `escreve:` (globs que o papel pode alterar) e
 // `nunca:` (globs negados), relativos à pasta de trabalho do agente. A política soma isso aos freios que já existem.
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -56,6 +56,60 @@ export function casaGlob(glob, caminho, semCaixa = true) {
     reGlob.set(chave, re);
   }
   return re.test(caminho);
+}
+
+/** O caminho tem segmento `..` (travessia)? */
+export function temTravessia(caminho) {
+  return /(^|[\\/])\.\.([\\/]|$)/.test(String(caminho ?? ''));
+}
+
+// Relativo com `/` e `..` resolvido, preservando a caixa do nome (a comparação do prefixo é sem caixa só no Windows).
+function relativoPreservandoCaixa(p, raiz) {
+  const n = (x) => posix.normalize(String(x).split('\\').join('/')).replace(/\/+$/, '');
+  const a = n(p); const r = n(raiz);
+  const ca = process.platform === 'win32' ? a.toLowerCase() : a;
+  const cr = process.platform === 'win32' ? r.toLowerCase() : r;
+  if (ca === cr) return '';
+  return ca.startsWith(`${cr}/`) ? a.slice(r.length + 1) : null;
+}
+
+function nomeResultadoValido(rel) {
+  if (!rel || rel.includes(':') || /[.\s]$/.test(rel)) return false;
+  const nome = process.platform === 'win32' ? rel.toLowerCase() : rel;
+  return nome === 'resultado.json';
+}
+
+/** O caminho é o `<runDir>/resultado.json` exato (nome e caixa conforme o SO; sem `:` nem ponto/espaço no fim)? */
+export function ehNomeDoResultadoDoRun(caminho, runDir) {
+  if (!caminho || !runDir) return false;
+  const c = String(caminho);
+  // Barra no fim não é o arquivo; fora do Windows contrabarra também não é separador aqui.
+  if (/[\\/]$/.test(c)) return false;
+  if (process.platform !== 'win32' && c.includes('\\')) return false;
+  const rel = relativoPreservandoCaixa(c, runDir);
+  return rel !== null && rel !== '' && nomeResultadoValido(rel);
+}
+
+/**
+ * O caminho é exatamente `<runDir>/resultado.json` (direto, sem `..` e sem link simbólico que leve a outro lugar)?
+ * Usado pela exceção do resultado do próprio run; na dúvida, nega.
+ */
+export function ehResultadoDoProprioRun(caminho, runDir, { travessia = false } = {}) {
+  if (!caminho || !runDir || travessia) return false;
+  const c = String(caminho); const r = String(runDir);
+  if (temTravessia(c) || temTravessia(r)) return false;
+  if (!ehNomeDoResultadoDoRun(c, r)) return false;
+  // A pasta do run e o próprio arquivo não podem ser links simbólicos (nem apontar para fora do run).
+  try { if (lstatSync(r).isSymbolicLink()) return false; } catch { /* pasta ainda não existe */ }
+  try {
+    const st = lstatSync(c);
+    if (st.isSymbolicLink() || !st.isFile()) return false;
+    const realRun = (() => { try { return realpathSync(r); } catch { return r; } })();
+    const realAlvo = realpathSync(c);
+    const rr = relativoPreservandoCaixa(realAlvo, realRun);
+    if (rr === null || !nomeResultadoValido(rr)) return false;
+  } catch { /* arquivo ainda não existe: será criado no lugar certo */ }
+  return true;
 }
 
 /** Caminho de `p` relativo a `raiz` (com `/`, `..` resolvido); null quando `p` não está dentro de `raiz`. */

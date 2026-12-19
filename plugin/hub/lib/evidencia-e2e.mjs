@@ -4,6 +4,7 @@
 // canal do hub (entregar_resultado, reportar_bloqueio) não contam.
 import { join } from 'node:path';
 import { lerJsonl } from './util.mjs';
+import { nomeDiretoDoPedido, ehCanalBatuta } from './nome-mcp.mjs';
 
 export const MOTIVO_SEM_EXECUCAO = 'e2e sem execução: o tester não rodou nenhuma ferramenta de teste';
 
@@ -34,7 +35,9 @@ export function eEvidenciaDeExecucao(e, { semApp = false } = {}) {
   if (e?.tipo === 'passo' && e.status !== 'failed') {
     const nome = String(e.ferramenta || '');
     const titulo = String(e.titulo || '');
-    if ((FERRAMENTA_SHELL.test(nome) || nome === '') && !/^mcp__/i.test(nome) && !MCP_TITULO.test(titulo) && !/^mcp__/i.test(titulo) && (nome !== '' || COMANDO_DE_TESTE.test(titulo) || semApp)) return ehComando(titulo, semApp);
+    const direto = nomeDiretoDoPedido(nome, titulo).nome;
+    if ((FERRAMENTA_SHELL.test(nome) || nome === '') && !/^mcp__/i.test(nome) && !MCP_TITULO.test(titulo) && !/^mcp__/i.test(titulo) && !direto && (nome !== '' || COMANDO_DE_TESTE.test(titulo) || semApp)) return ehComando(titulo, semApp);
+    if (direto) return !ehCanalBatuta(titulo) && !ehCanalBatuta(nome) && !CANAL.test(titulo) && !CANAL.test(nome);
     const mcp = MCP_TITULO.exec(titulo)?.[1] || (/^mcp__/i.test(nome) ? nome : /^mcp__/i.test(titulo) ? titulo : '');
     if (!mcp) return false;
     return !CANAL.test(mcp) && !/^mcp__batuta__/i.test(mcp);

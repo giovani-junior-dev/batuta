@@ -10,7 +10,9 @@
 //   adaptador_acp           o ACP vem de um adaptador npm de versão fixada (adaptadores.mjs)
 //   mcp                     aceita servidores MCP (o canal batuta, o MCP do orquestrador)
 //   aviso_fim_segundo_plano avisa a sessão quando um processo em segundo plano termina (sem isso, o orquestrador agenda despertar)
-//   sandbox_so              sandbox do sistema operacional para os comandos da sessão
+//   sandbox_so              sandbox do sistema operacional para os comandos da sessão (true, false ou 'condicional': o Codex depende do
+//                           sistema: no Linux o bubblewrap precisa do namespace sem privilégio, que o Ubuntu 24.04 bloqueia por padrão;
+//                           no Windows a sandbox sem administrador não deixa criar processo filho; sondagem em sandbox-codex.mjs)
 //   orquestrador            'ponte' (política por chamada, como Claude e Codex), 'mcp' (só ferramentas MCP, sem shell: agy,
 //                           E6-7) ou null (não serve de orquestrador)
 //   niveis_esforco          níveis aceitos pelo harness (null: o esforço vai no id do modelo ou não existe)
@@ -18,7 +20,7 @@ export const CAPACIDADES = {
   agy: { hook_pre_ferramenta: false, evento_stop: false, tui_ponte: false, acp: true, adaptador_acp: false, mcp: true, aviso_fim_segundo_plano: false, sandbox_so: false, orquestrador: 'mcp', niveis_esforco: null },
   opencode: { hook_pre_ferramenta: false, evento_stop: false, tui_ponte: false, acp: true, adaptador_acp: false, mcp: true, aviso_fim_segundo_plano: false, sandbox_so: false, orquestrador: null, niveis_esforco: null },
   claude: { hook_pre_ferramenta: true, evento_stop: true, tui_ponte: true, acp: true, adaptador_acp: true, mcp: true, aviso_fim_segundo_plano: true, sandbox_so: false, orquestrador: 'ponte', niveis_esforco: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  codex: { hook_pre_ferramenta: true, evento_stop: true, tui_ponte: true, acp: true, adaptador_acp: true, mcp: true, aviso_fim_segundo_plano: false, sandbox_so: true, orquestrador: 'ponte', niveis_esforco: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+  codex: { hook_pre_ferramenta: true, evento_stop: true, tui_ponte: true, acp: true, adaptador_acp: true, mcp: true, aviso_fim_segundo_plano: false, sandbox_so: 'condicional', orquestrador: 'ponte', niveis_esforco: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
 };
 
 export const HARNESSES = Object.keys(CAPACIDADES);

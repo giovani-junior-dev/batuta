@@ -11,6 +11,7 @@ import { lerJsonl } from '../plugin/hub/lib/util.mjs';
 import { caminhosDoPatch, decidirHook, executarPonte, passosDaPonte, ultimaResposta } from '../plugin/hub/lib/ponte-tui.mjs';
 import { argsClaude, argsCodex, argsSeguros, comandoPonte, hooksDaPonte, pastaConfigTui, ponteValida, prepararHarness, raizTui, toml } from '../plugin/hub/lib/harness-tui.mjs';
 import { execucaoDe } from '../plugin/hub/lib/motores.mjs';
+import { montarComandoOrq } from '../plugin/estudio/orq-comando.mjs';
 import { rodarFake } from './fake-tui-harness.mjs';
 
 const temp = (p = 'agy-tuih-') => mkdtempSync(join(tmpdir(), p));
@@ -60,11 +61,29 @@ test('A3 args do Codex: resume, bypass da confiança de hook, sandbox, never, ra
   tem(/^sandbox_workspace_write=\{ writable_roots = \["C:\\\\run"\], network_access = true \}$/);
   tem(/^projects=\{ "C:\\\\wt\\\\x" = \{ trust_level = "untrusted" \} \}$/);
   tem(/^hooks=\{ SessionStart = \[\{ hooks = \[\{ type = "command", command = "node \\"C:\/p\/ponte-tui\.mjs\\"", timeout = 30 \}\] \}\], .*PreToolUse = \[\{ matcher = "\.\*"/);
-  tem(/^mcp_servers=\{ batuta = \{ command = "node", args = \["b\.mjs"\], env = \{ BATUTA_TOKEN = "t" \} \} \}$/);
+  tem(/^mcp_servers=\{ batuta = \{ command = "node", args = \["b\.mjs"\], env = \{ BATUTA_TOKEN = "t" \}, default_tools_approval_mode = "approve" \} \}$/);
+  tem(/^check_for_update_on_startup=false$/);
   assert.ok(argsSeguros('codex', a));
   const novo = argsCodex({ cwd: 'C:/wt', hooks });
   assert.equal(novo[0], '--dangerously-bypass-hook-trust', 'sessão nova não leva resume');
+  const csNovo = novo.filter((_, i) => novo[i - 1] === '-c');
+  assert.ok(csNovo.includes('check_for_update_on_startup=false'), 'sessão nova também desliga o menu de atualização');
+  assert.ok(argsSeguros('codex', novo));
   assert.equal(toml({ 'a b': [1, true, 'x"y'] }), '{ "a b" = [1, true, "x\\"y"] }');
+});
+
+test('A3 args do Codex: montarComandoOrq com o motor codex leva check_for_update_on_startup=false', () => {
+  const repo = temp().replace(/\\/g, '/');
+  mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
+  writeFileSync(join(repo, '.agy-sdlc', 'team.json'), JSON.stringify({ orquestrador: { motor: 'codex' } }));
+  const r = montarComandoOrq({
+    repo, team: { orquestrador: { motor: 'codex' } }, nomeProj: 'proj', pluginInstalado: true, mcpArquivos: [],
+    modeloPadrao: 'opus', sondaSandbox: { ok: true }, home: temp(), plataforma: 'linux',
+  });
+  assert.equal(r.ok, true, r.erro);
+  const cs = r.args.filter((_, i) => r.args[i - 1] === '-c');
+  assert.ok(cs.includes('check_for_update_on_startup=false'), cs.join(' '));
+  assert.ok(argsSeguros('codex', r.args));
 });
 
 test('A3b argsSeguros recusa o que abre sem a política', () => {

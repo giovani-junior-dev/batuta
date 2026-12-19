@@ -1,8 +1,8 @@
 // Adaptadores ACP dos motores Claude Code e Codex (E2): onde estão instalados, como abrir, o CODEX_HOME isolado do time,
-// as versões fixadas e a conferência de login. Nada aqui lê ou grava ~/.claude ou ~/.codex, exceto COPIAR o auth.json do Codex.
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+// as versões fixadas e a conferência de login. Nada aqui lê ou grava ~/.claude ou ~/.codex, exceto ligar/copiar o auth.json do Codex.
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 /** Pacotes npm dos adaptadores e a versão fixada (o setup instala exatamente esta). */
@@ -71,10 +71,52 @@ export function comandoDoAdaptador(motor) {
 export const authDoCodex = () => process.env.AGY_SDLC_CODEX_AUTH || join(homedir(), '.codex', 'auth.json');
 
 /**
- * Prepara o CODEX_HOME do time: pasta com SÓ o auth.json copiado (0600). Copia quando falta ou quando o do usuário é mais
- * novo (login refeito); o do time, que o Codex renova sozinho, não é sobrescrito por um mais velho. Nunca no repo, nunca em log.
- * @returns {{ pasta: string, ok: boolean, motivo?: string }}
+ * Liga `destino` ao caminho REAL de `origem` por link simbólico: o Codex resolve o link e troca o arquivo por rename, e o
+ * token renovado vale para os três. Troca de forma atômica: cria o link com nome temporário na mesma pasta e renomeia por
+ * cima. Já é link para o mesmo arquivo: não faz nada. Destino comum mais novo que a origem fica como está (pode ter o único
+ * token válido); mais velho ou mesma data vira link. Se criar o link falhar (Windows sem permissão, EPERM...), vale a cópia
+ * de hoje (0600 quando falta ou quando a origem é mais nova), sem sobra de temporário. Nunca apaga nem reescreve a origem.
+ * @returns {boolean} true se o link está no destino; false quando ficou a cópia/arquivo comum.
  */
+export function ligarAuth(origem, destino, { ligar = symlinkSync } = {}) {
+  const real = realpathSync(origem);
+  let st = null;
+  try { st = lstatSync(destino); } catch (e) { if (e?.code !== 'ENOENT') throw e; }
+  // Destino já resolve para o mesmo arquivo real (link ou comum, inclusive o próprio caminho): não cria link para si mesmo.
+  try { if (realpathSync(destino) === real) return true; } catch { /* falta ou link quebrado */ }
+  const mtimeOrigem = statSync(origem).mtimeMs;
+  if (st && !st.isSymbolicLink() && st.mtimeMs > mtimeOrigem) {
+    // Cópia de versões anteriores é mais nova e tem o mesmo conteúdo: vira link. Só fica se o conteúdo for diferente.
+    let igual = false;
+    try { igual = readFileSync(origem).equals(readFileSync(destino)); } catch { /* sem leitura: mantém */ }
+    if (!igual) return false;
+  }
+  const tmp = join(dirname(destino), `.${basename(destino)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`);
+  try {
+    ligar(real, tmp, 'file');
+    renameSync(tmp, destino);
+    return true;
+  } catch {
+    try { unlinkSync(tmp); } catch { /* não chegou a criar */ }
+  }
+  // Reserva: cópia de hoje. Um link quebrado/antigo sem permissão de refazer link sai do caminho (sem tocar no alvo).
+  let stDest = null;
+  try { stDest = lstatSync(destino); } catch { /* falta */ }
+  if (stDest?.isSymbolicLink()) {
+    try { unlinkSync(destino); stDest = null; } catch { /* tenta de novo abaixo */ }
+    if (stDest !== null) {
+      try { stDest = lstatSync(destino); } catch { stDest = null; }
+      // Ainda é link: não escreve através dele (o alvo não pode ser sobrescrito).
+      if (stDest?.isSymbolicLink()) return false;
+    }
+  }
+  if (!stDest || mtimeOrigem > stDest.mtimeMs) {
+    writeFileSync(destino, readFileSync(origem), { mode: 0o600 });
+    try { chmodSync(destino, 0o600); } catch { /* Windows */ }
+  }
+  return false;
+}
+
 /**
  * Windows: sem `windows.sandbox` no config, a primeira abertura do Codex para num menu ("Couldn't set up your sandbox with
  * Administrator permissions"). `unelevated` é a sandbox de token restrito, sem administrador: continua sendo sandbox.
@@ -90,18 +132,21 @@ export function comSandboxWindows(texto) {
   }
   return `${t}${t && !t.endsWith('\n') ? '\n' : ''}${t ? '\n' : ''}[windows]\nsandbox = "unelevated"\n`;
 }
+/**
+ * Prepara o CODEX_HOME do time: pasta com SÓ o auth.json (0600), por link simbólico para o auth.json real do usuário; se o
+ * link não for permitido, cópia 0600 quando falta ou quando o do usuário é mais novo. O login renovado por um vale para os
+ * três. Nunca no repo, nunca em log.
+ * @returns {{ pasta: string, ok: boolean, motivo?: string }}
+ */
 export function prepararCodexHome() {
   const pasta = codexHomeDoTime();
   mkdirSync(pasta, { recursive: true, mode: 0o700 });
   const origem = authDoCodex();
   const destino = join(pasta, 'auth.json');
   if (!existsSync(origem)) return { pasta, ok: existsSync(destino), ...(existsSync(destino) ? {} : { motivo: 'sem ~/.codex/auth.json: rode `codex login`' }) };
-  if (!existsSync(destino) || statSync(origem).mtimeMs > statSync(destino).mtimeMs) {
-    // Grava com 0600 desde a criação (sem janela com o modo padrão); o chmod abaixo corrige arquivo que já existia.
-    writeFileSync(destino, readFileSync(origem), { mode: 0o600 });
-  }
+  ligarAuth(origem, destino);
   try { chmodSync(pasta, 0o700); chmodSync(destino, 0o600); } catch { /* Windows, ou sem auth ainda */ }
-  return { pasta, ok: true };
+  return { pasta, ok: existsSync(destino) };
 }
 
 /** O CODEX_HOME do time só tem o auth.json (e o que o próprio Codex cria ao rodar)? Usado pelo doctor. */

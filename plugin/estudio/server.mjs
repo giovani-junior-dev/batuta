@@ -19,7 +19,7 @@ import { dentro, gravarJson, lerJson, urlDoPedido } from '../hub/lib/util.mjs';
 import { criarConexoes, criarLimiteTroca, gerarToken, regravarToken } from '../hub/lib/token-acesso.mjs';
 import { configReason, estadoReason, instrucoes as instrucoesReason } from '../hub/lib/reason-network.mjs';
 import { agyBin } from '../hub/lib/acp.mjs';
-import { lerTeam } from '../hub/lib/pipeline.mjs';
+import { evento, lerTeam } from '../hub/lib/pipeline.mjs';
 import { CONVERSAVEIS } from './time.mjs';
 import { idDaConversa, prepararConversa } from './conversa.mjs';
 import { retomarInfra } from '../hub/lib/retomar-infra.mjs';
@@ -38,7 +38,7 @@ import { deveAcordar, estagioRodando, lerAusente, pendencias, retomarAusente } f
 import { textoAlerta } from '../hub/lib/alertas.mjs';
 import { comEstado } from '../hub/lib/resumo-estado.mjs';
 import * as despertador from '../hub/lib/despertador.mjs';
-import { criarOrqEstado, naCaixa as estaNaCaixa } from './orq-estado.mjs';
+import { criarOrqEstado, loginNaTela, naCaixa as estaNaCaixa } from './orq-estado.mjs';
 import { arquivoDaSessao, criarRetomadaApi, fimDoArquivo } from './orq-api-erro.mjs';
 import { raizWorktrees } from '../hub/lib/worktrees.mjs';
 import { confiarPasta } from '../hub/lib/worker-tui.mjs';
@@ -50,6 +50,7 @@ import { emitirTokenOrquestrador, gravarMcpDoCanal } from '../hub/lib/canal-orqu
 import { arquivoModulo, carregarRotas, paginaComModulos } from './modulos.mjs';
 import { MOTORES_ORQ, MOTORES_ORQ_SUPORTADOS, NOME_HARNESS, configOrq, niveisDoOrq } from './orq-config.mjs';
 import { montarComandoOrq, sessaoDaPonte } from './orq-comando.mjs';
+import { ultimaConversaAgyOrq } from '../hub/lib/orquestrador-agy.mjs';
 import { vigiarParada } from './parada.mjs';
 import { connect as conectarSocket } from 'node:net';
 import { execFile, execFileSync } from 'node:child_process';
@@ -60,6 +61,10 @@ const exigir = createRequire(import.meta.url);
 // A página aberta compara com esta versão e se recarrega quando o Estúdio volta numa versão nova.
 const VERSAO_ESTUDIO = (() => { try { return JSON.parse(readFileSync(join(AQUI, 'package.json'), 'utf8')).version; } catch { return null; } })();
 const TIPOS = { '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json' };
+const LOGIN_CODEX_VENCIDO = 'o login do Codex venceu nesta máquina: rode `codex login` nela (sem navegador: `codex login --device-auth`), pare e inicie o orquestrador e envie de novo';
+// Só o que a sessão atual escreveu, sem códigos ANSI: o buffer de tela guarda sessões anteriores.
+const saidaDaSessaoAtual = (orq) => String(typeof orq.saidaRecente === 'function' ? orq.saidaRecente() : orq.tela(3000))
+  .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?<>=]*[ -\/]*[@-~]/g, '');
 const ESTATICOS = {
   '/': join(AQUI, 'public', 'index.html'),
   '/estudio.js': join(AQUI, 'public', 'estudio.js'),
@@ -579,7 +584,8 @@ function envLimpo(extra = {}) {
 export function envPty(extra = {}) {
   const permitidas = ['CI', 'npm_config_yes'];
   const env = extra && typeof extra === 'object' ? extra : {};
-  return envLimpo(Object.fromEntries(permitidas.filter((k) => Object.hasOwn(env, k)).map((k) => [k, env[k]])));
+  // O agy do time não se atualiza sozinho (o pty de Claude Code/Codex tira esta chave em envPtyHarness).
+  return { ...envLimpo(Object.fromEntries(permitidas.filter((k) => Object.hasOwn(env, k)).map((k) => [k, env[k]]))), AGY_CLI_DISABLE_AUTO_UPDATE: '1' };
 }
 
 /**
@@ -588,6 +594,7 @@ export function envPty(extra = {}) {
  */
 export function envPtyHarness(motor, extra = {}) {
   const env = envPty(extra);
+  delete env.AGY_CLI_DISABLE_AUTO_UPDATE;
   if (typeof extra?.BATUTA_PONTE === 'string') env.BATUTA_PONTE = extra.BATUTA_PONTE;
   for (const [k, v] of Object.entries(envDoHarness(motor))) { if (v === null || v === undefined) delete env[k]; else env[k] = v; }
   return env;
@@ -614,20 +621,21 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   // W8: o canal MCP do orquestrador. O Estúdio emite o token uma vez (no disco só o hash) e o grava SÓ na config do servidor MCP, fora do
   // repo: nunca no ambiente da sessão, que o shell, o hub e os agentes herdariam.
   let tokenCanal = '';
+  const tokenDoCanal = () => { try { tokenCanal ||= emitirTokenOrquestrador({ repo }); } catch { /* sem canal */ } return tokenCanal; };
   // Configs MCP do orquestrador: o navegador do projeto (VPS) e o canal batuta. O token do canal só existe nesses arquivos.
   const mcpArquivos = (t) => {
     const l = [];
     if (navegadorDisponivel(t)) l.push(navegador.gravarMcpOrquestrador(repo));
-    try { tokenCanal ||= emitirTokenOrquestrador({ repo }); l.push(gravarMcpDoCanal({ repo, token: tokenCanal })); } catch { /* sem canal, o orquestrador segue só com a CLI */ }
+    try { l.push(gravarMcpDoCanal({ repo, token: tokenDoCanal() })); } catch { /* sem canal, o orquestrador segue só com a CLI */ }
     return l;
   };
-  /** Por que o orquestrador não abre com a config do painel Time (Antigravity ainda não sobe como orquestrador), ou null. */
-  const recusaOrq = () => { const c = configOrq(lerTeam(repo)); return c.motor === 'agy' || !MOTORES_ORQ.includes(c.motor) ? montarComandoOrq({ repo, team: lerTeam(repo) }).erro : null; };
+  /** Por que o orquestrador não abre com a config do painel Time (motor que não é de orquestrador), ou null. */
+  const recusaOrq = () => { const c = configOrq(lerTeam(repo)); return !MOTORES_ORQ_SUPORTADOS.includes(c.motor) ? montarComandoOrq({ repo, team: lerTeam(repo) }).erro : null; };
   /** Comando do orquestrador pelo harness do painel Time. `orquestrador_cmd` do team.json (legado) manda no comando inteiro. */
   const prepararOrq = ({ gravar = true, nova = false, perfil = null } = {}) => {
     const t = lerTeam(repo);
     if (t.estudio?.orquestrador_cmd) return { ok: true, legado: true, cmd: t.estudio.orquestrador_cmd };
-    const r = montarComandoOrq({ repo, team: t, reg: lerJson(regOrq, {}), nova, nomeProj, pluginInstalado: pluginInstalado(), pluginDir, mcpArquivos: mcpArquivos(t), modeloPadrao: modeloClaude(), semModelo: !!perfil, home: homedir() });
+    const r = montarComandoOrq({ repo, team: t, reg: lerJson(regOrq, {}), nova, nomeProj, pluginInstalado: pluginInstalado(), pluginDir, mcpArquivos: mcpArquivos(t), tokenCanal: configOrq(t).motor === 'agy' ? tokenDoCanal() : '', modeloPadrao: modeloClaude(), semModelo: !!perfil, home: homedir() });
     if (r.ok && gravar) gravarJson(regOrq, { ...lerJson(regOrq, {}), ...r.reg });
     return r;
   };
@@ -679,7 +687,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     texto = String(texto).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
     // Sem a tela do Claude pronta (saiu e sobrou o shell, ainda abrindo, pergunta aberta), colar rodaria o texto como comando
     // ou escolheria pelo dono.
-    if (soClaude && !orqEstado.pronto()) throw new Error('o orquestrador não está pronto no terminal (pergunta aberta ou ainda abrindo)');
+    if (soClaude && !orqEstado.pronto()) throw new Error(loginNaTela(saidaDaSessaoAtual(orq), orq.harness) ? LOGIN_CODEX_VENCIDO : 'o orquestrador não está pronto no terminal (pergunta aberta ou ainda abrindo)');
     orq.escrever(`\x1b[200~${texto}\x1b[201~`);
     // Texto longo demora a entrar na caixa: Enter cedo demais fica perdido e a mensagem não sai.
     // Envia o Enter e confere; se o começo do texto continua na caixa de digitação, envia de novo.
@@ -709,7 +717,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     const t = lerTeam(repo);
     const cfgO = configOrq(t);
     const recusa = recusaOrq();
-    if (recusa) { avisarOrq(recusa, 'erro'); return false; } // Antigravity ainda não sobe como orquestrador: o terminal não abre
+    if (recusa) { avisarOrq(recusa, 'erro'); return false; } // motor que não é de orquestrador: o terminal não abre
     if (cfgO.motor === 'claude') confiarNoClaude(repo);
     // Ambiente do perfil gravado; se a chave sumiu, volta ao Claude original e avisa (nunca herda provedor). Perfil só vale no Claude.
     const reg = lerRegOrq();
@@ -730,13 +738,17 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       orq.direto = true; orq.harness = c.motor; orq.eventosPonte = c.eventos;
       orq.cmd = c.cmd; orq.args = c.args; orq.rotulo = c.rotulo; orq.env = { ...orq.env, ...c.env };
       if (c.aviso) avisarOrq(c.aviso);
+      if (c.semSandbox) { // o Codex sem sandbox do sistema: a trava é a política do hub; o dono vê no card e no registro
+        avisarOrq(c.avisoSandbox);
+        try { evento(repo, { tipo: 'orquestrador_sem_sandbox', harness: c.motor, sandbox: c.sandbox, motivo: c.avisoSandbox }); } catch { /* registro: melhor esforço */ }
+      }
     }
     orq.limiteVisto = orq.buffer.length; // a detecção de cota só olha o que vier depois deste início
   };
   /** Pedido de início pela tela: grava perfil e "conversa nova" e inicia. Erro (perfil sem chave) volta ao navegador. */
   orq.aoPedirInicio = (m) => {
     const recusa = recusaOrq();
-    if (recusa) throw new Error(recusa); // volta ao navegador: o Antigravity ainda não sobe como orquestrador
+    if (recusa) throw new Error(recusa); // volta ao navegador: motor que não é de orquestrador
     const perfil = m.perfil ? String(m.perfil) : null;
     envDoPerfil(perfil); // valida antes de iniciar
     gravarRegOrq({ perfil });
@@ -784,6 +796,13 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     const id = sessaoDaPonte(orq.eventosPonte);
     const reg = lerRegOrq();
     if (id && reg.harness === 'codex' && reg.sessionId !== id) gravarRegOrq({ sessionId: id });
+  }, 5000).unref();
+  // Antigravity: o id da conversa nasce com a sessão (pasta no brain do HOME do orquestrador); o registro o guarda para o --conversation.
+  setInterval(() => {
+    if (!orq.vivo || orq.harness !== 'agy') return;
+    const id = ultimaConversaAgyOrq(repo);
+    const reg = lerRegOrq();
+    if (id && reg.harness === 'agy' && reg.sessionId !== id) gravarRegOrq({ sessionId: id });
   }, 5000).unref();
   // Mensagem automática que acorda o orquestrador (vigia, despertador): só entra se o terminal estiver livre, no máximo 6 em 10 min.
   const orqEstado = criarOrqEstado({ orq, ocupado: (t) => ocupado(t), lerReg: lerRegOrq, gravarReg: gravarRegOrq });
@@ -1257,10 +1276,12 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         const texto = String(b.texto || '').trim();
         if (!texto || texto.length > 8000) return json(res, 400, { erro: 'texto inválido' });
         const novo = !orq.vivo;
+        // Login vencido na TUI do Codex: o erro diz para refazer o login, não "pergunta aberta".
+        if (!novo && loginNaTela(saidaDaSessaoAtual(orq), orq.harness)) return json(res, 409, { erro: LOGIN_CODEX_VENCIDO });
         // Pergunta aberta na TUI (Trust this folder?, permissão): o texto colado escolheria pelo dono ou se perderia. Não cola.
         if (!novo && orqEstado.estado().pergunta) return json(res, 409, { erro: 'o orquestrador está esperando uma resposta sua no terminal (pergunta aberta): responda lá e envie de novo' });
         orq.envioManual = true; // este pedido já leva a instrução: o "continuar" automático não entra
-        const recente = novo || orq.harness === 'codex' || Date.now() - (Date.parse(orq.inicio) || 0) < 120000; // acabou de abrir: pode ainda não ser a TUI (o Codex confere sempre)
+        const recente = novo || orq.harness === 'codex' || orq.harness === 'agy' || Date.now() - (Date.parse(orq.inicio) || 0) < 120000; // acabou de abrir: pode ainda não ser a TUI (o Codex e o agy conferem sempre)
         try { orq.iniciar(); await enviarAoOrq(texto, novo, { soClaude: recente }); } finally { orq.envioManual = false; }
         return json(res, 200, { ok: true, iniciado: novo });
       }
@@ -1294,7 +1315,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         confiarPasta(cwd); // senão o agy para na pergunta "Do you trust this folder?"
         const term = ehOc
           ? new Terminal(id, { rotulo: `${b.agente} · histórico`, cmd: ocExe, args: [...ocPre, cwd, '--session', s.sessionId], cwd, env: envLimpo(envOpencodeTime()), sobDemanda: false })
-          : new Terminal(id, { rotulo: `${b.agente} · histórico`, cmd: agyExe, args: [...agyPre, '--agent', s.persona || 'sdlc-dev', '--conversation', s.sessionId], cwd, env: envLimpo(), sobDemanda: false });
+          : new Terminal(id, { rotulo: `${b.agente} · histórico`, cmd: agyExe, args: [...agyPre, '--agent', s.persona || 'sdlc-dev', '--conversation', s.sessionId], cwd, env: envPty(), sobDemanda: false });
         term.arquivo = telaDe(id);
         terminais.set(id, term);
         term.iniciar();
