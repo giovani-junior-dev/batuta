@@ -14,7 +14,7 @@ import { homeAgy, registrarProjeto } from '../hub/lib/projetos.mjs';
 import { sistema } from '../hub/lib/sistema.mjs';
 import { painelOrquestrador } from './painel-orq.mjs';
 import { versionado } from '../hub/lib/confiados.mjs';
-import { ehLimite, envDoPerfil, listarPerfis, rotuloDe, semProvedor } from './perfis.mjs';
+import { envDoPerfil, listarPerfis, rotuloDe, semProvedor } from './perfis.mjs';
 import { dentro, gravarJson, lerJson, urlDoPedido } from '../hub/lib/util.mjs';
 import { criarConexoes, criarLimiteTroca, gerarToken, regravarToken } from '../hub/lib/token-acesso.mjs';
 import { configReason, estadoReason, instrucoes as instrucoesReason } from '../hub/lib/reason-network.mjs';
@@ -35,11 +35,13 @@ import { configAutonomia, MODOS_AUTONOMIA, validarAutonomia } from '../hub/lib/a
 import { exigirDono } from '../hub/lib/dono-sessao.mjs';
 import { conferirOrigem, registrarOrigem } from '../hub/lib/config-origem.mjs';
 import { deveAcordar, estagioRodando, lerAusente, pendencias, retomarAusente } from '../hub/lib/ausente.mjs';
-import { textoAlerta } from '../hub/lib/alertas.mjs';
+import { alertarDono, textoAlerta } from '../hub/lib/alertas.mjs';
+import { decidirCotaOrquestrador, registrarCotaOrquestrador } from '../hub/lib/cota-orquestrador.mjs';
+import { orquestradorDoTeam } from '../hub/lib/capacidades.mjs';
 import { comEstado } from '../hub/lib/resumo-estado.mjs';
 import * as despertador from '../hub/lib/despertador.mjs';
 import { criarOrqEstado, loginNaTela, naCaixa as estaNaCaixa } from './orq-estado.mjs';
-import { arquivoDaSessao, criarRetomadaApi, fimDoArquivo } from './orq-api-erro.mjs';
+import { arquivoDaSessao, criarFonteErroApi, criarRetomadaApi, erroDeApiNoFim, erroDeApiNaTela, fimDoArquivo } from './orq-api-erro.mjs';
 import { raizWorktrees } from '../hub/lib/worktrees.mjs';
 import { confiarPasta } from '../hub/lib/worker-tui.mjs';
 import { HARNESS_TUI, argsSeguros, binDoHarness, envDoHarness, lerReabrir, ponteValida, raizTui } from '../hub/lib/harness-tui.mjs';
@@ -48,8 +50,9 @@ import * as navegador from '../hub/lib/navegador.mjs';
 import { nomeDoProjeto } from '../hub/lib/projetos.mjs';
 import { emitirTokenOrquestrador, gravarMcpDoCanal } from '../hub/lib/canal-orquestrador.mjs';
 import { arquivoModulo, carregarRotas, paginaComModulos } from './modulos.mjs';
-import { MOTORES_ORQ, MOTORES_ORQ_SUPORTADOS, NOME_HARNESS, configOrq, niveisDoOrq } from './orq-config.mjs';
-import { montarComandoOrq, sessaoDaPonte } from './orq-comando.mjs';
+import { MOTORES_ORQ, MOTORES_ORQ_SUPORTADOS, NOME_HARNESS, configOrq, equipeComOrquestradorEfetivo, niveisDoOrq } from './orq-config.mjs';
+import { criarTrocaCota, cotaNaTela, rateLimitsDoRollout, rolloutDoCodex } from './orq-cota.mjs';
+import { homeCodexOrq, montarComandoOrq, sessaoDaPonte } from './orq-comando.mjs';
 import { ultimaConversaAgyOrq } from '../hub/lib/orquestrador-agy.mjs';
 import { vigiarParada } from './parada.mjs';
 import { connect as conectarSocket } from 'node:net';
@@ -228,8 +231,17 @@ export function configTime(repo) {
       return [p, { motor, auto: false, modelo: v.modelo, esforco: NIVEIS.includes(esf[p]) ? esf[p] : (proprio ? v.esforco : null), efetivo: proprio || modelos[motor].padrao }];
     })),
     esforcoOrq: NIVEIS_ORQ.includes(team.estudio?.esforco_orq) ? team.estudio.esforco_orq : null,
-    // W9: o orquestrador como linha do painel (harness, modelo e esforço). Sem a chave no team.json vale o Claude de sempre.
-    orquestrador: { ...(({ motor, modelo, esforco }) => ({ motor, modelo, esforco }))(configOrq(team)), motores: MOTORES_ORQ, suportados: MOTORES_ORQ_SUPORTADOS, niveis: Object.fromEntries(MOTORES_ORQ.map((m) => [m, niveisDoOrq(m)])) },
+    // W9: o orquestrador como linha do painel (harness, modelo e esforço) e a reserva em outro harness.
+    orquestrador: (() => {
+      const o = configOrq(team);
+      const r = orquestradorDoTeam(team).reserva;
+      return {
+        motor: o.motor, modelo: o.modelo, esforco: o.esforco,
+        reserva: r ? { motor: r.harness, modelo: r.modelo } : null,
+        motores: MOTORES_ORQ, suportados: MOTORES_ORQ_SUPORTADOS,
+        niveis: Object.fromEntries(MOTORES_ORQ.map((m) => [m, niveisDoOrq(m)])),
+      };
+    })(),
     enxame: enxameDoTime(team),
     autonomia: { ...configAutonomia(team), modos: MODOS_AUTONOMIA },
   };
@@ -339,13 +351,26 @@ export function salvarTime(repo, b, catalogo = null) {
     if (b.esforcoOrq && !NIVEIS_ORQ.includes(b.esforcoOrq)) throw new Error('esforço do orquestrador inválido');
     if (b.esforcoOrq) estudio.esforco_orq = b.esforcoOrq; else delete estudio.esforco_orq;
   }
-  // W9: harness, modelo e esforço do orquestrador (team.json → orquestrador). O esforço antigo (estudio.esforco_orq) migra para cá.
+  // W9: harness, modelo e esforço do orquestrador (team.json → orquestrador) e a reserva em outro harness.
   if (b.orquestrador !== undefined) {
     const o = b.orquestrador;
     if (!o || typeof o !== 'object' || Array.isArray(o) || !MOTORES_ORQ.includes(o.motor)) throw new Error('motor do orquestrador inválido');
     if (o.modelo && !MODELO.test(o.modelo)) throw new Error('modelo do orquestrador inválido');
     if (o.esforco && !niveisDoOrq(o.motor).includes(o.esforco)) throw new Error('esforço do orquestrador inválido');
-    orquestrador = { motor: o.motor, ...(o.modelo ? { modelo: o.modelo } : {}), ...(o.esforco ? { esforco: o.esforco } : {}) };
+    let reserva;
+    if (o.reserva === null) reserva = null;
+    else if (o.reserva !== undefined) {
+      const r = o.reserva;
+      if (!r || typeof r !== 'object' || Array.isArray(r)) throw new Error('motor reserva do orquestrador inválido');
+      if (!MOTORES_ORQ_SUPORTADOS.includes(r.motor)) throw new Error('motor reserva do orquestrador inválido');
+      if (r.motor === o.motor) throw new Error('a reserva do orquestrador precisa ser outro harness');
+      if (r.modelo && !MODELO.test(r.modelo)) throw new Error('modelo da reserva do orquestrador inválido');
+      reserva = { motor: r.motor, ...(r.modelo ? { modelo: r.modelo } : {}) };
+    } else {
+      const atual = orquestradorDoTeam(t).reserva;
+      reserva = atual && atual.harness !== o.motor ? { motor: atual.harness, ...(atual.modelo ? { modelo: atual.modelo } : {}) } : null;
+    }
+    orquestrador = { motor: o.motor, ...(o.modelo ? { modelo: o.modelo } : {}), ...(o.esforco ? { esforco: o.esforco } : {}), ...(reserva ? { reserva } : {}) };
     delete estudio.esforco_orq;
   }
   const novo = { ...t, motores, modelos, estudio, ...(orquestrador ? { orquestrador } : {}) };
@@ -411,6 +436,9 @@ class Terminal {
     Object.assign(this, { id, rotulo, cmd, args, cwd, env, sobDemanda });
     this.proc = null; this.buffer = ''; this.clientes = new Set(); this.cols = 120; this.rows = 32;
     this.inicio = null; this.fim = null; this.codigo = null; this.ultimaSaida = 0;
+    this.totalSaida = 0; // total de caracteres já emitidos: só cresce, mesmo com o buffer cortado
+    this.ultimoEnter = null; // totalSaida no último Enter escrito nesta sessão (null: ainda não houve turno)
+    this.trocando = false; // troca do orquestrador por cota em curso
   }
   get vivo() { return !!this.proc; }
   iniciar() {
@@ -419,8 +447,10 @@ class Terminal {
     const pty = exigir('@lydell/node-pty');
     this.proc = pty.spawn(this.cmd, this.args, { name: 'xterm-256color', cols: this.cols, rows: this.rows, cwd: this.cwd, env: this.env, useConptyDll: false });
     this.inicio = new Date().toISOString(); this.fim = null; this.codigo = null; this.desdeInicio = '';
+    this.ultimoEnter = null;
     this.proc.onData((d) => {
       this.ultimaSaida = Date.now();
+      this.totalSaida += d.length;
       this.buffer = (this.buffer + d).slice(-600000);
       this.desdeInicio = (this.desdeInicio + d).slice(-60000);
       this.agendarGravacao();
@@ -450,7 +480,13 @@ class Terminal {
     this.vigiaPid = setInterval(() => { if (this.parando || !pidVivo(proc.pid)) this.encerrar(proc, null); }, 2000);
     this.vigiaPid.unref?.();
   }
-  escrever(d) { if (this.proc) try { this.proc.write(d); } catch { /* console fechado: o vigia do PID encerra */ } }
+  escrever(d) {
+    if (!this.proc) return;
+    try { this.proc.write(d); } catch { return; /* console fechado: o vigia do PID encerra */ }
+    if (String(d).includes('\r')) this.ultimoEnter = this.totalSaida;
+  }
+  totalEmitido() { return this.totalSaida; }
+  marcaDoTurno() { return this.ultimoEnter; }
   agendarGravacao() {
     if (!this.arquivo || this.timerGravar) return;
     this.timerGravar = setTimeout(() => { this.timerGravar = null; this.gravar(); }, 2000);
@@ -468,6 +504,15 @@ class Terminal {
   /** Texto visível recente, sem códigos ANSI (para o hub detectar prontidão, perguntas e erros). */
   tela(n = 8000) {
     return this.buffer.slice(-n * 3).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b[()][A-Za-z0-9]/g, '').slice(-n);
+  }
+  /** Últimos n caracteres visíveis emitidos depois da marca absoluta `marca` (totalEmitido). */
+  textoDesde(marca, n = 1200) {
+    const inicioBuffer = this.totalSaida - this.buffer.length;
+    const de = Math.max(Number.isFinite(marca) ? marca : 0, inicioBuffer);
+    if (de >= this.totalSaida) return '';
+    return this.buffer.slice(Math.max(0, de - inicioBuffer))
+      .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b[()][A-Za-z0-9]/g, '')
+      .slice(-n);
   }
   anexar(ws) {
     this.clientes.add(ws);
@@ -630,13 +675,18 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     return l;
   };
   /** Por que o orquestrador não abre com a config do painel Time (motor que não é de orquestrador), ou null. */
-  const recusaOrq = () => { const c = configOrq(lerTeam(repo)); return !MOTORES_ORQ_SUPORTADOS.includes(c.motor) ? montarComandoOrq({ repo, team: lerTeam(repo) }).erro : null; };
+  const recusaOrq = () => {
+    const t = equipeComOrquestradorEfetivo(lerTeam(repo), lerJson(regOrq, {}));
+    const c = configOrq(t);
+    return !MOTORES_ORQ_SUPORTADOS.includes(c.motor) ? montarComandoOrq({ repo, team: t }).erro : null;
+  };
   /** Comando do orquestrador pelo harness do painel Time. `orquestrador_cmd` do team.json (legado) manda no comando inteiro. */
   const prepararOrq = ({ gravar = true, nova = false, perfil = null } = {}) => {
-    const t = lerTeam(repo);
+    const regAtual = lerJson(regOrq, {});
+    const t = equipeComOrquestradorEfetivo(lerTeam(repo), regAtual);
     if (t.estudio?.orquestrador_cmd) return { ok: true, legado: true, cmd: t.estudio.orquestrador_cmd };
-    const r = montarComandoOrq({ repo, team: t, reg: lerJson(regOrq, {}), nova, nomeProj, pluginInstalado: pluginInstalado(), pluginDir, mcpArquivos: mcpArquivos(t), tokenCanal: configOrq(t).motor === 'agy' ? tokenDoCanal() : '', modeloPadrao: modeloClaude(), semModelo: !!perfil, home: homedir() });
-    if (r.ok && gravar) gravarJson(regOrq, { ...lerJson(regOrq, {}), ...r.reg });
+    const r = montarComandoOrq({ repo, team: t, reg: regAtual, nova, nomeProj, pluginInstalado: pluginInstalado(), pluginDir, mcpArquivos: mcpArquivos(t), tokenCanal: configOrq(t).motor === 'agy' ? tokenDoCanal() : '', modeloPadrao: modeloClaude(), semModelo: !!perfil, home: homedir() });
+    if (r.ok && gravar) gravarJson(regOrq, { ...regAtual, ...r.reg });
     return r;
   };
   // Perfil de LLM do orquestrador (claude-kit). null = Claude original (a conta logada).
@@ -652,8 +702,9 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     return /^[\w.[\]-]{1,80}$/.test(m) ? m : 'opus';
   };
   const argsOrq = (c) => (process.platform === 'win32' ? ['-NoLogo', '-NoExit', '-Command', c] : ['-lc', `${c}; exec ${process.env.SHELL || 'bash'}`]);
-  const harnessInicial = configOrq(team).motor; // só o rótulo: o comando de verdade é montado ao iniciar (antesDeIniciar)
+  const harnessInicial = configOrq(equipeComOrquestradorEfetivo(team, lerJson(regOrq, {}))).motor; // só o rótulo: o comando de verdade é montado ao iniciar (antesDeIniciar)
   const cmdOrq = NOME_HARNESS[harnessInicial] || String(harnessInicial);
+  let controleCota = null;
   const orq = new Terminal('orq', {
     rotulo: cmdOrq, sobDemanda: true, cwd: repo,
     env: envLimpo(ENV_ORQ), // o hook de início de sessão sabe que este Claude já está no Estúdio
@@ -664,11 +715,17 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   let filaAlertas = [];
   let timerAlertas = null;
   const hubArq = join(AQUI, '..', 'hub', 'agy-hub.mjs');
+  const TROCA_COTA_MS = 'o Estúdio está trocando o orquestrador por causa da cota: tente de novo em um minuto';
+  const adiarAlertas = () => { clearTimeout(timerAlertas); timerAlertas = setTimeout(entregarAlertas, 3000); };
   async function entregarAlertas() {
+    timerAlertas = null;
+    if (!filaAlertas.length) return;
+    if (orq.trocando) { adiarAlertas(); return; } // devolve o lote à fila: nada se perde e nada é colado no terminal que vai fechar
     const lote = filaAlertas; filaAlertas = [];
     if (!lote.length) return;
     const texto = lote.map((a) => textoAlerta(a, hubArq)).join('\n\n');
-    if (!orq.vivo) { if (lerAusente(repo)) orq.iniciar(); else return; } // sem orquestrador aberto e dono presente: fica no registro e na tela
+    if (!orq.vivo) { if (lerAusente(repo) && !orq.trocando) orq.iniciar(); else return; } // sem orquestrador aberto e dono presente: fica no registro e na tela
+    if (orq.trocando) { filaAlertas = [...lote, ...filaAlertas]; adiarAlertas(); return; }
     await enviarAoOrq(texto, false, { soClaude: true }).catch(() => {}); // sem o Claude pronto, o alerta fica no registro e na tela
   }
   /** Espera a TUI do Claude ficar quieta (pronta para digitar) e cola o texto com Enter. */
@@ -705,22 +762,22 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   // o Estúdio manda ele continuar sozinho. Sem isso a sessão retomada ficaria esperando alguém digitar.
   function continuarSeAusente() {
     const a = lerAusente(repo);
-    if (!a || a.parado || orq.envioManual) return;
+    if (!a || a.parado || orq.envioManual || orq.trocando) return;
     const itens = pendencias(repo, a);
     if (!itens.length) return;
     const texto = `[agy-sdlc · modo ausente] O Estúdio reabriu o orquestrador e ainda há trabalho: ${itens.map((i) => `${i.slug} (${i.situacao})`).join('; ')}. Continue de onde parou com /agy-sdlc:run ${itens[0].slug}, sem perguntar.`;
-    setTimeout(() => { if (!orq.envioManual) enviarAoOrq(comEstado(repo, texto), true, { soClaude: true }).catch(() => {}); }, 500);
+    setTimeout(() => { if (!orq.envioManual && !orq.trocando) enviarAoOrq(comEstado(repo, texto), true, { soClaude: true }).catch(() => {}); }, 500);
   }
   orq.antesDeIniciar = () => {
     setTimeout(continuarSeAusente, 0);
     const nova = !!orq.novaConversa; orq.novaConversa = false;
-    const t = lerTeam(repo);
+    const reg = lerRegOrq();
+    const t = equipeComOrquestradorEfetivo(lerTeam(repo), reg);
     const cfgO = configOrq(t);
     const recusa = recusaOrq();
     if (recusa) { avisarOrq(recusa, 'erro'); return false; } // motor que não é de orquestrador: o terminal não abre
     if (cfgO.motor === 'claude') confiarNoClaude(repo);
     // Ambiente do perfil gravado; se a chave sumiu, volta ao Claude original e avisa (nunca herda provedor). Perfil só vale no Claude.
-    const reg = lerRegOrq();
     if (reg.paradoPeloDono) gravarRegOrq({ paradoPeloDono: null });
     if (reg.perfil && cfgO.motor !== 'claude') { gravarRegOrq({ perfil: null }); avisarOrq(`o perfil ${reg.perfil} só vale no Claude Code; o orquestrador abre com ${NOME_HARNESS[cfgO.motor]}`); reg.perfil = null; }
     try { orq.env = envOrq(reg.perfil || null); orq.perfil = reg.perfil || null; }
@@ -743,10 +800,12 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         try { evento(repo, { tipo: 'orquestrador_sem_sandbox', harness: c.motor, sandbox: c.sandbox, motivo: c.avisoSandbox }); } catch { /* registro: melhor esforço */ }
       }
     }
-    orq.limiteVisto = orq.buffer.length; // a detecção de cota só olha o que vier depois deste início
+    orq.limiteVisto = orq.totalEmitido(); // a detecção de cota só olha o que vier depois deste início
+    controleCota?.reiniciar?.();
   };
   /** Pedido de início pela tela: grava perfil e "conversa nova" e inicia. Erro (perfil sem chave) volta ao navegador. */
   orq.aoPedirInicio = (m) => {
+    if (orq.trocando) throw new Error(TROCA_COTA_MS);
     const recusa = recusaOrq();
     if (recusa) throw new Error(recusa); // volta ao navegador: motor que não é de orquestrador
     const perfil = m.perfil ? String(m.perfil) : null;
@@ -766,49 +825,85 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     alertasRecentes.push({ slug: '-', run: '-', agente: 'orquestrador', codigo: 'orquestrador_perfil', nivel, detalhe, t: new Date().toISOString() });
     if (alertasRecentes.length > 50) alertasRecentes.shift();
   }
-  // Reserva automática: cota do Claude acabou (mensagem de limite na tela) → reinicia no perfil reserva,
-  // continuando a mesma conversa, e manda ele seguir. No máximo uma troca a cada 30 min.
-  setInterval(() => {
-    if (!orq.vivo || (orq.harness && orq.harness !== 'claude')) return; // a cota e o perfil reserva são do Claude
-    const reg = lerRegOrq();
-    if (reg.perfil || !reg.reserva) return;
-    // Só conta a mensagem de limite que apareceu depois do início desta sessão, no fim da tela visível, com o
-    // Claude parado há 5 s (é assim que ele fica quando a cota acaba). Texto sobre "limite" no meio do trabalho
-    // (código, logs) não dispara: ou não está no fim da tela, ou o terminal ainda está ativo.
-    // (A TUI do Claude repinta a status line o tempo todo, então "sem saída" não serve: vale "não está trabalhando".)
-    if (orq.buffer.length <= (orq.limiteVisto || 0) || ocupado(orq) || !ehLimite(orq.tela(1200))) { orq.limiteDesde = 0; return; }
-    if (!orq.limiteDesde) { orq.limiteDesde = Date.now(); return; } // precisa continuar na tela na checagem seguinte
-    orq.limiteDesde = 0;
-    orq.limiteVisto = orq.buffer.length;
-    if (reg.reservaEm && Date.now() - Date.parse(reg.reservaEm) < 30 * 60000) return;
-    try { envDoPerfil(reg.reserva); } catch (e) { avisarOrq(`a cota do Claude acabou, mas a reserva ${reg.reserva} não abre: ${e.message}`, 'erro'); gravarRegOrq({ reservaEm: new Date().toISOString() }); return; }
-    gravarRegOrq({ perfil: reg.reserva, reservaEm: new Date().toISOString() });
-    avisarOrq(`a cota do Claude acabou; o orquestrador foi reiniciado com ${rotuloDe(reg.reserva)}, na mesma conversa`);
-    pararOrq();
-    setTimeout(() => {
-      orq.iniciar();
-      enviarAoOrq(comEstado(repo, `[agy-sdlc] A cota do Claude acabou e o Estúdio reiniciou você com o perfil ${rotuloDe(reg.reserva)}, na mesma conversa. Continue de onde parou, sem perguntar.`), true, { soClaude: true }).catch(() => {});
-    }, 3000);
-  }, 5000).unref();
+
+  // Codex não aceita id de sessão fixo e o agy também não: o id nasce com a conversa. Copia o id para o registro
+  // (o `resume`/`--conversation` usa) e a troca de cota chama antes de montar emReserva.
+  function anotarSessaoOrq() {
+    // Codex: a ponte vê o id no SessionStart.
+    if (orq.vivo && orq.harness === 'codex' && orq.eventosPonte) {
+      const id = sessaoDaPonte(orq.eventosPonte);
+      const reg = lerRegOrq();
+      if (id && reg.harness === 'codex' && reg.sessionId !== id) gravarRegOrq({ sessionId: id });
+      return;
+    }
+    // Antigravity: pasta no brain do HOME do orquestrador.
+    if (orq.vivo && orq.harness === 'agy') {
+      const id = ultimaConversaAgyOrq(repo);
+      const reg = lerRegOrq();
+      if (id && reg.harness === 'agy' && reg.sessionId !== id) gravarRegOrq({ sessionId: id });
+    }
+  }
   // Codex não aceita id de sessão fixo: o id nasce com a conversa. A ponte o vê no SessionStart e o registro guarda para o `resume`.
-  setInterval(() => {
-    if (!orq.vivo || orq.harness !== 'codex' || !orq.eventosPonte) return;
-    const id = sessaoDaPonte(orq.eventosPonte);
-    const reg = lerRegOrq();
-    if (id && reg.harness === 'codex' && reg.sessionId !== id) gravarRegOrq({ sessionId: id });
-  }, 5000).unref();
+  setInterval(anotarSessaoOrq, 5000).unref();
   // Antigravity: o id da conversa nasce com a sessão (pasta no brain do HOME do orquestrador); o registro o guarda para o --conversation.
-  setInterval(() => {
-    if (!orq.vivo || orq.harness !== 'agy') return;
-    const id = ultimaConversaAgyOrq(repo);
-    const reg = lerRegOrq();
-    if (id && reg.harness === 'agy' && reg.sessionId !== id) gravarRegOrq({ sessionId: id });
-  }, 5000).unref();
+  setInterval(anotarSessaoOrq, 5000).unref();
   // Mensagem automática que acorda o orquestrador (vigia, despertador): só entra se o terminal estiver livre, no máximo 6 em 10 min.
   const orqEstado = criarOrqEstado({ orq, ocupado: (t) => ocupado(t), lerReg: lerRegOrq, gravarReg: gravarRegOrq });
+  // Cota do orquestrador (orq-cota.mjs): no Claude com perfil reserva vale a troca de perfil; nos outros casos decide
+  // reserva de harness ou espera; passada a voltaEm, volta ao principal. A máquina fica no módulo; aqui só a ligação.
+  controleCota = criarTrocaCota({
+    relogio: Date.now,
+    tela: (n) => orq.tela(n),
+    textoDesde: (marca, n) => orq.textoDesde(marca, n),
+    marcaTurno: () => orq.marcaDoTurno(),
+    bufferLength: () => orq.totalEmitido(),
+    lerVisto: () => orq.limiteVisto || 0,
+    marcarVisto: (n) => { orq.limiteVisto = n; },
+    lerReg: lerRegOrq,
+    gravarReg: gravarRegOrq,
+    anotarSessao: anotarSessaoOrq,
+    lerTeam: () => lerTeam(repo),
+    harnessAtual: () => orq.harness,
+    vivo: () => orq.vivo,
+    ocupado: () => orqEstado.estado().ocupado,
+    digitando: () => orqEstado.digitando(),
+    pergunta: () => orqEstado.estado().pergunta,
+    estagioVivo: () => {
+      if (lerTeam(repo)?.laco === 'hub') return false; // estágio do hub é processo destacado do Estúdio, não depende deste terminal
+      try { return demandas(repo).some((d) => estagioRodando(repo, d.slug)); } catch { return false; }
+    },
+    lerEnvioManual: () => !!orq.envioManual,
+    marcarEnvioManual: (v) => { orq.envioManual = !!v; },
+    marcarTrocando: (v) => { orq.trocando = !!v; },
+    escrever: (d) => orq.escrever(d),
+    parar: async () => {
+      pararOrq();
+      for (let i = 0; i < 50 && orq.vivo; i++) await new Promise((r) => setTimeout(r, 100));
+    },
+    iniciar: () => orq.iniciar(),
+    enviar: (texto, novo) => enviarAoOrq(texto, novo, { soClaude: true }),
+    comEstado: (texto) => comEstado(repo, texto),
+    avisar: (texto, nivel) => avisarOrq(texto, nivel),
+    alertarDono: (a) => alertarDono(repo, a),
+    alertarReserva: (decisao) => alertarDono(repo, { tipo: decisao.alerta.tipo, texto: decisao.alerta.texto }),
+    registrarEspera: (decisao) => registrarCotaOrquestrador(repo, decisao, { agora: Date.now() }),
+    decidir: decidirCotaOrquestrador,
+    lerRateLimitsCodex: () => rateLimitsDoRollout({ codexHome: homeCodexOrq(repo), sessionId: lerRegOrq().sessionId }),
+    lerRolloutCodex: () => {
+      if ((orq.harness || 'claude') !== 'codex') return null;
+      const arq = rolloutDoCodex(homeCodexOrq(repo), lerRegOrq().sessionId);
+      return arq ? fimDoArquivo(arq) : null;
+    },
+    inicio: () => orq.inicio,
+    evento: (obj) => evento(repo, obj),
+    validarPerfil: (id) => { try { envDoPerfil(id); return null; } catch (e) { return e.message; } },
+    perfilRotulo: rotuloDe,
+  });
+  if (!modoTeste()) setInterval(() => { controleCota.tocar().catch(() => {}); }, Number(process.env.AGY_SDLC_COTA_ORQ_MS) || 5000).unref();
   let acordadasEm = [];
   /** Por que não dá para acordar agora (código de vigia-textos.mjs, rec.<código>), ou null. */
   function recusaAcordar() {
+    if (orq.trocando) return 'troca';
     if (orq.envioManual) return 'envio';
     const e = orqEstado.estado();
     if (e.digitando) return 'digitando';
@@ -826,7 +921,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       if (novo && orq.vivo) { pararOrq(); for (let i = 0; i < 25 && orq.vivo; i++) await new Promise((r) => setTimeout(r, 200)); } // só sobrou o shell
       orq.iniciar();
       await enviarAoOrq(comEstado(repo, texto), novo, { soClaude: true });
-    } finally { orq.envioManual = false; }
+    } finally { if (!orq.trocando) orq.envioManual = false; }
   }
   // Despertador (agy-hub despertar): vencido, acorda o orquestrador com a nota. Terminal ocupado: tenta de novo no próximo minuto.
   // Orquestrador que o dono fechou não reabre por causa dele: a nota espera. Três envios sem sucesso: sai da lista e vira alerta na tela.
@@ -841,13 +936,53 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       for (const d of desistir) avisarOrq(`o despertador não conseguiu acordar o orquestrador (${e.message}): ${d.nota}`, 'erro');
     });
   }
-  // F22: turno que morreu com "API Error: ..." (conexão caiu no meio da resposta) deixa a conversa parada e nada a acordava:
-  // uma retomada por erro, com teto por hora (orq-api-erro.mjs). Só no Claude vivo, sem o dono digitando nem pergunta na tela.
+  // F22: turno que morreu por erro de API deixa a conversa parada e nada a acordava: uma retomada por erro, com teto
+  // por hora (orq-api-erro.mjs). Claude lê a transcrição; no Codex vale o rollout (com a tela de reserva); agy lê só
+  // o que saiu depois do último Enter.
   let retomandoApi = false;
+  const esperaApiBruta = process.env.AGY_SDLC_RETOMADA_API_ESPERA_MS;
+  const esperaApi = esperaApiBruta !== undefined && esperaApiBruta !== '' && Number.isFinite(Number(esperaApiBruta)) ? Number(esperaApiBruta) : undefined;
+  const fonteErroTela = criarFonteErroApi({
+    harness: () => orq.harness || 'claude',
+    marca: () => orq.marcaDoTurno(),
+    lerRollout: () => {
+      if ((orq.harness || 'claude') !== 'codex') return null;
+      const arq = rolloutDoCodex(homeCodexOrq(repo), lerRegOrq().sessionId);
+      return arq ? fimDoArquivo(arq) : null;
+    },
+    lerTela: () => {
+      const marca = orq.marcaDoTurno();
+      return marca == null ? '' : orq.textoDesde(marca, 2000);
+    },
+    inicio: () => orq.inicio,
+  });
+  const fonteErroApi = () => {
+    if (!orqEstado.vivo()) return null;
+    const harness = orq.harness || 'claude';
+    if (harness === 'claude') {
+      const arq = arquivoDaSessao(lerRegOrq().sessionId);
+      return arq ? erroDeApiNoFim(fimDoArquivo(arq)) : null;
+    }
+    if (harness !== 'codex' && harness !== 'agy') return null;
+    return fonteErroTela();
+  };
+  // Na tela com erro de API, "esc to interrupt" antes do erro é resto do turno e não segura a retomada.
+  const telaEmErroApi = () => {
+    const h = orq.harness || 'claude';
+    if (h !== 'codex' && h !== 'agy') return false;
+    const m = orq.marcaDoTurno();
+    return m != null && !!erroDeApiNaTela(orq.textoDesde(m, 2000), h);
+  };
   const retomadaApi = criarRetomadaApi({
-    lerFim: () => { if (!orqEstado.vivo()) return null; const arq = arquivoDaSessao(lerRegOrq().sessionId); return arq ? fimDoArquivo(arq) : null; },
+    fonte: fonteErroApi,
+    harness: () => orq.harness || 'claude',
+    espera: esperaApi,
     enviar: (texto) => acordarOrq(texto),
-    recusa: () => recusaAcordar() || (orqEstado.estado().paradoPeloDono ? 'dono' : null),
+    recusa: () => {
+      const r = recusaAcordar();
+      if (r === 'ocupado' && telaEmErroApi()) return orqEstado.estado().paradoPeloDono ? 'dono' : null;
+      return r || (orqEstado.estado().paradoPeloDono ? 'dono' : null);
+    },
     registrar: (o) => { try { appendFileSync(join(repo, '.agy-sdlc', 'eventos.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n'); } catch { /* sem eventos */ } },
     avisar: (texto) => avisarOrq(texto, 'erro'),
   });
@@ -904,14 +1039,24 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     const arq = telaDe(id);
     if (!arq || !existsSync(arq)) return null;
     const term = new Terminal(id, { rotulo: id, cmd: agyExe, args: [], cwd: repo, env: envLimpo(), sobDemanda: false });
-    term.buffer = readFileSync(arq, 'utf8'); term.arquivo = arq; term.fim = new Date().toISOString();
+    term.buffer = readFileSync(arq, 'utf8'); term.totalSaida = term.buffer.length; term.arquivo = arq; term.fim = new Date().toISOString();
     terminais.set(id, term);
     return term;
   };
   // Card mostra terminal se há um vivo, um em memória ou uma tela salva; senão, o resumo de eventos.
   // O terminal diz o que está acontecendo de fato: Claude Code mostra "esc to interrupt" enquanto trabalha,
   // e o agy mostra "esc to cancel".
-  const ocupado = (term) => { if (!term?.vivo) return false; const t = term.tela(3000).replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, ''); return /esc to (interrupt|cancel)|Working \(/i.test(t.slice(-1500)); };
+  const ocupado = (term) => {
+    if (!term?.vivo) return false;
+    const t = term.tela(3000).replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '');
+    const trecho = t.slice(-1500);
+    if (/esc to interrupt|Working \(/i.test(trecho)) return true;
+    if (/esc to cancel/i.test(trecho)) {
+      // O menu de limite do Claude traz "Esc to cancel" no rodapé: com a mensagem de cota na tela, não é trabalho em curso.
+      return !(term.harness === 'claude' && cotaNaTela(t, 'claude'));
+    }
+    return false;
+  };
   const orqOcupado = () => orq.vivo && Date.now() - (orq.ultimaSaida || 0) < 4000;
   // OpenCode: o hub sobe o ACP com servidor HTTP (porta + senha em <run>/opencode-servidor.json, que o navegador
   // nunca recebe). O card abre "opencode attach" na mesma sessão: TUI real, enquanto o hub segue decidindo as permissões.
@@ -1171,7 +1316,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
       }
       if (url.pathname === '/api/orq/perfis' && req.method === 'GET') {
         const reg = lerRegOrq();
-        const cfgO = configOrq(lerTeam(repo));
+        const cfgO = configOrq(equipeComOrquestradorEfetivo(lerTeam(repo), reg));
         return json(res, 200, { perfis: listarPerfis(), atual: orq.vivo ? (orq.perfil || null) : (reg.perfil || null), reserva: reg.reserva || null, vivo: orq.vivo, esforco: cfgO.esforco, motor: cfgO.motor });
       }
       if (req.method === 'POST' && url.pathname === '/api/orq/reserva') {
@@ -1275,6 +1420,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         const b = await lerCorpo(req);
         const texto = String(b.texto || '').trim();
         if (!texto || texto.length > 8000) return json(res, 400, { erro: 'texto inválido' });
+        if (orq.trocando) return json(res, 409, { erro: TROCA_COTA_MS });
         const novo = !orq.vivo;
         // Login vencido na TUI do Codex: o erro diz para refazer o login, não "pergunta aberta".
         if (!novo && loginNaTela(saidaDaSessaoAtual(orq), orq.harness)) return json(res, 409, { erro: LOGIN_CODEX_VENCIDO });
@@ -1282,7 +1428,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
         if (!novo && orqEstado.estado().pergunta) return json(res, 409, { erro: 'o orquestrador está esperando uma resposta sua no terminal (pergunta aberta): responda lá e envie de novo' });
         orq.envioManual = true; // este pedido já leva a instrução: o "continuar" automático não entra
         const recente = novo || orq.harness === 'codex' || orq.harness === 'agy' || Date.now() - (Date.parse(orq.inicio) || 0) < 120000; // acabou de abrir: pode ainda não ser a TUI (o Codex e o agy conferem sempre)
-        try { orq.iniciar(); await enviarAoOrq(texto, novo, { soClaude: recente }); } finally { orq.envioManual = false; }
+        try { orq.iniciar(); await enviarAoOrq(texto, novo, { soClaude: recente }); } finally { if (!orq.trocando) orq.envioManual = false; }
         return json(res, 200, { ok: true, iniciado: novo });
       }
       if (req.method === 'POST' && url.pathname === '/api/tui/reabrir') {

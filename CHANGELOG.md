@@ -2,6 +2,18 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.61.0] - 2026-12-19
+
+### Adicionado
+- **Reserva do orquestrador no painel Time.** Você escolhe outro harness (Claude Code, Codex ou Antigravity) e o modelo dele para assumir quando a cota do principal acabar. O perfil reserva do Claude continua existindo e vale primeiro.
+- **Troca automática quando a cota acaba.** O Estúdio abre a reserva numa conversa nova, com o resumo do projeto, e ela continua o trabalho. Quando a cota volta, ele retorna ao principal na conversa de antes. A troca espera o estágio em andamento terminar e não altera o seu `team.json`. O card mostra "· reserva", e você recebe um alerta, também quando a reserva não abre.
+- **Nova tentativa após erro de API no Codex e no Antigravity.** Um turno que morre por queda da API é retomado sozinho, no máximo 3 vezes por hora, como já acontecia no Claude. Cota, login e pedido inválido não são repetidos.
+
+### Corrigido
+- **Cota e doctor olham o orquestrador certo.** O painel gravava `orquestrador.motor`, e o hub lia `orquestrador.harness`: com Codex ou Antigravity, a cota e o doctor continuavam tratando o Claude como orquestrador. O nome antigo segue aceito na leitura.
+- **Salvar o painel Time não apaga mais a reserva** gravada no `team.json`.
+- **A cota é percebida em sessão longa.** Depois de muito uso, o Estúdio deixava de ver o aviso de cota. Um aviso antigo, redesenhado ao reabrir a conversa, também não dispara mais a troca.
+
 ## [0.60.1] - 2026-12-18
 
 ### Adicionado

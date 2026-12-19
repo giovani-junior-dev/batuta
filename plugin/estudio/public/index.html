@@ -159,6 +159,17 @@
         <thead><tr><th data-i18n="time.papel">Role</th><th data-i18n="time.motor">Engine</th><th data-i18n="time.modelo">Model</th><th data-i18n="time.esforco">Effort</th></tr></thead>
         <tbody id="time-linhas"></tbody>
       </table>
+      <div class="campo-com-ajuda time-reserva-orq-harness">
+        <div class="time-tetos">
+          <label class="time-teto"><span data-i18n="time.reservaOrqMotor">Orchestrator fallback harness when the quota runs out</span>
+            <select id="time-reserva-orq-motor" aria-describedby="time-reserva-orq-motor-ajuda"></select>
+          </label>
+          <label class="time-teto"><span data-i18n="time.reservaOrqModelo">Fallback harness model</span>
+            <select id="time-reserva-orq-modelo" aria-describedby="time-reserva-orq-motor-ajuda" disabled></select>
+          </label>
+        </div>
+        <p class="campo-ajuda" id="time-reserva-orq-motor-ajuda" data-i18n="time.ajudaReservaOrqMotor">When the quota runs out, the Claude fallback profile (same conversation) takes over first, if set; otherwise this harness, in a new conversation that receives the state summary. When the quota returns, the orchestrator goes back to the main one between one stage and the next.</p>
+      </div>
       <div class="campo-com-ajuda">
         <label class="time-reserva"><span data-i18n="time.reserva">Fallback engine when the quota runs out</span>
           <select id="time-reserva" aria-describedby="time-reserva-ajuda"><option value="" data-i18n="time.reservaNenhum">None (the team stops and you get an alert)</option></select>
@@ -196,10 +207,10 @@
         <p class="campo-ajuda" data-i18n="time.autonomiaDono">Always with you, in every mode: merging into main/master and demands that touch protected areas.</p>
       </fieldset>
       <div class="campo-com-ajuda">
-        <label class="time-reserva"><span data-i18n="time.reservaOrq">Orchestrator fallback when the Claude quota runs out</span>
+        <label class="time-reserva"><span data-i18n="time.reservaOrq">Claude Code fallback profile when the Claude quota runs out</span>
           <select id="time-reserva-orq" aria-describedby="time-reserva-orq-ajuda"><option value="" data-i18n="time.reservaOrqNenhum">None (the orchestrator stops at the limit)</option></select>
         </label>
-        <p class="campo-ajuda" id="time-reserva-orq-ajuda" data-i18n="time.ajudaReservaOrq">When the Claude quota runs out, the Studio restarts the orchestrator with this profile, in the same conversation, and it carries on from where it stopped. None: it stops at the limit and waits for the quota.</p>
+        <p class="campo-ajuda" id="time-reserva-orq-ajuda" data-i18n="time.ajudaReservaOrq">When the Claude quota runs out, the Studio restarts the orchestrator with this Claude Code profile, in the same conversation, and it carries on from where it stopped. None: it stops at the limit and waits for the quota.</p>
       </div>
       <div class="campo-com-ajuda">
         <label class="marcar"><input type="checkbox" id="time-navegador-visivel" aria-describedby="time-navegador-ajuda"><span data-i18n="time.navegadorVisivel">Show the tester's browser (desktop)</span></label>

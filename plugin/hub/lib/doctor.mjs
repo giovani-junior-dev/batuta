@@ -59,12 +59,12 @@ export function avisosDeOrquestrador(team) {
   const itens = [];
   const a = avaliarOrquestrador(o.harness);
   if (!a.serve || a.via !== 'ponte') {
-    itens.push({ nome: `orquestrador: harness ${o.harness}`, ok: false, obrigatorio: !a.serve, detalhe: a.motivo, acao: 'team.json → orquestrador.harness: claude ou codex (painel Time)' });
+    itens.push({ nome: `orquestrador: harness ${o.harness}`, ok: false, obrigatorio: !a.serve, detalhe: a.motivo, acao: a.serve ? null : 'team.json → orquestrador.motor: claude, codex ou agy (painel Time)' });
   }
   if (o.reserva) {
     const r = avaliarOrquestrador(o.reserva.harness);
-    if (!r.serve || r.via !== 'ponte') itens.push({ nome: `orquestrador: reserva ${o.reserva.harness}`, ok: false, obrigatorio: false, detalhe: `a reserva não serve: ${r.motivo}`, acao: 'team.json → orquestrador.reserva.harness: claude ou codex' });
-    else if (o.reserva.harness === o.harness) itens.push({ nome: `orquestrador: reserva ${o.reserva.harness} igual ao principal`, ok: false, obrigatorio: false, detalhe: `a cota do ${NOME_HARNESS[o.harness]} acaba junto nos dois: a reserva só ajuda em outro harness`, acao: 'team.json → orquestrador.reserva.harness: outro harness' });
+    if (!r.serve) itens.push({ nome: `orquestrador: reserva ${o.reserva.harness}`, ok: false, obrigatorio: false, detalhe: `a reserva não serve: ${r.motivo}`, acao: 'team.json → orquestrador.reserva.motor: claude, codex ou agy' });
+    else if (o.reserva.harness === o.harness) itens.push({ nome: `orquestrador: reserva ${o.reserva.harness} igual ao principal`, ok: false, obrigatorio: false, detalhe: `a cota do ${NOME_HARNESS[o.harness]} acaba junto nos dois: a reserva só ajuda em outro harness`, acao: 'team.json → orquestrador.reserva.motor: outro harness (claude, codex ou agy)' });
   }
   return itens;
 }

@@ -62,6 +62,13 @@ test('doctor: orquestrador num harness que não serve vira aviso; Claude e Codex
   assert.equal(avisosDeOrquestrador({ orquestrador: { harness: 'claude', reserva: { harness: 'claude' } } })[0]?.nome.includes('reserva'), true, 'reserva igual ao principal não protege da cota');
 });
 
+test('RESERVA: orquestradorDoTeam lê motor e reserva com motor (harness é nome antigo; motor vence)', () => {
+  const o = orquestradorDoTeam({ orquestrador: { motor: 'codex', harness: 'agy', reserva: { motor: 'claude', harness: 'codex', modelo: 'sonnet' } } });
+  assert.deepEqual(o, { harness: 'codex', modelo: null, esforco: null, reserva: { harness: 'claude', modelo: 'sonnet' }, explicito: true });
+  assert.equal(orquestradorDoTeam({ orquestrador: { motor: 'agy' } }).harness, 'agy');
+  assert.deepEqual(orquestradorDoTeam({ orquestrador: { motor: 'codex', reserva: { motor: 'agy' } } }).reserva, { harness: 'agy', modelo: null });
+});
+
 test('N1: dev e reviewer fixado no mesmo modelo só informam (sem ação, sem bloquear); reviewer automático não entra', async () => {
   const { avisosDeModelo } = await import('../plugin/hub/lib/doctor.mjs');
   const fixo = avisosDeModelo({ motores: { padrao: 'claude', reviewer: 'claude', arquiteto: 'codex', qualidade: 'codex' }, modelos: {} });

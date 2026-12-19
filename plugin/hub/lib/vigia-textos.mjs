@@ -22,6 +22,7 @@ const D = {
     'res.entregue': 'entregue', 'res.naoEntregue': 'falhou', 'res.semCanal': 'sem canal configurado',
     'rec.autorizacao': 'sem autorização para seguir sem o dono', 'rec.fechou': 'o dono fechou o orquestrador', 'rec.envio': 'outra mensagem está sendo enviada',
     'rec.digitando': 'o dono está digitando', 'rec.ocupado': 'o orquestrador está ocupado', 'rec.pergunta': 'há uma pergunta aberta na tela', 'rec.teto': 'teto de acordadas',
+    'rec.troca': 'o Estúdio está trocando o orquestrador por causa da cota',
   },
   en: {
     'v1.caiu': 'the Studio went down', 'v1.travado': 'the Studio is up but not responding', 'v6.subiu': 'the portal started and the project was on',
@@ -43,6 +44,7 @@ const D = {
     'res.entregue': 'delivered', 'res.naoEntregue': 'failed', 'res.semCanal': 'no channel configured',
     'rec.autorizacao': 'no authorization to go on without the owner', 'rec.fechou': 'the owner closed the orchestrator', 'rec.envio': 'another message is being sent',
     'rec.digitando': 'the owner is typing', 'rec.ocupado': 'the orchestrator is busy', 'rec.pergunta': 'a question is open on the screen', 'rec.teto': 'wake-up limit reached',
+    'rec.troca': 'the Studio is switching the orchestrator because of the quota',
   },
   es: {
     'v1.caiu': 'el Estudio se cayó', 'v1.travado': 'el Estudio está en línea pero no responde', 'v6.subiu': 'el portal arrancó y el proyecto estaba encendido',
@@ -64,6 +66,7 @@ const D = {
     'res.entregue': 'entregado', 'res.naoEntregue': 'falló', 'res.semCanal': 'sin canal configurado',
     'rec.autorizacao': 'sin autorización para seguir sin el dueño', 'rec.fechou': 'el dueño cerró el orquestador', 'rec.envio': 'se está enviando otro mensaje',
     'rec.digitando': 'el dueño está escribiendo', 'rec.ocupado': 'el orquestador está ocupado', 'rec.pergunta': 'hay una pregunta abierta en la pantalla', 'rec.teto': 'límite de despertares',
+    'rec.troca': 'el Estudio está cambiando el orquestador por la cuota',
   },
 };
 export const TEXTOS = D;

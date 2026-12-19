@@ -69,6 +69,15 @@ export function criarOrqEstado({ orq, ocupado, lerReg, gravarReg, relogio = Date
   };
   // Só o que esta sessão escreveu: o prompt do shell de uma sessão anterior não conta.
   const limpo = () => (orq.saidaRecente ? orq.saidaRecente().slice(-2000).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?<>=]*[ -\/]*[@-~]/g, '') : orq.tela(600));
+  // Texto visível da sessão atual, sem ANSI; sem saidaRecente, a tela de sempre.
+  const telaSessao = (n = 3000) => {
+    if (typeof orq.saidaRecente !== 'function') return orq.tela(n);
+    return String(orq.saidaRecente() || '')
+      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+      .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')
+      .replace(/\x1b[()][A-Za-z0-9]/g, '')
+      .slice(-n);
+  };
   // orq.parando: o parar já foi pedido e o terminal só não saiu ainda; contar como Claude vivo apagaria o "parado pelo dono".
   // orq.direto: o harness é o próprio processo do terminal (sem o shell do orquestrador antigo); vivo é o terminal vivo.
   const vivo = () => orq.vivo && !orq.parando && (orq.direto === true || claudeNoTerminal({ cmdline: cmdline(), tela: orq.vivo ? limpo() : '' }));
@@ -108,7 +117,7 @@ export function criarOrqEstado({ orq, ocupado, lerReg, gravarReg, relogio = Date
   const r = {
     vivo,
     /** Pode colar e dar Enter? Claude vivo, tela dele já aberta e nenhuma pergunta nela. */
-    pronto: () => vivo() && viuTui() && !perguntaNaTela(orq.tela(3000), orq.harness),
+    pronto: () => vivo() && viuTui() && !perguntaNaTela(telaSessao(3000), orq.harness),
     digitando: () => orq.vivo && (relogio() - ultimaTecla < DIGITANDO_MS || (rascunho && relogio() - ultimaTecla < RASCUNHO_MS)),
     /** Uma amostra do terminal (a cada 5 s): última vez trabalhando, e quem fechou o Claude. */
     amostrar() {
@@ -127,7 +136,7 @@ export function criarOrqEstado({ orq, ocupado, lerReg, gravarReg, relogio = Date
       const v = vivoAntes;
       const desde = Math.max(mudouEm, ultimaOcupada, v ? Date.parse(orq.inicio) || 0 : 0);
       return {
-        vivo: v, ocupado: trabalhando(), pergunta: v && perguntaNaTela(orq.tela(3000), orq.harness), digitando: r.digitando(),
+        vivo: v, ocupado: trabalhando(), pergunta: v && perguntaNaTela(telaSessao(3000), orq.harness), digitando: r.digitando(),
         paradoHaMin: Math.max(0, relogio() - desde) / 60000, paradoPeloDono: v ? null : (lerReg().paradoPeloDono || null),
       };
     },
