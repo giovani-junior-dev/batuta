@@ -25,7 +25,7 @@ import { ESTAGIOS, caminhos, eventoVerify, lerTarefas, rodarVerify } from './lib
 import { podeReaproveitar, verifyComReuso } from './lib/verify-reuso.mjs';
 import { gerarCronograma } from './lib/cronograma.mjs';
 import { ehSobraMovivel, guardarSobras } from './lib/sobras.mjs';
-import { commitarPlanejamentoNaBase } from './lib/planejamento-base.mjs';
+import { commitarPlanejamentoNaBase, commitarPlanoNaBase } from './lib/planejamento-base.mjs';
 import { orientacaoDeMemoria, projetoDaMemoria } from './lib/memoria-projeto.mjs';
 import { agora, lerJson, lerJsonl, saida, slugValido } from './lib/util.mjs';
 import { apagarAusente, assinatura, gravarAusente, horaDeRetomar, gravarAutonomia, lerAusente, lerAutonomia, lerTrava, modoAutonomia, pendencias, specAprovada } from './lib/ausente.mjs';
@@ -949,7 +949,15 @@ const comandos = {
       // sinais de carga só em testes que a demanda não tocou roda de novo; de novo com carga é infra (aviso, sem pausa).
       const vb = verificarBase(repo, { slug, base, team, verifyOk: p.verify_ok, tocados, verificar: (wt, o = {}) => { const v = rodarVerify(wt, team.verify, join(c.runs, o.reexecucao ? 'verify-base-reexec.log' : 'verify-base.log')); eventoVerify(repo, slug, 'base', v, o.reexecucao ? { reexecucao: true } : {}); return v; } });
       if (vb.status !== 'sem_verify') { p.entrega.verify_base = vb.status; writeFileSync(arqPipeline(repo, slug), JSON.stringify(p, null, 2) + '\n'); }
-      saida({ ok: true, slug, entrega: p.entrega, ...(['fail', 'timeout'].includes(vb.status) ? { aviso: `o verify falhou em ${base} depois do merge: entregas automáticas pausadas; intent de correção em rascunho (intent/${vb.intent}.md). Reverter fica com o dono` } : vb.status === 'erro' ? { aviso: `não consegui rodar o verify em ${base} depois do merge: ${vb.motivo}` } : vb.status === 'infra' ? { aviso: `${vb.motivo}; entregas seguem, sem pausa nem intent de correção` } : vb.instavel ? { aviso: `verify em ${base} instável (carga): passou na reexecução` } : {}) });
+      // Plano marcado durante a demanda fica fora da branch (área protegida): o hub o commita na base só no merge local.
+      let planoNaBase = null;
+      if (p.entrega.via === 'local') {
+        try {
+          planoNaBase = commitarPlanoNaBase(repo, slug, base);
+          evento(repo, { slug, tipo: 'plano_na_base', base, ...planoNaBase });
+        } catch (e) { planoNaBase = { status: 'falhou', motivo: e.message }; }
+      }
+      saida({ ok: true, slug, entrega: p.entrega, ...(planoNaBase ? { plano_na_base: planoNaBase } : {}), ...(['fail', 'timeout'].includes(vb.status) ? { aviso: `o verify falhou em ${base} depois do merge: entregas automáticas pausadas; intent de correção em rascunho (intent/${vb.intent}.md). Reverter fica com o dono` } : vb.status === 'erro' ? { aviso: `não consegui rodar o verify em ${base} depois do merge: ${vb.motivo}` } : vb.status === 'infra' ? { aviso: `${vb.motivo}; entregas seguem, sem pausa nem intent de correção` } : vb.instavel ? { aviso: `verify em ${base} instável (carga): passou na reexecução` } : {}) });
     } finally { solta(); }
   },
 

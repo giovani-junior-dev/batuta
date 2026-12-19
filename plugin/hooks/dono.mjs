@@ -234,10 +234,10 @@ export function semWorktrees(comando, pastasWt = []) {
   return pastas.reduce((c, p) => c.replace(new RegExp(`${re(p)}${fim}`, 'gi'), ' '), cmd);
 }
 /**
- * Alvos de redirecionamento (`>`, `>>`, com ou sem descritor: `1>`, `2>>`, `&>`). Descarta só o que não grava
+ * Alvos de redirecionamento (`>`, `>>`, `>|`, com ou sem descritor: `1>`, `2>>`, `&>`). Descarta só o que não grava
  * arquivo: duplicar descritor (`2>&1`, `>&2`), /dev/null, $null e NUL.
  */
-const redirecionaPara = (cmd) => [...cmd.matchAll(/\d*>>?\s*(&\d+|["']?[^\s;&|"']+)/g)].map((m) => m[1].replace(/^["']/, ''))
+export const redirecionaPara = (cmd) => [...cmd.matchAll(/\d*(?:>>?|>\|)\s*(&\d+|["']?[^\s;&|"']+)/g)].map((m) => m[1].replace(/^["']/, ''))
   .filter((a) => !/^&\d+$/.test(a) && !/^(\/dev\/null|\$null|nul)$/i.test(a));
 
 /** Conteúdo do arquivo depois da ferramenta (Write, Edit, MultiEdit). null: não dá para saber. */

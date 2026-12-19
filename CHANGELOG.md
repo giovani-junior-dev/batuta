@@ -2,6 +2,15 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.61.1] - 2026-12-19
+
+### Corrigido
+- **O orquestrador continua assim que o estágio termina, também no Codex e no Antigravity.** Antes, sem o aviso que o Claude Code dá, ele ficava parado até o despertador: 5 minutos no Codex e 30 no Antigravity. Agora o Estúdio o avisa, uma vez por estágio, e o despertador vira só a rede de segurança.
+- **Demanda de bug com decisão de arquitetura passa na aprovação.** O hub procurava o trabalho do arquiteto a partir do ponto errado, não marcava a tarefa dele e barrava a demanda no fim.
+- **As stories e o plano ficam no git.** As stories entram na base junto com a SPEC. Na entrega com merge local, o hub também commita o plano já marcado. Na entrega pelo GitHub, o plano continua fora do git.
+- **A SPEC gerada não repete o título das seções.**
+- **A trava dos arquivos do dono reconhece a escrita com `>|`.**
+
 ## [0.61.0] - 2026-12-19
 
 ### Adicionado

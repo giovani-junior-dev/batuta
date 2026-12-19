@@ -23,5 +23,6 @@ test('F37: título e texto da seção ficam em linhas separadas', () => {
   assert.equal(p.comportamento, 'Comportamento\nLinha um\nLinha dois');
   const { spec } = gerarDoPlano(p, 'abc123');
   assert.doesNotMatch(spec, /ObjetivoPermitir|ContratoentradaNome|ComportamentoLinha/);
-  assert.match(spec, /## Objetivo\nObjetivo\nPermitir cadastrar pessoas & times\./);
+  assert.match(spec, /## Objetivo\nPermitir cadastrar pessoas & times\./);
+  assert.doesNotMatch(spec, /## Objetivo\nObjetivo/);
 });

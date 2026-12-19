@@ -228,3 +228,77 @@ test('REQ-4: CONTRATO diz que a tarefa do arquiteto é marcada pelo commit do es
   assert.match(contrato, /data-dono="arquiteto"[^\n]*estágio `arquitetura`/i);
   assert.match(contrato, /docs\(<slug>\): ADR e arquitetura/);
 });
+
+test('REQ-1: bug com reprodução marca o arquiteto pela base mesmo com commit_inicial posterior', () => {
+  const slug = 'bugadr';
+  const html = planoArqEDev(slug);
+  const { repo, wt, base } = repoComWorktree(html, slug);
+  const archHash = commitArquivos(wt, ARQ_ADR, `docs(${slug}): ADR e arquitetura`);
+  // reproduzir integra o teste e regrava commit_inicial depois do commit do arquiteto.
+  const reproHash = commitArquivos(wt, { 'tests/bug.test.mjs': '// teste\n' }, `test(${slug}): reprodução`);
+  const devHash = commitArquivos(wt, DEV_ARQ, `feat(${slug}): dev-1 tentativa 1`);
+  const p = { slug, adw: 'bug', base, commit_inicial: reproHash };
+  const feito = marcasDoReview(repo, p, {
+    plano: lerPlano(html), resultado: 'pass', verifyPassou: true, run: 'review-1',
+  });
+  assert.deepEqual(feito, ['T1.1', 'T1.2']);
+  const itens = itensDoPlano(repo, slug);
+  const arq = itens.find((i) => i.id === 'T1.1');
+  const dev = itens.find((i) => i.id === 'T1.2');
+  assert.equal(arq.status, '[x]');
+  assert.equal(dev.status, '[x]');
+  assert.match(arq.evid[0].texto, new RegExp(`^${archHash} · `));
+  assert.match(dev.evid[0].texto, new RegExp(`^${devHash} · `));
+  assert.equal(eventos(repo).filter((e) => e.tipo === 'marca_erro').length, 0);
+});
+
+test('REQ-3: commit de arquiteto de outra demanda já na base não marca a tarefa desta', () => {
+  const slug = 'bugadr';
+  const html = planoArqEDev(slug);
+  const repo = mkdtempSync(join(tmpdir(), 'agy-arq-virgula-'));
+  git(repo, 'init', '-q', '-b', 'dev');
+  commitArquivos(repo, ARQ_ADR, 'docs(outra): ADR e arquitetura');
+  mkdirSync(join(repo, '.agy-sdlc'), { recursive: true });
+  writeFileSync(join(repo, '.agy-sdlc', 'team.json'), '{}');
+  mkdirSync(join(repo, 'docs', 'planos', slug), { recursive: true });
+  writeFileSync(join(repo, 'docs', 'planos', slug, 'plano.html'), html);
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'initial');
+  const base = gitOut(repo, 'rev-parse', 'HEAD');
+  const branch = `feat/${slug}`;
+  git(repo, 'branch', branch);
+  const wt = join(repo, '.agy-sdlc', 'wt', slug, 'integracao');
+  mkdirSync(dirname(wt), { recursive: true });
+  git(repo, 'worktree', 'add', '-q', wt, branch);
+  const reproHash = commitArquivos(wt, { 'tests/bug.test.mjs': '// teste\n' }, `test(${slug}): reprodução`);
+  const devHash = commitArquivos(wt, DEV_ARQ, `feat(${slug}): dev-1 tentativa 1`);
+  const p = { slug, adw: 'bug', base, commit_inicial: reproHash };
+  const feito = marcasDoReview(repo, p, {
+    plano: lerPlano(html), resultado: 'pass', verifyPassou: true, run: 'review-1',
+  });
+  assert.deepEqual(feito, ['T1.2']);
+  const itens = itensDoPlano(repo, slug);
+  const arq = itens.find((i) => i.id === 'T1.1');
+  const dev = itens.find((i) => i.id === 'T1.2');
+  assert.equal(arq.status, '[]');
+  assert.equal(dev.status, '[x]');
+  assert.match(dev.evid[0].texto, new RegExp(`^${devHash} · `));
+  const erros = eventos(repo).filter((e) => e.tipo === 'marca_erro');
+  assert.equal(erros.length, 1);
+  assert.equal(erros[0].id, 'T1.1');
+});
+
+test('REQ-4: sem p.base, a busca do arquiteto parte de p.commit_inicial sem erro', () => {
+  const slug = 'bugadr';
+  const html = planoArqEDev(slug);
+  const { repo, wt, base } = repoComWorktree(html, slug);
+  const archHash = commitArquivos(wt, ARQ_ADR, `docs(${slug}): ADR e arquitetura`);
+  const feito = marcasDoReview(repo, { slug, commit_inicial: base }, {
+    plano: lerPlano(html), resultado: 'pass', verifyPassou: true, run: 'review-1',
+  });
+  assert.deepEqual(feito, ['T1.1']);
+  const arq = itensDoPlano(repo, slug).find((i) => i.id === 'T1.1');
+  assert.equal(arq.status, '[x]');
+  assert.match(arq.evid[0].texto, new RegExp(`^${archHash} · `));
+  assert.equal(eventos(repo).filter((e) => e.tipo === 'marca_erro' && e.id === 'T1.1').length, 0);
+});

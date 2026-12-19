@@ -133,6 +133,15 @@ export function pendenciasDoPlano(plano) {
 const markdown = (s) => String(s || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 const itensPorTipo = (p, tipo) => todosItens(p).filter((i) => i.tipo === tipo);
 const bloco = (s) => s ? `${s}\n` : '';
+// Título da seção sem acento, caixa ou pontuação, para comparar com o que o hub escreve na SPEC.
+const normalizarTitulo = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
+// Tira só a primeira linha quando ela repete o título da seção; subtítulo diferente fica.
+const semTituloRepetido = (texto, titulo) => {
+  const s = String(texto || '');
+  const i = s.indexOf('\n');
+  const primeira = i < 0 ? s : s.slice(0, i);
+  return normalizarTitulo(primeira) === normalizarTitulo(titulo) ? (i < 0 ? '' : s.slice(i + 1)) : s;
+};
 
 /** Converte os dados lidos para o formato atual das SPECs e tarefas do hub. */
 export function gerarDoPlano(plano, hash) {
@@ -143,14 +152,18 @@ export function gerarDoPlano(plano, hash) {
   const donos = [...new Set(tarefasPlano.map((t) => t.dono).filter((d) => /^dev-\d+$/.test(d)))].sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
   const linha = `<!-- gerado de docs/planos/${plano.slug}/plano.html em ${hash}; não edite -->`;
   const arquivos = donos.flatMap((dono) => tarefasPlano.filter((t) => t.dono === dono).flatMap((t) => t.arquivos.map((arquivo) => ({ arquivo, dono, texto: t.texto }))));
+  const objetivo = semTituloRepetido(plano.objetivo, 'Objetivo');
+  const contrato = semTituloRepetido(plano.contrato, 'Contrato');
+  const comportamento = semTituloRepetido(plano.comportamento, 'Comportamento');
+  const naoFazer = semTituloRepetido(plano.naoFazer, 'Não fazer');
   const spec = [
     linha, `# SPEC — ${plano.titulo || plano.slug}`, `Status: ${plano.status}`, `Intent: ${plano.intent}`,
-    '', '## Objetivo', bloco(plano.objetivo) || plano.titulo || plano.slug, '',
+    '', '## Objetivo', bloco(objetivo) || plano.titulo || plano.slug, '',
     '## Arquivos e donos', '| Arquivo | Dono | Conteúdo |', '|---|---|---|',
     ...arquivos.map((a) => `| ${a.arquivo} | ${a.dono} | ${markdown(a.texto)} |`), '',
-    '## Contrato', bloco(plano.contrato) || 'Conforme descrito no plano.', '',
-    '## Comportamento', bloco(plano.comportamento) || 'Conforme descrito no plano.', '',
-    '## Não fazer', bloco(plano.naoFazer) || '- Nenhum item especificado.', '',
+    '## Contrato', bloco(contrato) || 'Conforme descrito no plano.', '',
+    '## Comportamento', bloco(comportamento) || 'Conforme descrito no plano.', '',
+    '## Não fazer', bloco(naoFazer) || '- Nenhum item especificado.', '',
     '## Critérios de aceite', ...itensPorTipo(plano, 'aceite').map((i) => `- ${i.id} ${i.texto}`), '',
     ...secaoStories(plano),
     '## Verify', ...itensPorTipo(plano, 'validacao').map((i) => `- ${i.id} (${i.por || 'verify'}): ${i.texto}`), '',
@@ -312,8 +325,8 @@ const mesmoDev = (g, dono) => g.dono === '*' || g.dono === dono;
 function commitDoDono(repo, p, dono, arquivos) {
   const wt = integracaoDe(repo, p.slug);
   const arquiteto = dono === 'arquiteto';
-  // Arquiteto: commit do estágio arquitetura (antes do build), buscado desde o início da demanda.
-  const desde = arquiteto ? (p.commit_inicial || p.base) : (p.commit_fase || p.commit_inicial || p.base);
+  // Arquiteto: commit do estágio arquitetura (antes do build), buscado desde a base da demanda (o commit_inicial pode ser posterior, gravado por reproduzir).
+  const desde = arquiteto ? (p.base || p.commit_inicial) : (p.commit_fase || p.commit_inicial || p.base);
   if (!desde || !arquivos.length) return null;
   const busca = arquiteto ? `docs(${p.slug}): ADR e arquitetura` : `: ${dono} tentativa`;
   const saida = git(wt, ['--literal-pathspecs', 'log', '--no-merges', '--fixed-strings', `--grep=${busca}`, '--name-only', '--format=%x01%h', `${desde}..HEAD`, '--', ...arquivos], { permitirFalha: true });
