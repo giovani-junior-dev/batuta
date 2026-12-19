@@ -21,20 +21,24 @@ export function decidirCotaOrquestrador({ team, harness = null, resetMs = null, 
   const nome = NOME_HARNESS[quem] || quem;
   const espera = Math.min(Math.max(Number.isFinite(resetMs) && resetMs > 0 ? resetMs : ESPERA_PADRAO_MS, MINIMO_MS), MAX_DIAS * 86400000 - MINIMO_MS);
   const voltaEm = new Date(agora + espera).toISOString();
-  const reserva = o.reserva && o.reserva.harness !== quem && avaliarOrquestrador(o.reserva.harness).via === 'ponte' ? o.reserva : null;
+  const reserva = o.reserva && o.reserva.harness !== quem && avaliarOrquestrador(o.reserva.harness).serve ? o.reserva : null;
+  const eraReserva = !!o.reserva && o.reserva.harness === quem;
   const base = { harness: quem, voltaEm };
   if (reserva) {
     const nomeRes = NOME_HARNESS[reserva.harness] || reserva.harness;
     return {
       ...base, acao: 'reserva', reserva,
-      despertar: { em: voltaEm, nota: `${MARCA_COTA} A cota do ${nome} deve ter voltado: volte ao ${quem} (o orquestrador está no ${reserva.harness}) se não houver demanda no meio de um estágio.` },
-      alerta: { tipo: 'cota_orquestrador', texto: `A cota do ${nome} (orquestrador) acabou. O orquestrador passa para a reserva: ${nomeRes}${reserva.modelo ? ` (${reserva.modelo})` : ''}. A cota do ${nome} volta por volta de ${voltaEm}; um despertar avisa na hora.` },
+      despertar: null,
+      alerta: { tipo: 'cota_orquestrador', texto: `A cota do ${nome} (orquestrador) acabou. O orquestrador passa para a reserva: ${nomeRes}${reserva.modelo ? ` (${reserva.modelo})` : ''}. A cota do ${nome} volta por volta de ${voltaEm}; o Estúdio volta ao ${nome} quando ela voltar.` },
     };
   }
+  const explica = eraReserva
+    ? `A cota da reserva ${nome} também acabou. O orquestrador espera o reset, por volta de ${voltaEm}; um despertar o acorda na hora.`
+    : `A cota do ${nome} (orquestrador) acabou e o time está sem harness reserva (team.json → orquestrador.reserva). O orquestrador espera o reset, por volta de ${voltaEm}; um despertar o acorda na hora. Para não parar da próxima vez, configure uma reserva em outro harness.`;
   return {
     ...base, acao: 'esperar',
     despertar: { em: voltaEm, nota: `${MARCA_COTA} A cota do ${nome} deve ter voltado: retome o trabalho do orquestrador (agy-hub status).` },
-    alerta: { tipo: 'cota_orquestrador', texto: `A cota do ${nome} (orquestrador) acabou e o time está sem harness reserva (team.json → orquestrador.reserva). O orquestrador espera o reset, por volta de ${voltaEm}; um despertar o acorda na hora. Para não parar da próxima vez, configure uma reserva em outro harness.` },
+    alerta: { tipo: 'cota_orquestrador', texto: explica },
   };
 }
 

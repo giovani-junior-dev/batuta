@@ -1499,6 +1499,32 @@
   $('#time-autonomia-modo')?.addEventListener('change', ajudaAutonomia);
   $('#time-form')?.addEventListener('input', avisarEnxame);
   $('#time-form')?.addEventListener('change', avisarEnxame);
+  // ---------- reserva do orquestrador (outro harness, com modelo próprio) ----------
+  let cfgTime = null;
+  const motorPrincipalOrq = () => document.querySelector('#time-linhas tr[data-chave="orquestrador"] .time-motor')?.value || '';
+  const preencherReservaOrqModelo = (cfg, manter) => {
+    const selMotor = $('#time-reserva-orq-motor');
+    const selModelo = $('#time-reserva-orq-modelo');
+    if (!selMotor || !selModelo) return;
+    const motor = selMotor.value;
+    const atual = manter !== undefined ? manter : selModelo.value;
+    const lista = motor ? (cfg?.disponiveis?.[motor] || []) : [];
+    const opcoes = motor ? [...new Set([...(atual ? [atual] : []), ...lista])] : [];
+    selModelo.replaceChildren(Object.assign(el('option', '', t('time.modeloDoHarnessReserva')), { value: '' }), ...opcoes.map((m) => Object.assign(el('option', '', m), { value: m })));
+    selModelo.disabled = !motor;
+    selModelo.value = motor && atual && opcoes.includes(atual) ? atual : '';
+  };
+  const preencherReservaOrq = (cfg, manter = {}) => {
+    const selMotor = $('#time-reserva-orq-motor');
+    if (!selMotor) return;
+    const principal = motorPrincipalOrq();
+    const suportados = (cfg?.orquestrador?.suportados || []).filter((m) => m !== principal);
+    const querMotor = manter.motor !== undefined ? manter.motor : selMotor.value;
+    selMotor.replaceChildren(Object.assign(el('option', '', t('time.reservaOrqMotorNenhum')), { value: '' }), ...suportados.map((m) => Object.assign(el('option', '', NOMES_MOTOR[m] || m), { value: m })));
+    selMotor.value = suportados.includes(querMotor) ? querMotor : '';
+    preencherReservaOrqModelo(cfg, manter.modelo);
+  };
+  $('#time-reserva-orq-motor')?.addEventListener('change', () => preencherReservaOrqModelo(cfgTime, ''));
   const abrirTime = async () => {
     const dlg = $('#time-dialogo');
     const status = $('#time-status');
@@ -1509,6 +1535,7 @@
     let cfg;
     try { cfg = await api('api/time?modelos=1'); } catch (e) { status.textContent = e.message; return; }
     status.textContent = '';
+    cfgTime = cfg;
     for (const m of cfg.motores) NOMES_MOTOR[m] = cfg.infoMotores?.[m]?.nome || m;
     preencherMotores(cfg);
     const linha = (rotulo, motorAtual, modeloAtual, esforcoAtual, chave, auto = false) => {
@@ -1564,7 +1591,7 @@
       };
       preencher(modeloAtual);
       preencherEsforco(esforcoAtual || '');
-      selMotor.addEventListener('change', () => { preencher(null); preencherEsforco(); });
+      selMotor.addEventListener('change', () => { preencher(null); preencherEsforco(); if (chave === 'orquestrador') preencherReservaOrq(cfgTime); });
       selModelo.addEventListener('change', () => preencherEsforco());
       const tdMotor = el('td');
       const tdModelo = el('td');
@@ -1580,6 +1607,7 @@
     // W9: o orquestrador é uma linha como as dos papéis (harness, modelo, esforço); o time continua misto.
     linhas.push(linha(t('time.papel.orquestrador'), cfg.orquestrador.motor, cfg.orquestrador.modelo, cfg.orquestrador.esforco, 'orquestrador'));
     $('#time-linhas').replaceChildren(...linhas);
+    preencherReservaOrq(cfg, { motor: cfg.orquestrador?.reserva?.motor || '', modelo: cfg.orquestrador?.reserva?.modelo || '' });
     $('#time-reserva').value = cfg.reserva || '';
     $('#time-navegador-visivel').checked = cfg.navegadorVisivel === true;
     // Enxame: guarda o que veio para só mandar se o dono mexeu (o padrão do hub pode não fechar a conta do total).
@@ -1862,11 +1890,14 @@
     const tetos = Object.fromEntries([...document.querySelectorAll('#time-tetos input')].map((i) => [i.dataset.motor, i.value === '' ? 0 : Number(i.value)]));
     const execucao = Object.fromEntries([...document.querySelectorAll('#time-execucao select')].map((s) => [s.dataset.motor, s.value]));
     const corpo = { porPapel: {}, padrao: { modelos: {} }, tetos, execucao, reserva: $('#time-reserva').value, navegadorVisivel: $('#time-navegador-visivel').checked };
+    const rMotor = $('#time-reserva-orq-motor')?.value || '';
+    const rModelo = $('#time-reserva-orq-modelo')?.value || '';
+    const reservaOrq = rMotor ? { motor: rMotor, ...(rModelo ? { modelo: rModelo } : {}) } : null;
     for (const tr of $('#time-linhas').children) {
       const motor = tr.querySelector('.time-motor').value;
       const modelo = tr.querySelector('.time-modelo').value;
       const esforco = tr.querySelector('.time-esforco').value || null;
-      if (tr.dataset.chave === 'padrao') { corpo.padrao.motor = motor; corpo.padrao.esforco = esforco; if (modelo) corpo.padrao.modelos[motor] = modelo; } else if (tr.dataset.chave === 'orquestrador') corpo.orquestrador = { motor, modelo, esforco }; else corpo.porPapel[tr.dataset.chave] = { motor, modelo, esforco };
+      if (tr.dataset.chave === 'padrao') { corpo.padrao.motor = motor; corpo.padrao.esforco = esforco; if (modelo) corpo.padrao.modelos[motor] = modelo; } else if (tr.dataset.chave === 'orquestrador') { corpo.orquestrador = { motor, modelo, esforco }; corpo.orquestrador.reserva = reservaOrq; } else corpo.porPapel[tr.dataset.chave] = { motor, modelo, esforco };
     }
     const enx = enxameDoDialogo();
     if (enxameCarregado && Object.keys(enx).some((k) => enx[k] !== enxameCarregado[k])) corpo.enxame = enx;

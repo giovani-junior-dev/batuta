@@ -12,7 +12,7 @@ import { lerTrava } from '../hub/lib/ausente.mjs';
 import { agentesDoEstagio, categoriaDe } from '../hub/lib/vagas.mjs';
 import { estadoDaFase, fasesDe } from '../hub/lib/enxame.mjs';
 import { cardsDoTime, fiosDoTime } from './time.mjs';
-import { rotulosDoOrq } from './orq-config.mjs';
+import { equipeComOrquestradorEfetivo, rotulosDoOrq } from './orq-config.mjs';
 
 /** E4: as fases da demanda-mãe como grupos (gerente + devs) para o fluxo: [{ id, estado, estagio, dependeDe, devs, gerente, integrada }]. */
 export function fasesDoEnxame(repo, mae) {
@@ -322,7 +322,10 @@ const donosDosGaps = (p, devs) => {
 
 /** `sub` (harness) e `motor` (marca) do card do orquestrador, pelo painel Time (team.json → orquestrador); sem a chave, Claude Code. */
 function rotulosOrq(repo) {
-  try { return rotulosDoOrq(lerTeam(repo)); } catch { return { sub: 'Claude Code', motor: 'Claude' }; }
+  try {
+    const reg = lerJson(join(repo, '.agy-sdlc', 'orquestrador.json'), {});
+    return rotulosDoOrq(equipeComOrquestradorEfetivo(lerTeam(repo), reg));
+  } catch { return { sub: 'Claude Code', motor: 'Claude' }; }
 }
 
 // O servidor preenche `atividade` e `estado` do orquestrador depois de montar o grafo: a ação é lida na hora de enviar.

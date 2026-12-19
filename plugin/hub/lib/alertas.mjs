@@ -45,7 +45,7 @@ export const ALERTAS = {
   // Do orquestrador para o dono (`agy-hub alerta`): substitui o PushNotification do Claude Code, em qualquer harness.
   escala: { nivel: 'atencao', acao: 'o orquestrador parou numa escala da lista fechada (perigo, segredo, cota, acesso, teto de rodadas, escopo novo): leia o texto e responda no card Orquestrador' },
   pendencia: { nivel: 'atencao', acao: 'o orquestrador deixou uma pendência que só o dono resolve (merge em main, intent novo, entrega em área protegida): leia o texto' },
-  cota_orquestrador: { nivel: 'atencao', acao: 'a cota do harness do orquestrador acabou: ou o orquestrador passou para a reserva (team.json → orquestrador.reserva) ou espera o reset; em ambos o hub agendou um despertar (despertar --listar) para a hora em que a cota volta. Só acompanhe; para não parar na próxima, configure uma reserva em outro harness' },
+  cota_orquestrador: { nivel: 'atencao', acao: 'a cota do harness do orquestrador acabou: com reserva configurada (team.json → orquestrador.reserva) o Estúdio troca para a reserva e volta ao principal quando a cota voltar (a hora está no alerta); sem reserva, o orquestrador espera o reset e o hub agendou um despertar (despertar --listar). Só acompanhe; para não parar na próxima, configure uma reserva em outro harness' },
   aviso: { nivel: 'info', acao: 'o orquestrador avisa o dono (fim de demanda, parada, retomada): só leitura' },
 };
 

@@ -4,6 +4,7 @@
 // (projeto antigo continua igual). O Antigravity sobe como orquestrador só com o canal MCP (persona sem shell nem escrita; E6-7).
 import { NIVEIS_ORQ } from '../hub/lib/motores.mjs';
 import { NIVEIS_HARNESS } from '../hub/lib/harness-tui.mjs';
+import { orquestradorDoTeam } from '../hub/lib/capacidades.mjs';
 
 export const MOTORES_ORQ = ['claude', 'codex', 'agy'];
 /** Harness que o Estúdio já sabe subir como orquestrador. */
@@ -21,7 +22,8 @@ export const niveisDoOrq = (motor) => (motor === 'claude' ? NIVEIS_ORQ : motor =
  */
 export function configOrq(team) {
   const o = team?.orquestrador && typeof team.orquestrador === 'object' && !Array.isArray(team.orquestrador) ? team.orquestrador : null;
-  const motor = typeof o?.motor === 'string' && o.motor ? o.motor : 'claude';
+  const texto = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const motor = texto(o?.motor) || texto(o?.harness) || 'claude';
   const modeloProprio = typeof o?.modelo === 'string' && MODELO.test(o.modelo) ? o.modelo : null;
   const modeloLegado = motor === 'claude' && typeof team?.estudio?.modelo_claude === 'string' && MODELO.test(team.estudio.modelo_claude) ? team.estudio.modelo_claude : null;
   const niveis = niveisDoOrq(motor);
@@ -30,8 +32,40 @@ export function configOrq(team) {
   return { motor, modelo: modeloProprio || modeloLegado, esforco: esforcoProprio || esforcoLegado, legado: !o };
 }
 
+/** `emReserva` do registro ainda vale para o team.json atual? (o dono não mudou principal nem reserva; sem comando legado) */
+export function emReservaVale(team, reg) {
+  const em = reg?.emReserva;
+  if (!em || typeof em !== 'object') return false;
+  if (team?.estudio?.orquestrador_cmd) return false;
+  if (!MOTORES_ORQ_SUPORTADOS.includes(em.motor)) return false;
+  const o = orquestradorDoTeam(team);
+  if (o.harness !== em.principal) return false;
+  if (!o.reserva || o.reserva.harness !== em.motor) return false;
+  return (o.reserva.modelo || null) === (em.modelo || null);
+}
+
+/**
+ * O `team` com o orquestrador efetivo: com `emReserva` válido, a reserva ocupa o lugar do principal (sem alterar o team.json).
+ * Tudo que lê o orquestrador passa por aqui; o `team` original nunca é mudado.
+ */
+export function equipeComOrquestradorEfetivo(team, reg) {
+  if (!emReservaVale(team, reg)) return team;
+  const em = reg.emReserva;
+  const o = team?.orquestrador && typeof team.orquestrador === 'object' && !Array.isArray(team.orquestrador) ? team.orquestrador : {};
+  return {
+    ...team,
+    orquestrador: {
+      motor: em.motor,
+      ...(em.modelo ? { modelo: em.modelo } : {}),
+      ...(o.reserva !== undefined ? { reserva: o.reserva } : {}),
+      reservaAtiva: true,
+    },
+  };
+}
+
 /** Rótulos do card: `sub` (o harness) e `motor` (a marca). */
 export function rotulosDoOrq(team) {
   const { motor } = configOrq(team);
-  return { sub: NOME_HARNESS[motor] || String(motor), motor: MARCA_HARNESS[motor] || String(motor) };
+  const nome = NOME_HARNESS[motor] || String(motor);
+  return { sub: team?.orquestrador?.reservaAtiva ? `${nome} · reserva` : nome, motor: MARCA_HARNESS[motor] || String(motor) };
 }

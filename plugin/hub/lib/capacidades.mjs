@@ -35,15 +35,18 @@ export const NOME_HARNESS = { agy: 'Antigravity (agy)', opencode: 'OpenCode', cl
 export const ORQUESTRADOR_PADRAO = 'claude';
 
 /**
- * `team.json → orquestrador`: { harness, modelo, esforco, reserva: { harness, modelo } }. Sem a chave (ou com valor
- * inválido) vale o Claude, como sempre foi. `reserva` é o harness que assume quando a cota do principal acaba.
+ * `team.json → orquestrador`: { motor, modelo, esforco, reserva: { motor, modelo } } (harness = nome antigo de motor;
+ * com os dois, vale motor). Sem a chave (ou com valor inválido) vale o Claude, como sempre foi. `reserva` é o harness
+ * que assume quando a cota do principal acaba.
  */
 export function orquestradorDoTeam(team) {
   const o = team?.orquestrador && typeof team.orquestrador === 'object' && !Array.isArray(team.orquestrador) ? team.orquestrador : {};
   const texto = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-  const r = o.reserva && typeof o.reserva === 'object' ? o.reserva : (typeof o.reserva === 'string' ? { harness: o.reserva } : null);
-  const reserva = r && texto(r.harness) ? { harness: texto(r.harness), modelo: texto(r.modelo) } : null;
-  return { harness: texto(o.harness) || ORQUESTRADOR_PADRAO, modelo: texto(o.modelo), esforco: texto(o.esforco), reserva, explicito: !!texto(o.harness) };
+  const motor = texto(o.motor) || texto(o.harness);
+  const r = o.reserva && typeof o.reserva === 'object' && !Array.isArray(o.reserva) ? o.reserva : (typeof o.reserva === 'string' ? { harness: o.reserva } : null);
+  const motorReserva = r ? (texto(r.motor) || texto(r.harness)) : null;
+  const reserva = r && motorReserva ? { harness: motorReserva, modelo: texto(r.modelo) } : null;
+  return { harness: motor || ORQUESTRADOR_PADRAO, modelo: texto(o.modelo), esforco: texto(o.esforco), reserva, explicito: !!motor };
 }
 
 /**

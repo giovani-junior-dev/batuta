@@ -36,8 +36,9 @@ test('R2: com reserva que serve (outro harness, pela ponte): troca, e ainda agen
   const d = decidirCotaOrquestrador({ team, resetMs: 3600000, agora: AGORA });
   assert.equal(d.acao, 'reserva');
   assert.deepEqual(d.reserva, { harness: 'codex', modelo: 'gpt-6-luna' });
-  assert.match(d.despertar.nota, /volte ao claude/i);
+  assert.equal(d.despertar, null);
   assert.match(d.alerta.texto, /Codex/);
+  assert.match(d.alerta.texto, /Estúdio/);
 });
 
 test('R2: reserva igual ao principal ou que não serve não troca: espera', () => {
@@ -80,6 +81,18 @@ test('R2: registrar agenda o despertar e alerta o dono uma vez; repetir a mesma 
   assert.equal(r2.repetido, true);
   assert.equal(listar(repo).length, 1);
   assert.equal(listarAlertas(repo).length, 1);
+});
+
+test('D9: quando a própria reserva bate a cota, o alerta não manda configurar reserva', () => {
+  const team = { orquestrador: { motor: 'claude', reserva: { harness: 'codex' } } };
+  const d = decidirCotaOrquestrador({ team, harness: 'codex', resetMs: 600000, agora: AGORA });
+  assert.equal(d.acao, 'esperar');
+  assert.equal(d.harness, 'codex');
+  assert.match(d.alerta.texto, /reserva/i);
+  assert.match(d.alerta.texto, /Codex/);
+  assert.match(d.alerta.texto, /também acabou/i);
+  assert.doesNotMatch(d.alerta.texto, /configure uma reserva/i);
+  assert.ok(d.despertar);
 });
 
 test('R2: o alerta cota_orquestrador existe, é do orquestrador para o dono e diz o que fazer', () => {

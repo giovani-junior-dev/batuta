@@ -2,6 +2,18 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.61.0] - 2026-12-19
+
+### Added
+- **A backup orchestrator in the Team panel.** You pick another harness (Claude Code, Codex or Antigravity) and its model to take over when the main one runs out of quota. The Claude backup profile is still there and is used first.
+- **Automatic switch when the quota runs out.** The Studio opens the backup in a new conversation with the project summary, and it carries on with the work. When the quota comes back, the Studio returns to the main harness in its earlier conversation. The switch waits for the running stage to finish and does not change your `team.json`. The card shows "· reserva", and you get an alert, including when the backup does not open.
+- **A retry after an API error in Codex and Antigravity.** A turn that dies because the API went down is resumed on its own, at most 3 times an hour, as already happened with Claude. Quota, login and invalid requests are not retried.
+
+### Fixed
+- **Quota and the doctor look at the right orchestrator.** The panel wrote `orquestrador.motor` and the hub read `orquestrador.harness`: with Codex or Antigravity, the quota logic and the doctor still treated Claude as the orchestrator. The old name is still accepted when reading.
+- **Saving the Team panel no longer deletes the backup** stored in `team.json`.
+- **The quota is noticed in long sessions.** After heavy use, the Studio stopped seeing the quota notice. An old notice, redrawn when a conversation is reopened, no longer triggers the switch either.
+
 ## [0.60.1] - 2026-12-18
 
 ### Added

@@ -2,7 +2,7 @@
 
 O sdlc (plugin `sdlc` do Claude Code) está descontinuado. O Batuta (plugin `agy-sdlc`) é o sucessor. Este guia lista o que foi portado, o que ficou de fora e como mover um projeto.
 
-O Batuta não é uma versão nova do sdlc. É outro desenho: o Claude orquestra um time de agentes pelo hub em Node, em vez de um time de sessões Claude conversando por `SendMessage`. Por isso a migração é por projeto, não por atualização de plugin.
+O Batuta não é uma versão nova do sdlc. É outro desenho: um orquestrador (Claude Code, Codex ou Antigravity, você escolhe) conduz um time de agentes pelo hub em Node, em vez de um time de sessões Claude conversando por `SendMessage`. Por isso a migração é por projeto, não por atualização de plugin.
 
 ## 1. O que foi portado
 
@@ -17,7 +17,7 @@ O plano da etapa 5 deixou o código do sdlc fora do Batuta: nada foi copiado ou 
 | skill `planf3`, plano em `docs/planos/<plano>/` | skill `agy-sdlc:planf3` e `/agy-sdlc:plan`; plano em `docs/planos/<slug>/plano.html`, SPEC e tarefas gerados por `agy-hub plano gerar` |
 | `/sdlc:team`, `/sdlc:next`, `pipeline.sh`, `specs/<slug>/pipeline.json` | `/agy-sdlc:run`; o hub (`init`, `stage`) é o único escritor do `pipeline.json` |
 | ADW `feature` e `hotfix` | `agy-hub init <slug> --adw feature` e `--adw hotfix`; mais `enxame` e `fundacao` |
-| papéis planner, dev, reviewer, tester-e2e, document | orquestrador (Claude, `plugin/agents/orquestrador.md`) e agentes `sdlc-dev`, `sdlc-reviewer`, `sdlc-tester`, `sdlc-document` (`plugin/agy-plugin/agents/`) |
+| papéis planner, dev, reviewer, tester-e2e, document | orquestrador (Claude Code, Codex ou Antigravity, escolhido no painel Time do Estúdio; `plugin/agents/orquestrador.md`) e agentes `sdlc-dev`, `sdlc-reviewer`, `sdlc-tester`, `sdlc-document` (`plugin/agy-plugin/agents/`) |
 | papel manager, watch, alertas | watchdog do hub, gerente de fase do enxame, modo ausente (`/agy-sdlc:ausente`, `/agy-sdlc:presente`), alertas por Web Push ou webhook |
 | `/sdlc:up` (abrir o time) | `/agy-sdlc:estudio`; o time abre sob demanda |
 | `/sdlc:painel` | `/agy-sdlc:painel` (só leitura) e o Estúdio |
@@ -105,7 +105,7 @@ Antes de começar: termine ou descarte as demandas abertas no sdlc. O Batuta nã
 
 ## 3. Diferenças que pegam de surpresa
 
-- **Quem escreve código.** No sdlc o dev era uma sessão Claude. No Batuta é um agente agy (ou OpenCode, Claude Code, Codex, conforme `motores`), em worktree próprio. O Claude orquestra e aprova, e um hook o impede de editar código do produto enquanto há demanda rodando.
+- **Quem escreve código.** No sdlc o dev era uma sessão Claude. No Batuta é um agente agy (ou OpenCode, Claude Code, Codex, conforme `motores`), em worktree próprio. O orquestrador planeja e aprova. No Claude Code e no Codex, a política do hub o impede de editar código do produto enquanto há demanda rodando; no Antigravity ele nem tem shell nem escrita de arquivo, só as ferramentas do hub.
 - **Só o hub escreve o `pipeline.json`.** Não edite à mão e não rode `stage` sem motivo.
 - **Os papéis não se falam.** Não há `SendMessage` entre agentes. Tudo passa pelo hub e por `resultado.json`.
 - **Gates humanos.** Você aprova intent e plano. Push, PR e merge só com seu OK. No modo ausente o merge vai para a base, nunca para `main`.
