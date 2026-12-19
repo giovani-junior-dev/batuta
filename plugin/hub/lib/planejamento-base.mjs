@@ -3,6 +3,7 @@
 // de planejamento na base antes de criar a branch, com o mesmo helper de commit do hub (commitar) e SÓ esses caminhos.
 // O que não for planejamento (código, outras demandas, pipeline.json) nunca entra.
 import { branchAtual, commitar } from './git.mjs';
+import { PROTEGIDAS } from './ausente.mjs';
 
 /** O caminho (relativo, com /) é planejamento desta demanda? */
 export function ehPlanejamentoDaDemanda(slug, f) {
@@ -12,6 +13,7 @@ export function ehPlanejamentoDaDemanda(slug, f) {
   const resto = n.slice(`specs/${slug}/`.length);
   if (resto === 'SPEC.md' || resto === 'orientacao.md') return true;
   if (/^tarefas\/[^/]+\.md$/.test(resto)) return true;
+  if (/^stories\/[^/]+\.md$/.test(resto)) return true;
   return /^fases\/[^/]+\/tarefas\/[^/]+\.md$/.test(resto); // enxame: tarefas de cada fase
 }
 
@@ -26,6 +28,25 @@ export function commitarPlanejamentoNaBase(repo, slug, base) {
     const atual = branchAtual(repo);
     if (atual !== base) return { status: 'outra_branch', motivo: `o repositório está em "${atual || 'HEAD solto'}" e a base é "${base}": o planejamento de ${slug} segue não rastreado em ${base}` };
     const r = commitar(repo, `docs(${slug}): planejamento da demanda na base`, { so: (f) => ehPlanejamentoDaDemanda(slug, f) }); // `so`: não mexe no que o dono deixou no índice
+    return r.hash ? { status: 'commitado', hash: r.hash, arquivos: r.arquivos } : { status: 'nada' };
+  } catch (e) {
+    return { status: 'falhou', motivo: e.message };
+  }
+}
+
+/**
+ * Commita o plano.html da demanda na base depois da entrega local. O plano é marcado pelo hub durante a demanda inteira;
+ * fica fora da branch (área protegida) e entra na base quando a demanda termina. Só age na branch base e fora das
+ * protegidas. Nunca lança: falha vira { status: 'falhou', motivo } e não muda o resultado da entrega.
+ * @returns {{ status: 'commitado'|'nada'|'protegida'|'outra_branch'|'falhou', hash?: string, arquivos?: string[], motivo?: string }}
+ */
+export function commitarPlanoNaBase(repo, slug, base) {
+  try {
+    if (PROTEGIDAS.includes(base)) return { status: 'protegida', motivo: `a base "${base}" é protegida: o hub não commita direto nela` };
+    const atual = branchAtual(repo);
+    if (atual !== base) return { status: 'outra_branch', motivo: `o repositório está em "${atual || 'HEAD solto'}" e a base é "${base}": o plano de ${slug} segue sem commit em ${base}` };
+    const alvo = `docs/planos/${slug}/plano.html`;
+    const r = commitar(repo, `docs(${slug}): plano executado`, { so: (f) => String(f).replace(/\\/g, '/') === alvo });
     return r.hash ? { status: 'commitado', hash: r.hash, arquivos: r.arquivos } : { status: 'nada' };
   } catch (e) {
     return { status: 'falhou', motivo: e.message };

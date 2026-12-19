@@ -25,6 +25,7 @@ import { idDaConversa, prepararConversa } from './conversa.mjs';
 import { retomarInfra } from '../hub/lib/retomar-infra.mjs';
 import { registrarJaNaBase } from '../hub/lib/entregue-fora.mjs';
 import { criarLaco } from './laco-casca.mjs';
+import { criarFimEstagio } from './fim-estagio.mjs';
 import { metricas } from '../hub/lib/metricas.mjs';
 import { criarIntentRascunho } from '../hub/lib/gatilhos.mjs';
 import { ARQ_SERVIDOR_OC, INFO_MOTORES, MODELOS_CONHECIDOS, MOTORES, MOTORES_ADAPTADOR, NIVEIS, NIVEIS_ORQ, PAPEIS, ajustarEsforco, envOpencodeTime, motorDe, niveisAgy, normalizarModelos, opencodeBin, separarSufixoAgy, tetoDoMotor } from '../hub/lib/motores.mjs';
@@ -849,6 +850,12 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   setInterval(anotarSessaoOrq, 5000).unref();
   // Mensagem automática que acorda o orquestrador (vigia, despertador): só entra se o terminal estiver livre, no máximo 6 em 10 min.
   const orqEstado = criarOrqEstado({ orq, ocupado: (t) => ocupado(t), lerReg: lerRegOrq, gravarReg: gravarRegOrq });
+  // Rollout do Codex desta conversa (quando o harness é codex), lido do fim do arquivo: cota, retomada por API e fim de estágio.
+  const lerRolloutCodexOrq = () => {
+    if ((orq.harness || 'claude') !== 'codex') return null;
+    const arq = rolloutDoCodex(homeCodexOrq(repo), lerRegOrq().sessionId);
+    return arq ? fimDoArquivo(arq) : null;
+  };
   // Cota do orquestrador (orq-cota.mjs): no Claude com perfil reserva vale a troca de perfil; nos outros casos decide
   // reserva de harness ou espera; passada a voltaEm, volta ao principal. A máquina fica no módulo; aqui só a ligação.
   controleCota = criarTrocaCota({
@@ -889,11 +896,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
     registrarEspera: (decisao) => registrarCotaOrquestrador(repo, decisao, { agora: Date.now() }),
     decidir: decidirCotaOrquestrador,
     lerRateLimitsCodex: () => rateLimitsDoRollout({ codexHome: homeCodexOrq(repo), sessionId: lerRegOrq().sessionId }),
-    lerRolloutCodex: () => {
-      if ((orq.harness || 'claude') !== 'codex') return null;
-      const arq = rolloutDoCodex(homeCodexOrq(repo), lerRegOrq().sessionId);
-      return arq ? fimDoArquivo(arq) : null;
-    },
+    lerRolloutCodex: lerRolloutCodexOrq,
     inicio: () => orq.inicio,
     evento: (obj) => evento(repo, obj),
     validarPerfil: (id) => { try { envDoPerfil(id); return null; } catch (e) { return e.message; } },
@@ -901,13 +904,14 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   });
   if (!modoTeste()) setInterval(() => { controleCota.tocar().catch(() => {}); }, Number(process.env.AGY_SDLC_COTA_ORQ_MS) || 5000).unref();
   let acordadasEm = [];
-  /** Por que não dá para acordar agora (código de vigia-textos.mjs, rec.<código>), ou null. */
+  /** Por que não dá para acordar agora (código de vigia-textos.mjs, rec.<código>), ou null. `ignorarOcupado` (fim de estágio no Codex) só pula o ocupado. */
   function recusaAcordar() {
+    const { ignorarOcupado = false } = arguments[0] || {}; // fora da assinatura: tests/retomada-api-harness.test.mjs:17 lê a função pelo texto `recusaAcordar()`
     if (orq.trocando) return 'troca';
     if (orq.envioManual) return 'envio';
     const e = orqEstado.estado();
     if (e.digitando) return 'digitando';
-    if (e.ocupado) return 'ocupado';
+    if (e.ocupado && !ignorarOcupado) return 'ocupado';
     if (e.pergunta) return 'pergunta';
     acordadasEm = acordadasEm.filter((x) => Date.now() - x < 10 * 60000);
     return acordadasEm.length >= 6 ? 'teto' : null;
@@ -945,11 +949,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   const fonteErroTela = criarFonteErroApi({
     harness: () => orq.harness || 'claude',
     marca: () => orq.marcaDoTurno(),
-    lerRollout: () => {
-      if ((orq.harness || 'claude') !== 'codex') return null;
-      const arq = rolloutDoCodex(homeCodexOrq(repo), lerRegOrq().sessionId);
-      return arq ? fimDoArquivo(arq) : null;
-    },
+    lerRollout: lerRolloutCodexOrq,
     lerTela: () => {
       const marca = orq.marcaDoTurno();
       return marca == null ? '' : orq.textoDesde(marca, 2000);
@@ -1011,6 +1011,22 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   // F8: com team.laco === 'hub' o hub roda os estágios e só acorda o orquestrador para decidir (laco-casca.mjs).
   const laco = criarLaco({ repo, lerTeam, acordar: acordarOrq, recusa: () => recusaAcordar() || (orqEstado.estado().paradoPeloDono ? 'dono' : null), intervaloMs: Number(process.env.AGY_SDLC_LACO_MS) || Number(process.env.AGY_SDLC_ACORDAR_MS) || undefined });
   if (!modoTeste()) laco.iniciar(); // modo de teste (G5/N1) só lê: o laço roda estágios e acorda o orquestrador
+  // Sem aviso de fim de segundo plano no harness (Codex/agy): o Estúdio acorda o orquestrador quando o estágio termina.
+  const fimEstagio = criarFimEstagio({
+    repo,
+    relogio: Date.now,
+    acordar: acordarOrq,
+    recusa: (opcoes) => recusaAcordar(opcoes) || (orqEstado.estado().paradoPeloDono ? 'dono' : null),
+    harness: () => orq.harness || 'claude',
+    lerRollout: lerRolloutCodexOrq,
+    team: () => lerTeam(repo),
+    estagioVivo: (slug) => estagioRodando(repo, slug),
+    vivo: () => orqEstado.vivo(),
+    paradoPeloDono: () => !!orqEstado.estado().paradoPeloDono,
+    registrar: (o) => { try { appendFileSync(join(repo, '.agy-sdlc', 'eventos.jsonl'), JSON.stringify(o) + '\n'); } catch { /* sem eventos */ } },
+    intervaloMs: Number(process.env.AGY_SDLC_FIM_ESTAGIO_MS) || undefined,
+  });
+  if (!modoTeste()) fimEstagio.iniciar(); // modo de teste (G5/N1) só lê
   terminais.set('orq', orq);
   const [agyExe, ...agyPre] = agyBin();
   // Origens aceitas: o próprio Estúdio e as publicadas por túnel (VPS atrás do Cloudflare Access), declaradas em
@@ -1634,7 +1650,7 @@ export async function iniciarEstudio(repo, porta = 4710, { novoToken = false, pa
   parada = vigiarParada({ repo, hubArq, pararOrq, encerrar: () => { parada?.parar(); fechar(); aoEncerrar(); } });
   process.once('SIGINT', () => { fechar(); process.exit(0); });
   process.once('SIGTERM', () => { fechar(); process.exit(0); });
-  return { url, token, porta, fechar: () => { laco.parar(); parada?.parar(); fechar(); }, srv, orq };
+  return { url, token, porta, fechar: () => { laco.parar(); fimEstagio.parar(); parada?.parar(); fechar(); }, srv, orq };
 }
 
 /** Primeira porta livre a partir de `inicio`. */

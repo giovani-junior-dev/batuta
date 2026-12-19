@@ -2,6 +2,15 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.61.1] - 2026-12-19
+
+### Fixed
+- **The orchestrator carries on as soon as a stage ends, in Codex and Antigravity too.** Without the notice Claude Code gives, it used to sit idle until its alarm: 5 minutes in Codex and 30 in Antigravity. The Studio now tells it, once per stage, and the alarm is only a safety net.
+- **A bug request with an architecture decision passes the final approval.** The hub looked for the architect's work from the wrong starting point, never marked that task as done and blocked the request at the end.
+- **Stories and the plan are kept in git.** Stories go into the base branch together with the SPEC. On a delivery with a local merge, the hub also commits the plan with its marks. On a delivery through GitHub, the plan still stays out of git.
+- **The generated SPEC no longer repeats the section titles.**
+- **The lock on the owner's files recognises writing with `>|`.**
+
 ## [0.61.0] - 2026-12-19
 
 ### Added
