@@ -111,6 +111,9 @@ export function argsClaude({ sessionId, retomar = false, settings, mcp, modelo =
 /** Codex: config do run inteira por -c (nada gravado no CODEX_HOME do time); hooks da ponte; pasta do projeto untrusted. */
 export function argsCodex({ sessionId = null, retomar = false, cwd, escrita = [], modelo = null, esforco = null, mcps = {}, hooks, semMcp = false, confianca = 'untrusted', plataforma = process.platform, projetos = null, excluirTmp = false, sandbox = 'workspace-write' }) {
   const c = (k, v) => ['-c', `${k}=${toml(v)}`];
+  // O approval_policy=never do Codex recusa ferramenta MCP sem readOnlyHint quando o modo é auto (padrão); approve por servidor
+  // deixa quem decide ser a política do hub (a ponte) e o próprio canal. O Claude não recebe esta chave.
+  const mcpsCodex = Object.fromEntries(Object.entries(mcps || {}).map(([nome, def]) => [nome, { ...def, default_tools_approval_mode: 'approve' }]));
   return [
     ...(retomar && sessionId ? ['resume', sessionId] : []),
     '--dangerously-bypass-hook-trust',
@@ -118,6 +121,8 @@ export function argsCodex({ sessionId = null, retomar = false, cwd, escrita = []
     ...(esforco ? c('model_reasoning_effort', esforco) : []),
     ...c('sandbox_mode', sandbox),
     ...c('approval_policy', 'never'),
+    // Sem o menu "Update available" na abertura (a TUI pararia esperando escolha e o Estúdio veria "pergunta aberta").
+    ...c('check_for_update_on_startup', false),
     // excluirTmp: a pasta temporária do sistema não entra como raiz gravável. No Windows, a sandbox sem administrador aplica ACL em todas as
     // raízes antes de rodar o comando, e o %TEMP% de um usuário (milhares de arquivos) trava o shell por minutos sem erro nenhum.
     ...c('sandbox_workspace_write', { writable_roots: [...new Set(escrita.map(String))], network_access: true, ...(excluirTmp ? { exclude_tmpdir_env_var: true, exclude_slash_tmp: true } : {}) }),
@@ -128,7 +133,7 @@ export function argsCodex({ sessionId = null, retomar = false, cwd, escrita = []
     ...c('features.hooks', true),
     ...c('hooks', hooks),
     // semMcp: os servidores vêm do config.toml do CODEX_HOME (o do orquestrador, com o token fora da linha de comando).
-    ...(semMcp ? [] : c('mcp_servers', mcps)),
+    ...(semMcp ? [] : c('mcp_servers', mcpsCodex)),
   ];
 }
 
@@ -145,7 +150,7 @@ export function prepararHarness(o) {
   const arqPonte = join(cfg, 'ponte.json');
   const eventos = join(cfg, 'ponte.jsonl');
   writeFileSync(eventos, ''); // sessão nova do run: eventos da ponte começam do zero (a relançada continua no mesmo arquivo)
-  const ctx = { papel: o.papel, cwd: o.cwd, ...(o.permissoes || {}) };
+  const ctx = { papel: o.papel, cwd: o.cwd, ...(o.permissoes || {}), runDir: o.runDir };
   gravarJson(arqPonte, { harness: o.motor, runDir: o.runDir, cwd: o.cwd, ctx, eventos, eventosRun: join(o.runDir, 'eventos.jsonl') }, { privado: true });
   const esforco = o.esforco ? ajustarEsforco(o.esforco, NIVEIS_HARNESS[o.motor]) : null;
   const mcps = mcpsDoHarness(o.mcps);
@@ -167,6 +172,11 @@ export function prepararHarness(o) {
 
 /** Padrões de tela de cada harness (só para ocupado, cota, perguntas e confiança: o progresso vem da ponte). */
 export const TELA = {
+  agy: {
+    ocupado: /esc to cancel|Generating/i,
+    confianca: /Trust this folder\?/i,
+    pergunta: /Allow (?:calling this tool|access to this file)\?|Do you want to (?:proceed|allow)|Always allow/i,
+  },
   claude: {
     ocupado: /esc to interrupt/i,
     confianca: /Yes, I trust this folder|Quick safety check|Do you trust the files in this folder/i,

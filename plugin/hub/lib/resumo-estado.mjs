@@ -61,8 +61,17 @@ function hora(d) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} (${Intl.DateTimeFormat().resolvedOptions().timeZone}, ${fuso})`;
 }
 
+function lacoDoTeam(repo) {
+  try { return lerTeam(repo).laco; } catch { return 'orquestrador'; }
+}
+
 function umaDemanda(repo, d) {
-  const andamento = d.estado === 'rodando' ? ` (${curto(d.estagio, 20)}, tentativa ${Number(d.tentativa_build) || 1}${estagioRodando(repo, d.slug) ? ', estágio vivo' : ''})` : d.estado === 'aguardando_infra' ? ` (retomada prevista ${curto(d.infra?.proxima, 40)})` : '';
+  const viva = d.estado === 'rodando' && estagioRodando(repo, d.slug);
+  const semVivo = d.estado === 'rodando' && !viva;
+  const laco = semVivo ? lacoDoTeam(repo) : null;
+  const andamento = d.estado === 'rodando'
+    ? ` (${curto(d.estagio, 20)}, tentativa ${Number(d.tentativa_build) || 1}${viva ? ', estágio vivo' : semVivo && laco !== 'hub' ? `, sem estágio vivo: rode HUB stage ${neutralizar(d.slug)}` : ''})`
+    : d.estado === 'aguardando_infra' ? ` (retomada prevista ${curto(d.infra?.proxima, 40)})` : '';
   return `${curto(d.slug, 40)} ${curto(d.estado, 30)}${andamento}${d.motivo ? `: ${curto(d.motivo)}` : ''}`;
 }
 

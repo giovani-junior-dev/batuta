@@ -1,6 +1,6 @@
 // Confere (e com --fix, instala) o que o agy-sdlc precisa na máquina.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,14 +14,16 @@ import { avisosDeQualidade } from './aceite.mjs';
 
 /** Flags que a TUI do hub usa em cada CLI (E4/E6): sem elas a sessão não fica presa à política do hub. */
 const FLAGS_TUI = { claude: ['--setting-sources', 'dontAsk', '--effort', '--settings'], codex: ['--dangerously-bypass-hook-trust', '--sandbox', '--ask-for-approval'] };
-import { ADAPTADORES, authDoCodex, pacoteInstalado, pastaAdaptadores, prepararCodexHome, versaoInstalada } from './adaptadores.mjs';
+import { ADAPTADORES, authDoCodex, codexHomeDoTime, pacoteInstalado, pastaAdaptadores, prepararCodexHome, versaoInstalada } from './adaptadores.mjs';
 import { raizRepo } from './git.mjs';
 import { conferirSkills } from './skills.mjs';
 import { areasIgnoradasDaVisao, avisoAreasIgnoradas } from './freios.mjs';
 import { lerVisao } from './visao.mjs';
 import { conferirReason } from './reason-network.mjs';
 import { NOME_HARNESS, avaliarOrquestrador, orquestradorDoTeam } from './capacidades.mjs';
+import { caminhoNativoCodex, instrucaoAppArmorCodex, sondarSandboxCodex } from './sandbox-codex.mjs';
 import { lerSmoke, versaoDoHarness } from './smoke-registro.mjs';
+import { conferirPersonasInstaladas } from './persona-yaml.mjs';
 
 const raizOuPasta = (p) => { try { return raizRepo(p); } catch { return p; } };
 
@@ -86,6 +88,27 @@ export function avisosDeSmoke(team, { versaoDe = versaoDoHarness, registro = ler
     else itens.push({ nome, ok: true, obrigatorio: false, detalhe: `passou em ${reg.versao} (${reg.quando})`, acao: null });
   }
   return itens;
+}
+
+/**
+ * O auth.json do time é link simbólico para o do usuário (ou cópia de reserva)? Quando é cópia, a renovação de um derruba o
+ * outro; o item (não obrigatório) diz o que fazer em cada sistema. Exportada para teste sem rodar o doctor inteiro.
+ */
+export function avisoLoginCompartilhado({ arquivo = join(codexHomeDoTime(), 'auth.json'), plataforma = process.platform } = {}) {
+  const nome = 'login do Codex compartilhado';
+  let link = false; let existe = false;
+  try { const st = lstatSync(arquivo); existe = true; link = st.isSymbolicLink(); } catch { /* sem auth do time */ }
+  if (link) return { nome, ok: true, obrigatorio: false, detalhe: 'o auth.json do time é link simbólico para o do usuário: a renovação de um vale para os três', acao: null };
+  const como = plataforma === 'win32'
+    ? 'ligue o Modo de Desenvolvedor do Windows para permitir o link, rode `codex login` e depois o doctor'
+    : 'rode `codex login` e depois o doctor';
+  return {
+    nome, ok: false, obrigatorio: false,
+    detalhe: existe
+      ? `o auth.json do time é uma cópia do ~/.codex: quando o Codex renova um, o outro deixa de valer e derruba o login; ${como}`
+      : `sem auth.json do time: ${como}`,
+    acao: como,
+  };
 }
 
 export function doctor({ fix = false } = {}) {
@@ -166,7 +189,9 @@ export function doctor({ fix = false } = {}) {
 
   const vOrigem = lerJson(join(AGY_PLUGIN_ORIGEM, 'plugin.json'), {}).version;
   let vDestino = lerJson(join(AGY_PLUGIN_DESTINO, 'plugin.json'), {}).version;
-  if ((vDestino !== vOrigem || !existsSync(join(AGY_PLUGIN_DESTINO, 'statusline.mjs'))) && fix) {
+  // Mesma versão não basta: cópia velha ou com YAML inválido (o agy responde "unknown agent") também re-sincroniza.
+  const personasAgy = () => conferirPersonasInstaladas({ origem: AGY_PLUGIN_ORIGEM, destino: AGY_PLUGIN_DESTINO });
+  if ((vDestino !== vOrigem || !existsSync(join(AGY_PLUGIN_DESTINO, 'statusline.mjs')) || !personasAgy().ok) && fix) {
     // `agy plugin install` falha no Windows (rename: Acesso negado); copiar a pasta funciona.
     mkdirSync(dirname(AGY_PLUGIN_DESTINO), { recursive: true });
     rmSync(AGY_PLUGIN_DESTINO, { recursive: true, force: true });
@@ -174,6 +199,8 @@ export function doctor({ fix = false } = {}) {
     vDestino = lerJson(join(AGY_PLUGIN_DESTINO, 'plugin.json'), {}).version;
   }
   add('plugin agy-sdlc no agy (personas)', vDestino === vOrigem, `instalado: ${vDestino || 'nenhum'} · esperado: ${vOrigem}`, true, vDestino === vOrigem ? null : 'doctor --fix');
+  const pAgy = personasAgy();
+  add('personas do agy: YAML válido e igual ao plugin', pAgy.ok, pAgy.ok ? 'ok' : pAgy.problemas.join(' · '), true, pAgy.ok ? null : 're-sincronize a cópia: doctor --fix (o agy descarta persona com YAML inválido: "unknown agent")');
 
   // Status line das sessões do agy (contexto, modelo · esforço, cota, modo). O agy roda o comando sem shell,
   // então o caminho vai sem aspas e não pode ter espaço. Nunca troca uma status line que o usuário já tenha.
@@ -251,6 +278,14 @@ export function doctor({ fix = false } = {}) {
       if (c.ok) { const l = roda('codex', ['login', 'status'], 30000); add('login do Codex', l.ok, l.ok ? 'logado' : 'sem login', true, l.ok ? null : 'rode `codex login`'); }
       const h = prepararCodexHome();
       add('CODEX_HOME do time (só o auth.json)', h.ok, h.ok ? h.pasta : (h.motivo || 'sem auth.json'), true, h.ok ? null : `rode \`codex login\` (copia ${authDoCodex()})`);
+      const login = avisoLoginCompartilhado();
+      add(login.nome, login.ok, login.detalhe, login.obrigatorio, login.acao);
+      // Linux (W9b): o bubblewrap do Codex precisa do namespace sem privilégio, que o Ubuntu 24.04 bloqueia por padrão. Não é obrigatório: sem
+      // sandbox o orquestrador abre em danger-full-access e a trava é a política do hub. Aqui só se informa o que o dono pode fazer.
+      if (c.ok && process.platform === 'linux') {
+        const sb = sondarSandboxCodex({ semCache: true }); // o doctor confere agora: o dono pode ter aplicado o perfil
+        add('Codex: sandbox do sistema (Linux)', sb.ok, sb.ok ? `funciona${sb.via ? ` (${sb.via})` : ''}` : `não funciona: ${sb.motivo}. O orquestrador Codex abre sem sandbox do sistema (a trava é a política do hub)`, false, sb.ok ? null : instrucaoAppArmorCodex(caminhoNativoCodex()));
+      }
     }
   }
 

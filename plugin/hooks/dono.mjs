@@ -73,8 +73,10 @@ export function comandosEmPosicao(comando, fundo = 0) {
 
 // Na .agy-sdlc fora dos worktrees vale uma lista de permitidos: só leitores, navegação e o próprio hub.
 // Sem less e more (abrem shell e editor por dentro). rg só sem --pre/--pre-glob (rodam um programa em cada arquivo).
-const LEITORES = new Set('cat type get-content gc ls dir get-childitem gci grep rg findstr select-string sls head tail jq wc echo convertfrom-json'.split(' '));
-const leitor = (c) => LEITORES.has(c.nome) && !(c.nome === 'rg' && c.t.some((x) => /^--pre(-glob)?(=|$)/i.test(x)));
+const LEITORES = new Set('cat type get-content gc ls dir get-childitem gci grep rg findstr select-string sls head tail jq wc echo convertfrom-json true :'.split(' '));
+// true e : são inofensivos só como comando simples, sem argumento nem redirecionamento.
+const INERTES = new Set(['true', ':']);
+const leitor = (c) => (LEITORES.has(c.nome) && !(INERTES.has(c.nome) && c.t.length > 1) && !(c.nome === 'rg' && c.t.some((x) => /^--pre(-glob)?(=|$)/i.test(x))));
 /**
  * git que só lê (diff, log, show, status, grep), sem opção que grava (--output) ou executa (-c, --config-env,
  * --exec-path, --ext-diff, --textconv; no grep, -O/--open-files-in-pager abre um programa). Os que reescrevem
@@ -328,7 +330,15 @@ export function comandoDoDono(comando, { pastasWt = [], cwdRel = '' } = {}) {
   const indireto = indirecaoNoHub(cmd);
   if (indireto) return indireto;
   if (ATRIBUI_HUB.test(cmd)) return 'HUB é o caminho do hub das instruções: não se redefine no shell. Escreva o comando do hub por extenso (node …/agy-hub.mjs).';
-  if (ARQ_FREIOS.test(cmd)) return 'pausa.json, parada.json e ausente.json são do hub e do dono: leia com `HUB freios` ou `HUB ausente --status`; só o dono retoma (Estúdio → Freios).';
+  if (ARQ_FREIOS.test(cmd)) {
+    // Leitura simples de ausente.json (só leitores/inertes/hub, sem gravação nem redirecionamento) segue para a lista da pasta.
+    const ms = [...cmd.matchAll(/\b(pausa|parada|ausente)\.json\b/gi)];
+    const soLeAusente = ms.length > 0 && ms.every((m) => m[1].toLowerCase() === 'ausente')
+      && !verbosEmComando(cmd).length && !redirecionaPara(cmd).length
+      && !ENVELOPES.some(([re]) => re.test(cmd)) && !comVariavel(cmd)
+      && comandosEmPosicao(cmd).every((c) => leitor(c) || gitLeitor(c) || NAVEGA.has(c.nome) || ehHub(c));
+    if (!soLeAusente) return 'pausa.json, parada.json e ausente.json são do hub e do dono: leia com `HUB freios` ou `HUB ausente --status`; só o dono retoma (Estúdio → Freios).';
+  }
   // team-origem.json (D4) pelo nome, sem precisar citar a pasta (`find . -name ... -delete`, `gci -r ... | ri`,
   // '.agy'+'-sdlc' montado no node -e): só leitores, sem envelope nem redirecionamento.
   if (ARQ_ORIGEM.test(cmd) || ARQ_ORIGEM.test(cmd.replace(/["'`+\s]/g, ''))) {

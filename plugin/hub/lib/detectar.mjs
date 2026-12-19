@@ -107,6 +107,50 @@ export function avisosDeLint(repo, pkg, scripts = {}, deps = {}) {
   return { ferramentas, scripts: roda, avisos };
 }
 
+// W4f (LB10): o aceite executável precisa de pasta e comando. Acha a pasta de aceite que o projeto já tem (senão tests/aceite) e o
+// comando do executor de testes dele, com {arquivos} no lugar dos testes da story. Go e Cargo não rodam por lista de arquivos: vazio.
+const PASTAS_DE_ACEITE = ['tests/aceite', 'test/aceite', 'tests/acceptance', 'test/acceptance', 'tests/aceitacao', '__tests__/aceite'];
+const EH_TESTE = /(\.(test|spec)\.[cm]?[jt]sx?$)|(^test_.*\.py$)|(_test\.py$)/;
+function arquivosDeTeste(repo, limite = 300) {
+  const achados = [];
+  const andar = (dir, rel, nivel) => {
+    if (achados.length >= limite || nivel > 4) return;
+    let itens = [];
+    try { itens = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of itens) {
+      if (/^(node_modules|\.git|\.agy-sdlc|dist|build|coverage|\.venv|venv|__pycache__)$/.test(e.name)) continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) andar(join(dir, e.name), r, nivel + 1);
+      else if (EH_TESTE.test(e.name)) achados.push(r);
+    }
+  };
+  andar(repo, '', 0);
+  return achados;
+}
+/** Globs (um por pasta de topo e sufixo) que casam os testes JS/TS achados: `tests/**\/*.test.js`. Pasta de topo = a do arquivo. */
+export function globsDeTestesJs(repo) {
+  const globs = new Set();
+  for (const t of arquivosDeTeste(repo)) {
+    const m = /^([^/]+)\/.*\.(test|spec)\.([cm]?[jt]sx?)$/.exec(t) || /^()[^/]+\.(test|spec)\.([cm]?[jt]sx?)$/.exec(t);
+    if (m) globs.add(m[1] ? `${m[1]}/**/*.${m[2]}.${m[3]}` : `*.${m[2]}.${m[3]}`);
+  }
+  return [...globs];
+}
+export function detectarQualidade(repo, pkg, scripts, deps) {
+  const pasta = PASTAS_DE_ACEITE.find((p) => existsSync(join(repo, p))) || 'tests/aceite';
+  const testes = arquivosDeTeste(repo);
+  const roda = String(scripts?.test || '');
+  const importaNodeTest = testes.find((t) => /\.[cm]?[jt]sx?$/.test(t) && /['"]node:test['"]/.test(ler(join(repo, t)) || ''));
+  const escolha = (cmd, evidencia) => ({ qualidade: { pasta, cmd }, evidencia });
+  if (deps.jest || /\bjest\b/.test(roda)) return escolha('npx jest {arquivos}', 'executor jest (package.json)');
+  if (deps.vitest || /\bvitest\b/.test(roda)) return escolha('npx vitest run {arquivos}', 'executor vitest (package.json)');
+  if (deps.mocha || /\bmocha\b/.test(roda)) return escolha('npx mocha {arquivos}', 'executor mocha (package.json)');
+  if (/\bnode\s+--test\b/.test(roda) || importaNodeTest) return escolha('node --test {arquivos}', importaNodeTest ? `executor node:test (${importaNodeTest} importa node:test)` : 'executor node:test (script test do package.json)');
+  const py = existsSync(join(repo, 'pytest.ini')) || /\[tool\.pytest/.test(ler(join(repo, 'pyproject.toml')) || '') || testes.some((t) => t.endsWith('.py'));
+  if (py) return escolha('python -m pytest -q {arquivos}', 'executor pytest (pytest.ini, pyproject ou test_*.py)');
+  return { qualidade: { pasta, cmd: '' }, evidencia: null };
+}
+
 /**
  * Sugestão de team.json + evidências + avisos. `andamento` = sinais de projeto já em andamento
  * (worktrees, muitos commits, branches de feature).
@@ -141,6 +185,18 @@ export function detectarProjeto(repo) {
   else if (existsSync(join(repo, 'pyproject.toml')) || existsSync(join(repo, 'pytest.ini'))) { sug.verify = { cmd: 'python -m pytest -q', timeout_s: 1500 }; evid.push('verify = pytest: pyproject/pytest.ini'); }
   else if (existsSync(join(repo, 'Cargo.toml'))) { sug.verify = { cmd: 'cargo test', timeout_s: 1500 }; evid.push('verify = cargo test: Cargo.toml'); }
   else if (existsSync(join(repo, 'go.mod'))) { sug.verify = { cmd: 'go test ./...', timeout_s: 1500 }; evid.push('verify = go test: go.mod'); }
+
+  // Qualidade (aceite executável): pasta e comando do executor de testes, mesmo em projeto que já tem código (LB10).
+  const q = detectarQualidade(repo, pkg, scripts, deps);
+  sug.qualidade = q.qualidade;
+  if (q.qualidade.cmd) evid.push(`qualidade = ${q.qualidade.cmd} em ${q.qualidade.pasta}: ${q.evidencia}`);
+  else avisos.push('não achei o executor de testes: qualidade.cmd fica vazio e o aceite executável antes do build não roda (a demanda com stories de prova "teste" recusa o init). Preencha qualidade.cmd no team.json, ex.: node --test {arquivos}');
+
+  // Projeto node:test sem script de teste (nem package.json): o verify é `node --test` com o glob dos testes achados (LB10).
+  if (!sug.verify && q.evidencia?.startsWith('executor node:test')) {
+    const globs = globsDeTestesJs(repo);
+    if (globs.length) { sug.verify = { cmd: `node --test ${globs.map((g) => `"${g}"`).join(' ')}`, timeout_s: 1500 }; evid.push(`verify = ${sug.verify.cmd}: testes node:test sem script de teste no package.json`); }
+  }
 
   // Run (e2e): pelo framework.
   const temLogin = ['src/app/login', 'app/login', 'src/pages/login.tsx', 'pages/login.tsx', 'src/app/(auth)/login'].some((p) => existsSync(join(repo, p)));

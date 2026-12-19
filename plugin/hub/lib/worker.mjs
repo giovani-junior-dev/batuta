@@ -70,7 +70,7 @@ async function rodarSessao(o, abertos, info) {
   const token = o.canal === false ? null : randomBytes(16).toString('hex');
   if (token) { try { unlinkSync(join(runDir, 'entrega-canal.json')); } catch { /* sem entrega anterior */ } }
   const mcp = [...(o.permissoes?.mcp || []).map((n) => mcpServer(n, { saida: join(runDir, n), origens: o.permissoes?.origens, visivel: o.permissoes?.navegador_visivel === true })), ...(token ? [mcpCanal({ runDir, papel, cwd, token })] : [])];
-  const ctx = { papel, cwd, ...o.permissoes }; // cwd: o pedido de permissão pode trazer caminho relativo à pasta da sessão
+  const ctx = { papel, cwd, ...o.permissoes, runDir }; // cwd: o pedido de permissão pode trazer caminho relativo à pasta da sessão; runDir: o resultado do próprio run
   let carregando = false; // o session/load repete a conversa antiga em session/update: não é desta sessão
   const sessao = { papel, nome, persona, motor, cwd, commitInicio: o.commitInicio || null, inicio: agora(), fim: null, sessionId: null, pids: [], cutucadas: 0, relancamentos: 0, permissoes: { permitir: 0, negar: 0 } };
   // Pedidos do controle.jsonl já atendidos: os que a sessão anterior deste run leu (troca, mensagem). Run novo começa
@@ -111,8 +111,9 @@ async function rodarSessao(o, abertos, info) {
       gravarJson(join(runDir, ARQ_SERVIDOR_OC), { url: `http://127.0.0.1:${servidor.porta}`, senha: servidor.senha, cwd, criado: agora() });
     }
     const acp = acpDe(motor, persona, servidor, { chavesApi: o.chavesApi === true });
+    const env = motor === 'agy' ? { ...acp.env, AGY_CLI_DISABLE_AUTO_UPDATE: '1' } : acp.env;
     const c = new AcpClient({
-      comando: acp.cmd, args: acp.args, env: acp.env,
+      comando: acp.cmd, args: acp.args, env,
       cwd,
       onPermission: (req) => {
         const d = decidir(req, ctx);

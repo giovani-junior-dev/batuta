@@ -2,6 +2,30 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.60.1] - 2026-12-18
+
+### Added
+- **Antigravity as orchestrator in the Studio.** The card opens Antigravity with the orchestrator persona, with read access and the hub tools only, and resumes the conversation after a restart.
+- **A more complete adoption of existing projects.** `adopt` recognizes node:test, Jest, Vitest, Mocha and pytest and fills in the acceptance test command. In a node:test project without `package.json`, it also suggests `verify`.
+
+### Fixed
+- **The agy team delivers when the orchestrator is Codex with a sandbox.** Inside the sandbox, agy calls its tools by another name, and the hub refused the delivery with `sem_resultado`. The hub accepts both names now, and each agent can write its own result file. The team's agy also no longer updates itself in the middle of a job.
+- **The tester has a browser when Codex runs in a sandbox.** The npm cache was read-only, so Playwright never started. Codex now uses a cache of its own for the project, separate from yours.
+- **The alarm wakes Codex up.** With the Studio open in the browser, an automatic terminal reply counted as someone typing and held back notices for up to 30 minutes. The job sat idle between stages.
+- **Status tells you whether a stage is really running.** `rodando` is the state of the job, so the orchestrator could wait for a stage nobody had started. `status` now shows `estagio_rodando` and the next step.
+- **Acceptance tests no longer wait a fixed time.** On a busy machine, a test with a fixed wait failed the build of correct code. The quality role now writes tests that wait for the condition.
+- **Plans with comma-separated files.** The hub read the whole list as a single file, never marked the task as done and blocked the job at final approval. It now accepts spaces or commas, and warns during review when a task matches no commit.
+- **Jobs with an architecture decision.** The architect's task was never marked as done, so final approval blocked every job with an ADR. The hub now recognizes the architect's commit.
+- **agy personas with valid YAML.** Five personas had an unquoted `[**]`, and agy could refuse the dev with `unknown agent`. The doctor now checks the installed copy, and `doctor --fix` refreshes it even when the version has not changed.
+- **A plan with acceptance tests and no command configured.** `init` refuses before the build and says what to fill in. Before, acceptance was skipped and the dev had no way forward.
+- **Acceptance tests that already existed.** Only a new or changed test has to fail before the code. Unchanged ones must keep passing. Moving a whole test to another file no longer counts as deleting it.
+- **Codex as orchestrator on Ubuntu 24.04.** The system blocks the Codex sandbox by default, and Codex could not even read the project. The hub detects this, uses its own policy as the lock and warns on the card. The doctor shows the AppArmor profile for anyone who wants the system sandbox.
+- **A shared Codex login.** The hub kept separate copies of the login for the team and the orchestrator, and refreshing one invalidated the others. They all use the same file now. When the login expires, the Studio says so and explains how to sign in again.
+- **Codex no longer stops at the update notice.** The "Update available" menu blocked the orchestrator at startup. The hub now turns it off, as it already did for the other harnesses.
+- **Codex with a sandbox uses the hub's tools.** Codex asked for approval on every tool and then refused it, so not even the intent was written. Only the hub's policy decides now.
+- **`ausente status` no longer turns absent mode on.** Without the dashes, the command ignored the word and enabled the mode with automatic merge. `ausente`, `presente` and `autonomia` now refuse stray arguments and show the right form.
+- **A policy denial says why.** The agent got a generic text and could give up on something that was allowed. The specific reason now comes first.
+
 ## [0.60.0] - 2026-12-16
 
 ### Added

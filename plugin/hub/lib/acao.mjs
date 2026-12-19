@@ -3,6 +3,7 @@
 // em vocabulário fechado (programa e subcomando conhecidos), o nome de um arquivo ou o host de uma página; o resto vira
 // um texto genérico. Argumento de comando nunca sai.
 import { mascarar } from './mascarar.mjs';
+import { nomeDiretoDoPedido } from './nome-mcp.mjs';
 
 const MAX = 48;
 /** Textos sem alvo (a tela traduz por eles). */
@@ -117,8 +118,9 @@ export function acaoDoEvento(e, raiz = '') {
     const cmd = comandoCurto(titulo);
     return cmd ? montar('rodar', cmd) : usarFerramenta();
   }
-  // MCP e ferramenta sem categoria: o nome está no título.
-  const nome = /^(other|call_mcp_tool)$/.test(ferramenta) ? titulo.toLowerCase().replace(/^mcp tool\s+/, '').split(/\s/)[0] : ferramenta;
+  // MCP e ferramenta sem categoria: o nome está no título; o nome direto do agy usa o nome da ferramenta.
+  const direto = nomeDiretoDoPedido(e.ferramenta, e.titulo).nome;
+  const nome = direto?.ferramenta?.toLowerCase() || (/^(other|call_mcp_tool)$/.test(ferramenta) ? titulo.toLowerCase().replace(/^mcp tool\s+/, '').split(/\s/)[0] : ferramenta);
   const tipo = tipoDe(nome);
   if (nome !== ferramenta) return tipo ? montar(tipo) : usarFerramenta();
   if (tipo === 'rodar') return montar('rodar', /^(bash|shell|powershell|run_command)$/i.test(titulo) ? null : comandoCurto(titulo));

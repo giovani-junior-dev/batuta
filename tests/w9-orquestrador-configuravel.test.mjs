@@ -30,7 +30,7 @@ function mcpFalso(repo) {
   writeFileSync(nav, JSON.stringify({ mcpServers: { navegador: { url: 'http://127.0.0.1:9333/mcp' } } }));
   return [nav, canal];
 }
-const base = (repo, team, extra = {}) => ({ repo, team, nomeProj: 'proj', pluginInstalado: true, mcpArquivos: mcpFalso(repo), modeloPadrao: 'opus', sessaoClaudeExiste: () => false, sessaoCodexExiste: () => false, ...extra });
+const base = (repo, team, extra = {}) => ({ repo, team, nomeProj: 'proj', pluginInstalado: true, mcpArquivos: mcpFalso(repo), modeloPadrao: 'opus', sessaoClaudeExiste: () => false, sessaoCodexExiste: () => false, sondaSandbox: { ok: true }, ...extra });
 const pares = (args, flag) => args.flatMap((a, i) => (a === flag ? [args[i + 1]] : []));
 
 test('W9: Claude abre pela ponte, sem --dangerously-skip-permissions, com o canal MCP e o navegador', () => {
@@ -115,9 +115,9 @@ test('W9: Codex monta argsCodex com sandbox workspace-write, writable_roots do o
   assert.match(agents, /orquestrador/i);
   assert.ok(existsSync(join(home, 'skills', 'aprovar', 'SKILL.md')), 'skills do plugin copiadas');
   const cfg = readFileSync(join(home, 'config.toml'), 'utf8');
-  assert.match(cfg, /\[mcp_servers\.batuta\]/);
+  assert.match(cfg, /\[mcp_servers\.batuta\](?:\n(?!\[)[^\n]*)*\ndefault_tools_approval_mode = "approve"/);
   assert.match(cfg, /BATUTA_TOKEN = "segredo-do-canal"/);
-  assert.match(cfg, /\[mcp_servers\.navegador\]/);
+  assert.match(cfg, /\[mcp_servers\.navegador\](?:\n(?!\[)[^\n]*)*\ndefault_tools_approval_mode = "approve"/);
   // abrir o Estúdio é a confiança do dono: a pasta é trusted (-c e config.toml), senão a TUI para em "Trust this folder?"
   assert.ok(texto.includes('trust_level = "trusted"') && !texto.includes('untrusted'), 'projects por -c como trusted');
   for (const k of chavesDeProjeto(repo, 'linux')) assert.ok(cfg.includes(`trust_level = "trusted"`) && (cfg.includes(`[projects.'${k}']`) || cfg.includes(`[projects.${JSON.stringify(k)}]`)), `projects no config.toml como trusted: ${k}`);
@@ -125,13 +125,14 @@ test('W9: Codex monta argsCodex com sandbox workspace-write, writable_roots do o
   assert.equal(JSON.parse(readFileSync(join(r.cfg, 'ponte.json'), 'utf8')).ctx.papel, 'orquestrador');
 });
 
-test('W9: Antigravity como orquestrador é recusado com motivo; motor desconhecido também', () => {
+test('W9: Antigravity sobe só com o canal MCP (E6-7b); sem o token do canal é recusado; motor desconhecido também', () => {
   const agy = montarComandoOrq(base(projeto({}), { orquestrador: { motor: 'agy' } }));
   assert.equal(agy.ok, false);
-  assert.match(agy.erro, /Antigravity ainda não é suportado como orquestrador/);
+  assert.equal(agy.codigo, 'canal');
   const oc = montarComandoOrq(base(projeto({}), { orquestrador: { motor: 'opencode' } }));
   assert.equal(oc.ok, false);
   assert.match(oc.erro, /não pode ser o orquestrador/);
+  assert.match(oc.erro, /Antigravity/);
 });
 
 test('W9: retomada pelo id certo de cada harness', () => {

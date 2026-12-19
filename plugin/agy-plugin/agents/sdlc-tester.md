@@ -5,7 +5,7 @@ mainAgent: true
 subagent: false
 tools: [read_file, write_file, run_command, manage_task, search_web]
 escreve: []
-nunca: [**]
+nunca: ["**"]
 ---
 
 # sdlc-tester

@@ -2,6 +2,8 @@
 // Porta a lógica do test-guard.sh do sdlc (remoção de caso, marcador de pular novo) e soma asserção trocada por algo que sempre passa.
 // Devolvem gaps determinísticos `{ dono, descricao, evidencia: 'arquivo:linha', arquivo }` (mesmo formato dos gaps da arquitetura).
 
+import { listarTestes } from './aceite-tap.mjs';
+
 /** Extensões de código de produto (o que pede teste). Config, docs, dados e estilo ficam de fora. */
 const EXT_CODIGO = /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|kts|cs|rb|php|swift|scala|c|cc|cpp|h|hpp|vue|svelte)$/i;
 /** Caminho de teste: pasta de teste, ou nome com cara de teste (*.test.*, *.spec.*, test_*.py, *_test.go, *Test.java, ...). */
@@ -123,12 +125,47 @@ function elementosDeTopo(s) {
   return el + (tem ? 1 : 0);
 }
 
+/**
+ * W1c: teste movido sem mudança sai da conta dos dois lados. É por TESTE INTEIRO (nome literal e hash do corpo, o mesmo
+ * `testesDoFonte` do aceite), não por linha solta: linha de asserção se repete e apagá-la de um teste para colá-la noutro
+ * trivial não pode passar por movimento. O teste que sumiu de um arquivo (base) e aparece igual em outro, ou no mesmo, na branch
+ * tem as linhas dele descontadas das removidas do primeiro e das adicionadas do segundo. Sem os fontes (`lerBase`/`lerBranch`
+ * devolvem null), ou teste sem nome literal ou de nome repetido: nada é descontado (o comportamento seguro).
+ * @param {Array} testes arquivos de teste do diff (mutados: removidas e adicionadas ficam só com o que não é movimento)
+ */
+function tirarTestesMovidos(testes, lerBase, lerBranch) {
+  const saiu = []; const entrou = [];
+  for (const a of testes) {
+    const antes = listarTestes(lerBase(a.arquivo));
+    const depois = a.estado === 'D' ? [] : listarTestes(lerBranch(a.arquivo));
+    const chave = (t) => `${t.nome}\0${t.hash}`;
+    const naBranch = new Set(depois.map(chave)); const naBase = new Set(antes.map(chave));
+    for (const t of antes) if (!naBranch.has(chave(t))) saiu.push({ a, t });
+    for (const t of depois) if (!naBase.has(chave(t))) entrou.push({ a, t });
+  }
+  const consumir = (linhas, texto) => {
+    const base = (x) => x.trim().replace(/[;,]+$/, ''); // o texto do teste acaba no `)`; a linha do diff leva o `;` depois
+    for (const l of String(texto).split(/\r?\n/).map(base).filter(Boolean)) {
+      const i = linhas.findIndex((x) => base(x.texto) === l);
+      if (i >= 0) linhas.splice(i, 1);
+    }
+  };
+  for (const s of saiu) {
+    const i = entrou.findIndex((e) => `${e.t.nome}\0${e.t.hash}` === `${s.t.nome}\0${s.t.hash}`);
+    if (i < 0) continue;
+    const [e] = entrou.splice(i, 1);
+    consumir(s.a.removidas, s.t.texto);
+    consumir(e.a.adicionadas, e.t.texto);
+  }
+}
+
 const conta = (linhas, re) => linhas.filter((x) => re.test(x.texto)).length;
 
 /**
  * Trava contra teste enfraquecido. `diff`: saída de `git diff -U0 --no-renames <base>...HEAD`. Só arquivos de teste contam.
  * @param {string} diff
- * @param {{ pastasTeste?: string[], dono?: (arquivo: string) => string }} [cfg]
+ * @param {{ pastasTeste?: string[], dono?: (arquivo: string) => string, lerBase?: (arquivo: string) => string|null, lerBranch?: (arquivo: string) => string|null }} [cfg]
+ *   lerBase/lerBranch: o texto do arquivo na base e na branch; com os dois, teste movido sem mudança não conta como removido (W1c).
  * @returns {Array<{ dono: string, descricao: string, evidencia: string, arquivo: string, tipo: string }>}
  */
 export function checarTestes(diff, cfg = {}) {
@@ -136,6 +173,7 @@ export function checarTestes(diff, cfg = {}) {
   const gaps = [];
   const gap = (tipo, arquivo, linha, descricao) => gaps.push({ dono: dono(arquivo), tipo, descricao: `${descricao} (${arquivo}:${linha}). Teste não se enfraquece para passar: conserte o código, não o teste.`, evidencia: `${arquivo}:${linha}`, arquivo });
   const testes = lerDiff(diff).filter((a) => ehTeste(a.arquivo, cfg));
+  if (cfg.lerBase && cfg.lerBranch) tirarTestesMovidos(testes, cfg.lerBase, cfg.lerBranch);
   // Casos que sobraram nos arquivos novos ou ampliados cobrem arquivo de teste apagado ou movido (renome sem detecção).
   let folga = 0;
   for (const a of testes) if (a.estado !== 'D') folga += Math.max(0, contarCasos(a.adicionadas.map((x) => x.texto)) - contarCasos(a.removidas.map((x) => x.texto)));

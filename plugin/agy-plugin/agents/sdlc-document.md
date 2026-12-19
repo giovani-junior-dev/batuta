@@ -4,8 +4,8 @@ description: Documentador do time agy-sdlc. Registra o que a demanda entregou em
 mainAgent: true
 subagent: false
 tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
-escreve: [docs/**]
-nunca: [docs/arquitetura/**, docs/adr/**, docs/planos/**]
+escreve: ["docs/**"]
+nunca: ["docs/arquitetura/**", "docs/adr/**", "docs/planos/**"]
 ---
 
 # sdlc-document

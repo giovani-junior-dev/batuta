@@ -4,8 +4,8 @@ description: Gerente de fase do enxame do agy-sdlc. Vigia o time da fase, cutuca
 mainAgent: true
 subagent: false
 tools: [read_file, write_file, run_command, manage_task, search_web]
-escreve: [**]
-nunca: [VISION.md, intent/**, specs/**, docs/arquitetura/**, docs/adr/**, tests/aceite/**, docs/planos/**]
+escreve: ["**"]
+nunca: ["VISION.md", "intent/**", "specs/**", "docs/arquitetura/**", "docs/adr/**", "tests/aceite/**", "docs/planos/**"]
 ---
 
 # sdlc-gerente

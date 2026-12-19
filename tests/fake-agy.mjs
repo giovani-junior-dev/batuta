@@ -18,6 +18,9 @@ const contar = (k) => contarFake(estadoArq, k);
 if (process.env.OPENCODE_CONFIG_CONTENT && estadoArq) contar(`opencode:${JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).permission?.bash || '?'}`);
 
 const ehOpencode = !!process.env.OPENCODE_CONFIG_CONTENT;
+if (process.env.FAKE_AGY_ENV_LOG) {
+  try { appendFileSync(process.env.FAKE_AGY_ENV_LOG, `${JSON.stringify({ opencode: ehOpencode, auto: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? null })}\n`); } catch { /* só diagnóstico do teste */ }
+}
 // E2: aberto pelos wrappers fake-acp-claude.mjs / fake-acp-codex.mjs, imita o adaptador ACP do Claude Code ou do Codex:
 // modo que escreve sem perguntar até o hub forçar o seguro, model/effort só por set_config_option, set_model inexistente,
 // _meta do session/new, CODEX_HOME no ambiente. Tudo que o hub mandou vai para FAKE_AGY_ESTADO.adaptador.jsonl.
@@ -245,9 +248,12 @@ async function prompt(sid, texto) {
     if (papel === 'tester') {
       // F5: o tester de verdade navega pelo MCP playwright (o hub pede permissão e registra). cenario.tester_sem_ferramenta: lê e grava sem executar nada.
       if (!cenario.tester_sem_ferramenta) {
-        update(sid, { sessionUpdate: 'tool_call', toolCallId: 'pw1', name: 'call_mcp_tool', kind: 'other', title: 'MCP Tool browser_navigate', status: 'pending' });
-        await pedirPermissao(sid, { name: 'call_mcp_tool', kind: 'other', title: 'MCP Tool browser_navigate', rawInput: {} });
-        update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'pw1', title: 'MCP Tool browser_navigate', status: 'completed' });
+        // mcp_direto: o agy oferece as ferramentas pelo nome direto `mcp_<servidor>_<hash>_<ferramenta>`, com "Run " no título.
+        const nomePw = cenario.mcp_direto ? 'mcp_playwright_ee002619_browser_navigate' : 'call_mcp_tool';
+        const tituloPw = cenario.mcp_direto ? `Run ${nomePw}` : 'MCP Tool browser_navigate';
+        update(sid, { sessionUpdate: 'tool_call', toolCallId: 'pw1', name: nomePw, kind: 'other', title: tituloPw, status: 'pending' });
+        await pedirPermissao(sid, { name: nomePw, kind: 'other', title: tituloPw, rawInput: {} });
+        update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'pw1', name: nomePw, title: tituloPw, status: 'completed' });
       }
       // Imita o Playwright MCP, que grava snapshots em <cwd>/.playwright-mcp.
       // Com --caps devtools, também vídeo e a pasta do trace.
@@ -318,6 +324,10 @@ async function prompt(sid, texto) {
       update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `\n\`\`\`json\n${JSON.stringify(r)}\n\`\`\`\n` } });
     } else if (cenario.entrega !== 'nenhuma' && resultado) {
       mkdirSync(dirname(resultado), { recursive: true });
+      if (cenario.resultado_por_ferramenta) {
+        const perm = await pedirPermissao(sid, { name: 'write_file', kind: 'edit', title: `Write ${resultado}`, locations: [{ path: resultado }], rawInput: { Path: resultado } });
+        if (perm?.outcome?.optionId !== 'allow') throw new Error(`permissao negada para ${resultado}`);
+      }
       writeFileSync(resultado, JSON.stringify(r));
     }
     // Disco que falha no hub: o sessao.json vira pasta, e gravar o fim da sessão quebra.
@@ -404,7 +414,13 @@ async function entregarPeloCanal(sid, server, nome, config, resultado, argsBloqu
   try {
     await call('initialize', { protocolVersion: '2025-06-18' });
     await call('tools/list', {});
-    update(sid, { sessionUpdate: 'tool_call', toolCallId: 'canal', name: nome, kind: 'other', title: nome, status: 'pending' });
+    const nomeChamada = config?.mcp_direto ? `mcp_batuta_ee002619_${nome}` : nome;
+    const tituloChamada = config?.mcp_direto ? `Run ${nomeChamada}` : nome;
+    if (config?.mcp_direto) {
+      const r = await pedirPermissao(sid, { name: nomeChamada, kind: 'other', title: tituloChamada, rawInput: {} });
+      if (r?.outcome?.optionId !== 'allow') throw new Error(`permissao negada para ${nomeChamada}`);
+    }
+    update(sid, { sessionUpdate: 'tool_call', toolCallId: 'canal', name: nomeChamada, kind: 'other', title: tituloChamada, status: 'pending' });
     let args = nome === 'reportar_bloqueio' ? (argsBloqueio || { motivo: 'falta X', tipo: 'spec' }) : nome === 'reportar_reproducao' ? argsBloqueio : { resultado };
     if (config.entrega_invalida_primeiro && nome === 'entregar_resultado') {
       const erro = await call('tools/call', { name: nome, arguments: { resultado: { papel: resultado.papel, resumo: resultado.resumo } } });
@@ -414,7 +430,7 @@ async function entregarPeloCanal(sid, server, nome, config, resultado, argsBloqu
     }
     const retorno = await call('tools/call', { name: nome, arguments: args });
     if (retorno.isError) throw new Error(retorno.content?.[0]?.text || 'erro do canal');
-    update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'canal', name: nome, status: 'completed' });
+    update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'canal', name: nomeChamada, status: 'completed' });
   } finally {
     rl.close(); proc.stdin.end();
     setTimeout(() => { try { proc.kill(); } catch { /* já saiu */ } }, 200).unref();
