@@ -78,6 +78,7 @@ const ESTATICOS = {
   '/area-transferencia.js': join(AQUI, 'public', 'area-transferencia.js'),
   '/modal.js': join(AQUI, 'public', 'modal.js'),
   '/caixa-rotas.js': join(AQUI, 'public', 'caixa-rotas.js'),
+  '/inicio-orq.js': join(AQUI, 'public', 'inicio-orq.js'),
   '/marcas/batuta.svg': join(AQUI, 'public', 'marcas', 'batuta.svg'),
   '/marcas/claude.svg': join(AQUI, 'public', 'marcas', 'claude.svg'),
   '/marcas/antigravity.svg': join(AQUI, 'public', 'marcas', 'antigravity.svg'),

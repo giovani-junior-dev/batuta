@@ -176,12 +176,18 @@
         window.AreaTransferencia.copiar(this.term.getSelection());
         this.term.clearSelection();
       });
-      this.botao = null;
+      this.botao = null; this.reiniciar = false; this.inicio = null;
       if (sobDemanda) {
         // Painel de início: Claude original ou um perfil do claude-kit; continua a mesma conversa (ou começa outra).
         this.botao = el('div', 'iniciar orq-iniciar');
         this.botao.hidden = true;
         host.append(this.botao);
+        this.inicio = window.InicioOrq.criarInicio({
+          caixa: this.botao, ptyId: this.ptyId, doc: document, el, t,
+          apiPerfis: () => api('api/orq/perfis'),
+          enviar: (perfil, nova) => this.ws?.readyState === 1 && this.ws.send(JSON.stringify({ tipo: 'iniciar', perfil: perfil || null, nova })),
+          estaVivo: () => this.vivo,
+        });
       }
       // Rajadas de digitação (ditado, automação, digitação muito rápida) chegam como centenas de teclas soltas; o
       // Claude Code perdia trechos no meio. Texto que chega junto (< 15 ms entre teclas) vai como uma colagem
@@ -224,24 +230,12 @@
       });
       // O palco usa transform: scale (zoom). O xterm mede o mouse sem contar a escala: com zoom ≠ 100% a seleção cai
       // na linha errada (e piora quanto mais longe do topo). Corrige as coordenadas antes de o xterm ver o evento.
-      const MARCA = Symbol('corrigido');
       let selecionando = false;
-      const corrigir = (e) => {
-        const z = estado.zoom || 1;
-        const tela = host.querySelector('.xterm-screen');
-        if (e[MARCA] || Math.abs(z - 1) < 0.001 || !tela) return;
-        const r = tela.getBoundingClientRect();
-        const c = new MouseEvent(e.type, {
-          bubbles: true, cancelable: true, composed: true, view: window, detail: e.detail,
-          clientX: r.left + (e.clientX - r.left) / z, clientY: r.top + (e.clientY - r.top) / z, screenX: e.screenX, screenY: e.screenY,
-          button: e.button, buttons: e.buttons, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey, relatedTarget: e.relatedTarget,
-        });
-        c[MARCA] = true;
-        e.stopImmediatePropagation();
-        e.target.dispatchEvent(c);
-        if (c.defaultPrevented) e.preventDefault();
-      };
-      host.addEventListener('mousedown', (e) => { if (e.button === 0) selecionando = true; corrigir(e); }, true);
+      const corrigir = (e) => window.InicioOrq.tratarEventoZoom(e, { zoom: estado.zoom || 1, tela: host.querySelector('.xterm-screen'), caixa: this.botao, selecionando, Ctor: typeof MouseEvent !== 'undefined' ? MouseEvent : null });
+      host.addEventListener('mousedown', (e) => {
+        if (e.button === 0 && !window.InicioOrq.emCaixaInicio(e.target, this.botao)) selecionando = true;
+        corrigir(e);
+      }, true);
       host.addEventListener('dblclick', corrigir, true);
       host.addEventListener('click', corrigir, true);
       this.mouseJanela = {
@@ -282,29 +276,9 @@
       this.obs.observe(host);
       this.conectar();
     }
-    async montarInicio(reiniciar) {
-      const caixa = this.botao;
-      const enviar = (perfil, nova) => this.ws?.readyState === 1 && this.ws.send(JSON.stringify({ tipo: 'iniciar', perfil: perfil || null, nova }));
-      let info = { perfis: [], atual: null };
-      try { info = await api('api/orq/perfis'); } catch (e) { /* sem perfis: só o Claude */ }
-      const nova = Object.assign(el('input'), { type: 'checkbox', id: `nova-${this.ptyId}` });
-      const principal = el('button', 'botao primario', t(reiniciar ? 'orq.reiniciar' : 'orq.iniciar'));
-      principal.type = 'button';
-      principal.onclick = () => enviar(info.atual, nova.checked);
-      const outros = el('div', 'orq-perfis');
-      const opcoes = [{ id: null, rotulo: 'Claude', temChave: true }, ...info.perfis].filter((p) => (p.id || null) !== (info.atual || null));
-      for (const p of opcoes) {
-        const b = el('button', 'botao pequeno', t('orq.com', { perfil: p.rotulo }));
-        b.type = 'button';
-        b.disabled = !p.temChave;
-        b.title = p.temChave ? (p.modelo || 'Claude') : t('orq.semChave', { perfil: p.rotulo });
-        b.onclick = () => enviar(p.id, nova.checked);
-        outros.append(b);
-      }
-      const atual = el('p', 'orq-atual', t('orq.perfilAtual', { perfil: info.atual ? (info.perfis.find((p) => p.id === info.atual)?.rotulo || info.atual) : 'Claude' }) + (info.esforco ? ` · ${t('orq.esforco', { nivel: info.esforco })}` : ''));
-      const rotNova = el('label', 'orq-nova'); rotNova.append(nova, document.createTextNode(` ${t('orq.conversaNova')}`));
-      caixa.replaceChildren(principal, atual, outros, rotNova);
-      caixa.hidden = false;
+    montarInicio(reiniciar) {
+      this.reiniciar = !!reiniciar;
+      return this.inicio?.montar(reiniciar);
     }
     ajustar() {
       if (this.fechado) return;
@@ -438,6 +412,13 @@
 
   // ---------- cards ----------
   const cards = new Map();
+  // Recarrega a caixa de início dos cards parados (idioma, painel Time); o vivo não muda.
+  const atualizarIniciosOrq = () => {
+    for (const ref of cards.values()) {
+      const tl = ref.tela;
+      if (tl?.botao && !tl.vivo && !tl.botao.hidden) tl.montarInicio(tl.reiniciar);
+    }
+  };
   const MIN_W = 260, MIN_H = 140;
   function montarCard(n) {
     const card = el('article', 'card');
@@ -527,6 +508,13 @@
     const enviar = el('button', 'caixa-enviar');
     enviar.type = 'submit'; enviar.setAttribute('aria-label', t('caixa.enviar')); enviar.title = t('caixa.enviar');
     enviar.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+    const aplicarIdioma = () => {
+      campo.placeholder = t('caixa.dica');
+      campo.setAttribute('aria-label', t('caixa.rotulo'));
+      clipe.setAttribute('aria-label', t('caixa.anexar')); clipe.title = t('caixa.anexar');
+      enviar.setAttribute('aria-label', t('caixa.enviar')); enviar.title = t('caixa.enviar');
+    };
+    caixa.atualizarIdioma = aplicarIdioma;
 
     const anexos = []; // { nome, bytes, arquivo (caminho no servidor), subindo, miniatura, no }
     const atualizar = () => {
@@ -624,12 +612,12 @@
   }
   /** Corpo do card sem conversa aberta: identidade, última entrega e o botão Conversar (produto e arquiteto). */
   function corpoDoPapel(ref, n) {
-    const sig = JSON.stringify([n.motor, n.modelo, n.esforco, n.identidade, n.ultimaEntrega, n.conversa, estado.abrindo === n.id]);
+    const sig = JSON.stringify([n.motor, n.modelo, n.esforco, n.identidade, n.ultimaEntrega, n.conversa, estado.abrindo === n.id, window.I18N.idioma]);
     if (ref.sigPapel === sig) return;
     ref.sigPapel = sig;
     const id = n.identidade || { escreve: [], nunca: [] };
     const linhas = [
-      el('div', 'papel-id', [n.motor, n.modelo, n.esforco].filter(Boolean).join(' · ')),
+      el('div', 'papel-id', window.InicioOrq.rotuloPapel(n.motor, n.modelo, n.esforco)),
       el('div', 'papel-lim', `${t('time.escreve')}: ${id.escreve.join(', ') || '—'}`),
       el('div', 'papel-lim', `${t('time.nunca')}: ${id.nunca.join(', ') || '—'}`),
       el('div', 'papel-entrega', n.ultimaEntrega ? `${t('time.entrega')}: ${n.ultimaEntrega.demanda} · ${quandoDe(n.ultimaEntrega.quando)} · ${n.ultimaEntrega.resultado || '—'}` : t('time.semEntrega')),
@@ -980,7 +968,7 @@
     $('#insp-persona').textContent = personaDe(n);
     $('#insp-ponto').className = `ponto ${COR_ESTADO[n.estado] || ''} ${pulsa(n.estado) ? 'pulsa' : ''}`;
     const det = [n.modelo, n.run ? `run ${n.run}` : null, statusDe(n)].filter(Boolean).join(' · ');
-    $('#insp-detalhe').textContent = n.id === 'orq' ? t('orq.detalhe', { branch: g.branch }) : (det || subDe(n, g));
+    $('#insp-detalhe').textContent = n.id === 'orq' ? t('orq.detalhe', { branch: g.branch, harness: n.sub || 'Claude Code' }) : (det || subDe(n, g));
     const ehAgente = n.tipo === 'agente' && n.run;
     const rodando = ehAgente && n.estado === 'ativo';
     $('#msg-rotulo').textContent = ehAgente ? t('msg.rotulo', { nome: n.titulo }) : t('msg.selecione');
@@ -1909,6 +1897,7 @@
     try {
       await api('api/time', { method: 'POST', body: JSON.stringify(corpo) });
       await api('api/orq/reserva', { method: 'POST', body: JSON.stringify({ perfil: $('#time-reserva-orq').value || null }) });
+      atualizarIniciosOrq();
       $('#time-dialogo').close();
       notificar({ titulo: t('time.salvo'), texto: t('time.salvoTexto'), marca: null, tipo: 'info' });
     } catch (e) { $('#time-status').textContent = e.message; }
@@ -2112,8 +2101,9 @@
   window.addEventListener('idioma', () => {
     $('#conexao').textContent = t(conexao);
     atualizarBotaoSom(); renderAusente();
-    for (const ref of cards.values()) if (ref.tela?.botao) ref.tela.botao.textContent = t('orq.iniciar');
+    atualizarIniciosOrq();
     render();
+    document.querySelectorAll('.caixa-msg').forEach((c) => c.atualizarIdioma?.());
   });
   reconectar();
 })();
