@@ -2,6 +2,14 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` na `main`.
 
+## [0.61.2] - 2026-12-19
+
+### Corrigido
+- **O botão de iniciar mostra o orquestrador certo.** Com Codex ou Antigravity escolhido no painel Time, o card dizia "Iniciar orquestrador (Claude Code)" e oferecia os perfis do Claude. Agora mostra o programa que vai abrir, e os perfis só aparecem no Claude Code. Salvar o painel atualiza o card na hora.
+- **Trocar o idioma não quebra mais o botão de iniciar.** Ele virava um texto sem ação até recarregar a página. Os outros textos do card também mudam de idioma na hora.
+- **A caixa "começar uma conversa nova" volta a marcar** com o zoom do palco diferente de 100%.
+- **O card não mostra mais dois níveis de esforço** para o mesmo agente do Antigravity.
+
 ## [0.61.1] - 2026-12-19
 
 ### Corrigido

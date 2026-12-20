@@ -2,6 +2,14 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org/). Each version has a `vX.Y.Z` tag on `main`.
 
+## [0.61.2] - 2026-12-19
+
+### Fixed
+- **The start button shows the right orchestrator.** With Codex or Antigravity chosen in the Team panel, the card said "Start orchestrator (Claude Code)" and offered the Claude profiles. It now shows the program that will open, and the profiles appear only for Claude Code. Saving the panel updates the card right away.
+- **Switching the language no longer breaks the start button.** It turned into plain text with no action until the page was reloaded. The other texts on the card also switch language right away.
+- **The "start a new conversation" box can be ticked again** when the stage zoom is not 100%.
+- **The card no longer shows two effort levels** for the same Antigravity agent.
+
 ## [0.61.1] - 2026-12-19
 
 ### Fixed
